@@ -42,7 +42,7 @@ Nothing has changed yet. The same command with `--no-dry-run` applies it.
 | rename a category, tag by tracker | [`torrents category set`](recipes/categories-and-tags.md) |
 | slow down a category or a tracker | [`torrents throttle`](recipes/limit-speed.md) |
 | put categories, tags and trackers back | [`backup restore`](COMMANDS.md#-restoring-from-a-backup-export) |
-| remove the torrents a tracker dropped | [`torrents delete --unregistered`](recipes/stalled-torrents.md#-torrents-the-tracker-removed) |
+| remove the torrents a tracker dropped | [`torrents delete --unregistered`](recipes/stalled-torrents.md#tracker-removed) |
 | add a magnet link from the terminal | [`torrents add`](recipes/add-magnet.md) |
 | pause or start torrents from a launcher | [Raycast, Alfred, rofi, PowerToys Run](recipes/launchers.md) |
 | see the status in the macOS menu bar | [xbar or SwiftBar](recipes/launchers.md#-the-macos-menu-bar-with-xbar-or-swiftbar) |

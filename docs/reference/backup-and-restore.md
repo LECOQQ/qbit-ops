@@ -39,6 +39,8 @@ torrents, [import them](adding-and-importing.md) first.
 - A preview until `--no-dry-run`; a script adds `--yes`. A failed action
   makes the summary `INCOMPLETE`, with each failure listed.
 
+<a id="rss-may-download"></a>
+
 ## ⚠️ RSS rules may start downloading
 
 With RSS auto-downloading on, an enabled rule may start downloading as soon
