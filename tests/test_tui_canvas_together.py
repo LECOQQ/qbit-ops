@@ -2286,12 +2286,18 @@ def _asked_to_change(both: _Together, change: str, down: str) -> None:
         _on_alpha(both, "a", keys, paste=_NEW)
 
 
+@pytest.mark.parametrize("back", [False, True], ids=["silent", "back"])
 @pytest.mark.parametrize("down", ["home", "attic"])
 @pytest.mark.parametrize(
-    "change", ["torrents", "files", "pause", "category", "tags", "undo"]
+    "change",
+    ["torrents", "files", "pause", "category", "tags", "limits", "undo"],
 )
 def test_an_instance_not_read_is_written_nothing(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str, down: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    change: str,
+    down: str,
+    back: bool,
 ) -> None:
     both = _journalled(
         monkeypatch,
@@ -2319,20 +2325,27 @@ def test_an_instance_not_read_is_written_nothing(
         elif change == "pause":
             _asked_to_pause(both)
         else:
-            both.press("a", "c" if change == "category" else "t")
+            opens = {"category": "c", "tags": "t", "limits": "l"}[change]
+            both.press("a", opens)
             wait(both.shell, 0.5)
-            both.press(*(["down"] if change == "category" else []), "space")
+            keys = {"category": ("down", "space"), "tags": ("space",)}
+            both.press(*keys.get(change, ("right",)))
             _read_through(both)
 
     lost = f"On {down}: could not be read"
     assert _colour(both, lost) == both.shell.stage.palette.warning
 
+    if back:
+        # It answers again: what is confirmed is what was read without it.
+        del both.clients[down].torrents_info  # type: ignore[method-assign]
     _confirmed(both)
     said = _read_through(both)
 
     other = "attic" if down == "home" else "home"
     written = both.writes()
     assert not written[down] and written[other]
+    if back:
+        return
     # Read again, it is said once, by the report or by the preview.
     assert said.count("could not be read") == 1
     assert _colour(both, lost) == both.shell.stage.palette.warning
@@ -2366,6 +2379,8 @@ def test_an_instance_not_read_keeps_a_tracker_change_from_succeeding(
     both = _tracked(monkeypatch, tmp_path)
     _asked_to_change(both, change, down="attic")
 
+    # It answers again: the question confirmed is the one which was read.
+    del both.clients["attic"].torrents_info  # type: ignore[method-assign]
     _confirmed(both)
 
     palette = both.shell.stage.palette
