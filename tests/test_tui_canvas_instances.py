@@ -3240,7 +3240,7 @@ async def test_a_replaced_connection_sends_nothing_more(
     def slow(request: Any, body: bytes, cookie: str | None) -> Any:
         if request[0] == "GET" and not asked.is_set():
             asked.set()
-            answer.wait(10)
+            answer.wait(60)
         return answered(request, body, cookie)
 
     monkeypatch.setattr(proxy, "_answer_to", slow)
