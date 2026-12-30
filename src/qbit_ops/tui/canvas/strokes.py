@@ -59,12 +59,14 @@ def figure(
     unit_ink: Colour | None = None,
 ) -> int:
     """A number and its unit, stopping before `end`: the number carries
-    the colour, the unit steps back. Returns where it starts."""
-    number, _, unit = text.partition(" ")
+    the colour, with its "≥" when it has one, the unit steps back. Returns
+    where it starts."""
+    least = "≥ " if text.startswith("≥ ") else ""
+    number, _, unit = text.removeprefix(least).partition(" ")
     if unit:
         quiet = unit_ink or frame.palette.faint
         end = frame.write_right(end, y, unit, quiet) - 1
-    return frame.write_right(end, y, number, ink, bold=bold)
+    return frame.write_right(end, y, least + number, ink, bold=bold)
 
 
 def wave(
