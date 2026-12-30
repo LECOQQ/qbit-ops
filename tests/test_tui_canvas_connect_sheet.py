@@ -101,7 +101,12 @@ def test_the_note_names_the_variable_and_the_secret_left_out(
 
 async def _opened(app: CanvasApp, pilot: Pilot[None]) -> ConnectWindow:
     """The sheet of the instance on screen."""
-    await _until(pilot, lambda: app.instances.value is not None)
+    # A file that cannot be read gives a failure and no list.
+    await _until(
+        pilot,
+        lambda: app.instances.value is not None
+        or app.instances.failure is not None,
+    )
     await pilot.press("o", "e")
     await _until(
         pilot, lambda: isinstance(app.shell.stage.window, ConnectWindow)
@@ -233,3 +238,64 @@ async def test_an_edit_says_why_the_credentials_of_a_file_are_left_out(
 
         for size in _SIZES:
             _assert_says(screen(app.shell, *size), _LEFT_OUT)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX modes")
+async def test_an_edit_of_an_unreadable_file_opens_an_empty_sheet(
+    target: Path,
+) -> None:
+    target.parent.mkdir(parents=True)
+    target.write_text(_LINES)
+    target.chmod(0)
+    if os.access(target, os.R_OK):
+        pytest.skip("this user reads any file")
+
+    app = _app()
+    async with app.run_test(size=SIZE) as pilot:
+        sheet = await _opened(app, pilot)
+
+        assert (sheet.address.value, sheet.user.value) == ("", "")
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a current folder cannot be removed"
+)
+async def test_an_edit_opens_when_the_current_folder_is_gone(
+    target: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file chosen by an absolute path is still read then.
+    chosen = tmp_path / "chosen.env"
+    chosen.write_text(_LINES)
+    monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(chosen))
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+
+    app = _app()
+    async with app.run_test(size=SIZE) as pilot:
+        sheet = await _opened(app, pilot)
+
+        assert sheet.address.value == "http://file.invalid:8080"
+        assert sheet.user.value == "file-user"
+
+
+async def test_an_edit_hides_what_a_saved_address_holds_to_sign_in(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for variable, value in _SHELL.items():
+        monkeypatch.setenv(variable, value)
+    monkeypatch.setenv(
+        "QBIT_HOST", "http://admin:UNMISTAKABLE-address@file.invalid:8080"
+    )
+
+    app = _app()
+    async with app.run_test(size=SIZE) as pilot:
+        sheet = await _opened(app, pilot)
+
+        # The field holds it: an empty one would hide it for nothing.
+        assert "UNMISTAKABLE-address" in sheet.address.value
+        for size in _SIZES:
+            shown = screen(app.shell, *size)
+            assert "file.invalid" in shown
+            assert "UNMISTAKABLE" not in shown
