@@ -1326,6 +1326,13 @@ class TuiController:
         if self.state.connection is ConnectionState.HALTED:
             raise QbitConnectionError(HALTED_REFUSAL)
 
+    def _refuse_unlisted(self, client_identity: int) -> None:
+        """Refuse a preview read by another client than the one which listed
+        what is on screen."""
+        listed = self._listed_client_identity
+        if listed and client_identity != listed:
+            raise QbitConnectionError("the connection changed")
+
     def _unless_halted(
         self, still_wanted: Callable[[], bool]
     ) -> Callable[[], bool]:
@@ -2569,6 +2576,7 @@ class TuiController:
             if any(one.create_category for one in requests):
                 with self._remote_operation(still_wanted) as client:
                     declared = known_categories(client)
+            self._refuse_unlisted(read.client_identity)
             plans = tuple(
                 self.add_category_moves(
                     self.build_bulk_plan(
@@ -2668,6 +2676,7 @@ class TuiController:
         no, or the client that listed the library is replaced."""
         try:
             read = self.collect_aim_read(still_wanted=still_wanted)
+            self._refuse_unlisted(read.client_identity)
             only = self._delete_plan(torrent_hashes, read=read)
             judged = [change.hash for change in only.changes]
             with self._remote_operation(still_wanted) as client:
@@ -2924,9 +2933,11 @@ class TuiController:
         """
         try:
             with self._remote_operation(still_wanted) as client:
-                return self._tracker_plan(client, change)
+                fresh = self._tracker_plan(client, change)
         except _AbandonedReadError:
             return None
+        self._refuse_unlisted(fresh.client_identity)
+        return fresh
 
     def _tracker_plan(
         self, client: QbitClient, change: TrackerChange
