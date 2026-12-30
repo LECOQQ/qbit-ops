@@ -27,6 +27,8 @@ PAGES = sorted(
         "COMMANDS.md",
         "FILTERS.md",
         "reference/*.md",
+        "INSTALL.md",
+        "ERRORS_AND_EXIT_CODES.md",
     )
     for page in DOCS.glob(pattern)
 )
