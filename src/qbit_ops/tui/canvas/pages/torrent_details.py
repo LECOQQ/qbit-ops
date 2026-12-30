@@ -105,12 +105,14 @@ def _answers(tracker: Mapping[str, Any]) -> bool:
     return bool(tracker["message"]) and tracker["health"] != "disabled"
 
 
-def _answer(tracker: Mapping[str, Any], width: int) -> list[_Quoted]:
+def _answer(
+    tracker: Mapping[str, Any], width: int, most: int = _ANSWER_LINES
+) -> list[_Quoted]:
     """What a tracker answered, in its own words: they are a stranger's."""
     if not _answers(tracker):
         return []
     said = f"“{without_keys(spelled(tracker['message']))}”"
-    return [_Quoted(line) for line in _lines(said, width, _ANSWER_LINES)]
+    return [_Quoted(line) for line in _lines(said, width, most)]
 
 
 def _worst(
@@ -200,12 +202,48 @@ def draw_small_detail(
     now: float,
 ) -> None:
     """The panel of a small window: one card, its wave only when the window
-    is tall enough, its lines as far as they go."""
+    is tall enough. Short of rows, the answer of a tracker takes the place of
+    the limits and of the hash, of nothing above them."""
     palette, moment = frame.palette, datetime.now().astimezone()
     width, height = frame.width - 2 - x, min(frame.height - 9, 27)
     draw_box(frame, x, 4, width, height, palette.border)
     left, room = x + 3, width - 6
     name = _lines(spelled(torrent.name), room, max(1, height - 7))
+
+    seeds = torrent.swarm_seeds
+    worst = _worst(detail.trackers or ())
+    answer = _answer(worst, room - 2) if worst else []
+    figures = [
+        Value("Ratio", f"{torrent.ratio:.2f}"),
+        Value("Uploaded", _amount(torrent.uploaded)),
+        Value("Wasted", _amount(torrent.wasted)),
+        Value(
+            "Seeds",
+            "?" if seeds is None else counted(seeds),
+            palette.warning if seeds == 0 else None,
+        ),
+        Value("Added", since(torrent.added_at, moment)),
+        _one_tracker_row(frame, detail, room),
+    ]
+    facts = [
+        Value("Category", spelled(torrent.category) or "none"),
+        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
+        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
+    ]
+    last = [
+        Value("Limits", _limits(torrent, room)),
+        Value("Hash", f"{torrent.hash[:16]}…"),
+    ]
+    # Without its blank row under the rates, the card holds `height - 2` rows
+    # less those of the name. The answer goes on one line first, then the name
+    # on two.
+    kept = len(figures) + len(facts) + (0 if answer else len(last))
+    if worst and kept + len(answer) > height - 2 - len(name):
+        answer = _answer(worst, room - 2, most=1)
+    if kept + len(answer) > height - 2 - len(name):
+        name = _lines(spelled(torrent.name), room, 2)
+    rows = [*figures, *answer, *facts, *last]
+
     for number, text in enumerate(name, 5):
         frame.write(left, number, text, palette.text, bold=True)
     size = format_bytes(torrent.size) if torrent.size > 0 else ""
@@ -214,7 +252,7 @@ def draw_small_detail(
     frame.write(left, line, of, palette.faint)
     frame.write_right(left + room, line, _age(detail, now), palette.faint)
 
-    line, tall = line + 1, min(10, height - 15 - len(name))
+    line, tall = line + 1, min(10, height - 4 - len(name) - len(rows))
     if tall >= 3:
         if (torrent.upload_rate or torrent.download_rate) and trail:
             above = 1 if torrent.download_rate else tall - 1
@@ -244,28 +282,9 @@ def draw_small_detail(
             left + 17 * column + 2, line, number, ink, bold=rate > 0
         )
         frame.write(at + 1, line, unit, palette.faint)
-    line += 1 + (height >= 15)
+    # The blank row under the rates is the first thing given up.
+    line += 1 + (len(rows) <= height + 3 - line)
 
-    seeds = torrent.swarm_seeds
-    worst = _worst(detail.trackers or ())
-    rows = [
-        Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value("Uploaded", _amount(torrent.uploaded)),
-        Value("Wasted", _amount(torrent.wasted)),
-        Value(
-            "Seeds",
-            "?" if seeds is None else counted(seeds),
-            palette.warning if seeds == 0 else None,
-        ),
-        Value("Added", since(torrent.added_at, moment)),
-        _one_tracker_row(frame, detail, room),
-        *(_answer(worst, room - 2) if worst else []),
-        Value("Category", spelled(torrent.category) or "none"),
-        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
-        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
-        Value("Limits", _limits(torrent, room)),
-        Value("Hash", f"{torrent.hash[:16]}…"),
-    ]
     for number, row in enumerate(rows[: max(0, height + 5 - line)], line):
         row.draw(frame, left, number, room)
 
