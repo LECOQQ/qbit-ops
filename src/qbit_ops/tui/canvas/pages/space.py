@@ -37,6 +37,7 @@ from qbit_ops.tui.canvas.pages.space_data import (
     Kind,
     Library,
     Listed,
+    Part,
     Plan,
     Tone,
     addition,
@@ -48,8 +49,10 @@ from qbit_ops.tui.canvas.pages.space_data import (
     kind_of,
     library_of,
     library_together,
+    lit_by,
     measured,
     neighbour,
+    part_of,
     plan,
     shared_starts,
     space_together,
@@ -57,10 +60,12 @@ from qbit_ops.tui.canvas.pages.space_data import (
     wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import Mood
+from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sizing import Sizing, by_instance
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Page, Stage, reason
 from qbit_ops.tui.canvas.strokes import bar, dots
 from qbit_ops.tui.canvas.windows.change import Target
+from qbit_ops.tui.canvas.windows.light_up import Light, LightUpWindow
 from qbit_ops.tui.canvas.windows.torrent_menu import torrent_menu
 from qbit_ops.tui.state import ConnectionState, TuiState
 
@@ -76,6 +81,7 @@ _GAUGE = 10
 _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
+_NOT_HERE = "files not found here"
 
 _FolderKey = tuple[str | None, str]
 
@@ -95,7 +101,9 @@ class SpacePage(Page):
         ("Open Folder, Torrent", "enter"),
         ("Whole Disk", "esc"),
         None,
+        ("Filters", "f"),
         ("Select", "space"),
+        ("Select Lit", "ctrl a"),
         ("Actions", "a"),
     )
 
@@ -144,6 +152,18 @@ class SpacePage(Page):
         self._unlinked_for: tuple[object, ...] = ()
         self._unlinked: tuple[DeleteFilesReport | None, bool] = (None, False)
         stage.read_links = self._read_links_again
+        #: The switches "Not Hardlinked" and "Quiet for 90 Days".
+        self._alone = self._quiet = False
+        #: What they light, `None` when neither is on, and what that rests on.
+        self._lit: frozenset[str] | None = None
+        self._lit_for: tuple[object, ...] = ()
+        #: What is lit of each block, of the map, and of each tab.
+        self._lit_blocks: list[Part] = []
+        self._lit_map = Part(0, 0, 0)
+        self._lit_tabs: list[Part] = []
+        #: What each switch alone would light, and what that rests on.
+        self._alone_part = self._quiet_part = Part(0, 0, 0)
+        self._parts_for: tuple[object, ...] = ()
 
     # -- what is on the map ----------------------------------------------------
 
@@ -206,6 +226,9 @@ class SpacePage(Page):
             return
         scan, refused = answer
         self.stage.links, self._links_of = scan, of
+        # A switch which can no longer be turned is not left on.
+        if of and len(self._not_found()) == len(of):
+            self._alone = False
         if not self.shown:
             return
         if refused is not None:
@@ -235,6 +258,130 @@ class SpacePage(Page):
                 report, target, kept, self.stage.links
             )
         return self._unlinked
+
+    # -- the switches ----------------------------------------------------------
+
+    @property
+    def switched(self) -> tuple[bool, bool]:
+        return self._alone, self._quiet
+
+    def switch(self, alone: bool, quiet: bool) -> None:
+        """Turn the switches, and bring the cursor to something lit."""
+        self._alone, self._quiet = alone, quiet
+        self._light()
+        here, lit = self._here, self._lit
+        if lit is None or here is None:
+            return
+        if not here.rest and here.hashes & lit:
+            return
+        found = [b for b in self._plan.blocks if not b.rest and b.hashes & lit]
+        if found:
+            self._put_cursor(max(found, key=lambda b: b.size or 0))
+
+    def lights(self) -> list[Light]:
+        """The rows of the window of the switches."""
+        library, links = self._library, self.stage.links
+        if library is None:
+            return []
+        asked = (self._read, links)
+        if asked != self._parts_for:
+            self._parts_for = asked
+            now = datetime.now().astimezone()
+            listed = library.listed.values()
+            self._alone_part, self._quiet_part = (
+                part_of(
+                    listed,
+                    lit_by(library, links, now, alone=alone, quiet=not alone),
+                )
+                for alone in (True, False)
+            )
+        alone, quiet = self.switched
+        first = Light(
+            "Not Hardlinked",
+            measured(self._alone_part.size, self._alone_part.unknown),
+            alone,
+            partial(self.switch, not alone, quiet),
+        )
+        missing = self._not_found()
+        if links is None:
+            why = "files not read" if self._links_failed else "reading files…"
+            first = Light("Not Hardlinked", why, None)
+        elif missing and len(missing) == len(self._links_of):
+            opener = self._finder(missing[0])
+            first = Light("Not Hardlinked", _NOT_HERE, None, opener)
+        # With several instances, each one not found has its own way in.
+        others = [
+            Light(name, _NOT_HERE, None, self._finder(name), switch=False)
+            for name in missing
+            if together.shown(self.stage)
+        ]
+        return [
+            first,
+            *others,
+            Light(
+                "Quiet for 90 Days",
+                measured(self._quiet_part.size, self._quiet_part.unknown),
+                quiet,
+                partial(self.switch, alone, not quiet),
+            ),
+        ]
+
+    def _open_lights(self) -> None:
+        self.stage.show(LightUpWindow(self.stage, self))
+
+    def _not_found(self) -> list[str]:
+        """The instances of which no file is where its path says."""
+        links = self.stage.links
+        if links is None or not links.complete:
+            return []
+        return [name for name in self._links_of if not links.found(name)]
+
+    def _finder(self, instance: str) -> Callable[[], None]:
+        def find() -> None:
+            from qbit_ops.tui.canvas.windows.find_files import FindFilesWindow
+
+            self.stage.close()
+            self.stage.show(FindFilesWindow(self.stage, instance))
+
+        return find
+
+    def _light(self) -> None:
+        """What the switches which are on light, and what it weighs."""
+        library, alone, quiet = self._library, self._alone, self._quiet
+        asked = (self._laid, self._read, self.stage.links, alone, quiet)
+        if asked == self._lit_for:
+            return
+        self._lit_for = asked
+        if library is None or not (alone or quiet):
+            self._lit = None
+            return
+        now = datetime.now().astimezone()
+        lit = lit_by(library, self.stage.links, now, alone=alone, quiet=quiet)
+        self._lit = lit
+        blocks = self._plan.blocks
+        self._lit_blocks = [part_of(block.torrents, lit) for block in blocks]
+        self._lit_map = part_of(
+            (torrent for block in blocks for torrent in block.torrents), lit
+        )
+        folders = [folder.torrents for folder in self._folders]
+        every = (torrent for torrents in folders for torrent in torrents)
+        self._lit_tabs = [
+            part_of(torrents, lit) for torrents in (every, *folders)
+        ]
+
+    def _select_lit(self) -> None:
+        """Select the lit torrents of the map, and nothing else."""
+        assert self._lit is not None
+        lit = frozenset().union(*(b.hashes for b in self._plan.blocks))
+        lit &= self._lit
+        offered = self._offered()
+        self._clear_selection()
+        for name in lit & offered:
+            self._toggle(name)
+        hidden = len(lit - offered)
+        if hidden:
+            said = plural(hidden, "torrent")
+            self.stage.warn(f"{said} hidden in Torrents, not selected")
 
     def pace(self) -> float:
         return MOVING if self._owed else STILL
@@ -302,6 +449,7 @@ class SpacePage(Page):
                 (b for b in self._plan.blocks if keep in b.hashes), None
             ) or first_block(self._plan.blocks)
         self._read_library()
+        self._light()
 
     def _read_library(self) -> None:
         usage = self._usage
@@ -465,30 +613,44 @@ class SpacePage(Page):
         assert usage is not None
         for column in range(frame.width):
             frame.put(column, 4, "─", palette.rule)
-        unknown = sum(folder.unknown for folder in self._folders)
-        tabs = [("Whole Disk", measured(usage.size, unknown))]
-        tabs += [
-            (folder.label, measured(folder.size, folder.unknown))
-            for folder in self._folders
-        ]
+        labels = ["Whole Disk", *(folder.label for folder in self._folders)]
+        if self._lit is None:
+            unknown = sum(folder.unknown for folder in self._folders)
+            sizes = [measured(usage.size, unknown)]
+            sizes += [measured(f.size, f.unknown) for f in self._folders]
+        else:
+            sizes = [measured(p.size, p.unknown) for p in self._lit_tabs]
+        tabs = list(zip(labels, sizes, strict=True))
         widths = [max(width_of(name), width_of(size)) for name, size in tabs]
         current = self._number()
         inside = self._here_folder()
+        # "f Filters" and the number of switches on keep the right end.
+        lights = self._alone + self._quiet
+        filters = frame.width - 11 - 2 * bool(lights)
+        limit = filters - 2
         # Scrolled as little as shows the current tab.
         start, used = current, widths[current]
         gap = narrow.tab_gap(frame.width)
-        while start and used + widths[start - 1] + gap <= frame.width - 4:
+        while start and used + widths[start - 1] + gap <= limit - 2:
             start -= 1
             used += widths[start] + gap
         zones: list[Zone] = []
         x = 2
         if start:
             frame.write(0, 2, "‹", palette.faint)
+        frame.write(filters, 2, "f", bold=True)
+        ink = palette.text if lights else palette.faint
+        frame.write(filters + 2, 2, "Filters", ink)
+        if lights:
+            frame.write(frame.width - 3, 2, str(lights), palette.warning)
+        zones.append(
+            Zone(filters, 2, frame.width - 2, 3, self._open_lights),
+        )
         for number in range(start, len(tabs)):
             name, size = tabs[number]
-            width = min(widths[number], frame.width - 4)
-            if x + width > frame.width - 2:
-                frame.write(frame.width - 1, 2, "›", palette.faint)
+            width = min(widths[number], limit - 2)
+            if x + width > limit:
+                frame.write(limit, 2, "›", palette.faint)
                 break
             chosen, holds = number == current, number == inside
             ink = palette.text if chosen or holds else palette.soft
@@ -555,11 +717,14 @@ class SpacePage(Page):
             held = block.hashes & offered
             chosen = bool(held) and held <= selected
             look = self._kinds[number], self._rates[number]
-            self._draw_block(frame, block, *look, moi, chosen)
+            part = None if self._lit is None else self._lit_blocks[number]
+            self._draw_block(frame, block, *look, moi, chosen, part)
             name = named.get(number)
+            if part is not None and not part.count:
+                name = None
             if block.rest or name is not None or moi:
                 said = self._draw_name(
-                    frame, block, shared.get(name or "", ""), moi
+                    frame, block, shared.get(name or "", ""), moi, part
                 )
                 said_here = said_here or (moi and said)
             if block.unread:
@@ -610,7 +775,10 @@ class SpacePage(Page):
         rates: tuple[int, int],
         moi: bool,
         chosen: bool,
+        part: Part | None,
     ) -> None:
+        """`part` is what the switches light of the block, `None` when none
+        is on."""
         palette = frame.palette
         x, y, width, height = block.tile
         colour = {
@@ -630,15 +798,19 @@ class SpacePage(Page):
             colour = mix(idle, colour, 0.5 + 0.5 * strength(rate, _FULL_RATE))
         if moi or chosen:
             small = width * height <= _LARGE_BLOCK
-            part = 0.85 if moi and small else 0.55
-            colour = mix(colour, palette.text, part)
+            toward = 0.85 if moi and small else 0.55
+            colour = mix(colour, palette.text, toward)
         full = _SPARSE if block.rest or kind is Kind.STOPPED else _FULL
-        # What is not on disk yet is drawn with fewer dots, and dimmer.
-        done = filled(block, width)
-        if done is None:
-            full, done = _SPARSE, width
+        if part is not None:
+            full = _FULL if part.count else _SPARSE
+            if not part.count:
+                unlit = 0.7 if moi else 0.28
+                colour = mix(palette.background, palette.faint, unlit)
+            elif block.rest or kind in (Kind.QUIET, Kind.STOPPED):
+                lift = 0.95 if moi or chosen else 0.62
+                colour = mix(palette.background, palette.text, lift)
+        done, full, dimmed = _extent(palette, block, width, part, full, colour)
         hollow = _SPARSE if full == _FULL else _THIN
-        dimmed = mix(palette.background, colour, 0.55)
         rounded = width >= 3 and height >= 2
         for line in range(height):
             for column in range(width):
@@ -657,16 +829,25 @@ class SpacePage(Page):
                 frame.put(x + column, y + line, dots(bits), ink)
 
     def _draw_name(
-        self, frame: Frame, block: Block, shared: str, moi: bool
+        self,
+        frame: Frame,
+        block: Block,
+        shared: str,
+        moi: bool,
+        part: Part | None,
     ) -> bool:
         """Write what a block is inside it. `False` when it does not fit."""
         x, y, width, height = block.tile
         if width < 3 or height < 1:
             return False
+        weight = block.size, block.unknown
         if block.rest:
             count = counted(len(block.torrents))
             name = f"{count} smaller"
-            if block.size is None:
+            if part is not None:
+                name = f"{counted(part.count)} of {count} smaller"
+                weight = part.size, part.unknown
+            elif block.size is None:
                 name = f"{count} of unknown size"
         else:
             name = spelled(block.torrents[0].name)
@@ -685,7 +866,7 @@ class SpacePage(Page):
             return False
         palette = frame.palette
         shown = [(line, palette.text) for line in lines]
-        size = measured(block.size, block.unknown)
+        size = measured(*weight)
         if len(lines) < place and width_of(size) <= width - 2 - 2 * margin:
             shown.append((size, palette.soft))
         top = y + (height - len(shown)) // 2
@@ -713,8 +894,32 @@ class SpacePage(Page):
         end = frame.write(x, y, f" {name} ", bold=True)
         frame.write(end, y, f" {size} ", frame.palette.soft)
 
+    def _draw_lit_legend(self, frame: Frame, row: int) -> None:
+        """What is lit, how many and how much, and what the rest is."""
+        palette = frame.palette
+        switches = (
+            ("not hardlinked", self._alone),
+            ("quiet for 90 days", self._quiet),
+        )
+        said = " and ".join(name for name, on in switches if on)
+        sign = mix(palette.background, palette.text, 0.62)
+        x = frame.write(2, row, "●", sign) + 1
+        x = frame.write(x, row, said[:1].upper() + said[1:], palette.soft) + 2
+        count, size, unknown = self._lit_map
+        total = f"{plural(count, 'torrent')}, {measured(size, unknown)}"
+        x = frame.write(x, row, total, bold=True) + 3
+        if x + width_of("· The rest") < frame.width:
+            x = frame.write(x, row, "·", palette.faint) + 1
+            x = frame.write(x, row, "The rest", palette.faint) + 3
+        if self._unread and x + len(UNREAD[1]) + 2 < frame.width:
+            x = frame.write(x, row, UNREAD[0], palette.text, bold=True) + 1
+            frame.write(x, row, UNREAD[1], palette.faint)
+
     def _draw_legend(self, frame: Frame) -> None:
         palette, row = frame.palette, narrow.space_rows(frame.height).legend
+        if self._lit is not None:
+            self._draw_lit_legend(frame, row)
+            return
         inks = {
             Kind.FAILING: palette.error,
             Kind.LOST: palette.warning,
@@ -907,6 +1112,7 @@ class SpacePage(Page):
     # -- keys ------------------------------------------------------------------
 
     def reset(self) -> None:
+        self._alone = self._quiet = False
         self._clear_selection()
         self._view = self._at = self._here = None
         # Laid out again, even when the view does not change.
@@ -926,7 +1132,9 @@ class SpacePage(Page):
         if number is not None:
             label = self._folders[number - 1].label
             opens = f"Open {clipped(label, 12)}"
-        back = self._view is not None or bool(self._selected())
+        filtering = self._lit is not None
+        back = self._view is not None or bool(self._selected()) or filtering
+        lit_key = (Hint("ctrl a", "Select Lit"),) if filtering else ()
         return (
             Hint("↑↓←→", "Move"),
             Hint(BOTH_TABS, "Folder"),
@@ -934,6 +1142,7 @@ class SpacePage(Page):
             *([Hint("esc", "Back")] if back else ()),
             None,
             Hint("space", "Select"),
+            *lit_key,
             Hint("a", "Actions"),
             None,
             Hint("?", "Help"),
@@ -945,10 +1154,16 @@ class SpacePage(Page):
         if key == "escape":
             if self._selected():
                 self._clear_selection()
+            elif any(self.switched):
+                self.switch(False, False)
             else:
                 self._opener(0)()
         elif here is None:
             return False
+        elif key == "f":
+            self._open_lights()
+        elif key == "ctrl+a" and self._lit is not None:
+            self._select_lit()
         elif key in ("up", "down", "left", "right"):
             self._put_cursor(neighbour(self._plan.blocks, here, key))
         elif key in ("tab", "shift+tab"):
@@ -1035,6 +1250,32 @@ class SpacePage(Page):
         owners[instance].toggle_selection(torrent_hash)
 
 
+def _extent(
+    palette: Palette,
+    block: Block,
+    width: int,
+    part: Part | None,
+    full: int,
+    colour: Colour,
+) -> tuple[int, int, Colour]:
+    """How far a block is drawn in `full` dots, those dots, and the ink beyond:
+    what is not on disk yet is drawn with fewer dots, and dimmer."""
+    done = filled(block, width)
+    if done is None:
+        full, done = _SPARSE, width
+    dimmed = mix(palette.background, colour, 0.55)
+    if part is None:
+        return done, full, dimmed
+    if not part.count:
+        return width, full, dimmed
+    if block.rest:
+        # The small ones are lit as far as what they weigh, from the left.
+        if part.size and block.size:
+            done = -(-part.size * width // block.size)
+        dimmed = mix(palette.background, palette.faint, 0.28)
+    return done, full, dimmed
+
+
 def _fitted(phrase: str, width: int) -> str:
     """The first sentence of `phrase` when the whole does not fit."""
     if width_of(phrase) <= width:
@@ -1097,8 +1338,11 @@ def _draw_short_sum(frame: Frame, disk: Addition, y: int) -> int:
     the column where it starts."""
     palette = frame.palette
     faint = palette.faint
-    # Nothing added: the sum says why in one word, "shared" or "kept".
-    frees = disk.frees.removeprefix("+ ").removeprefix("nothing, ")
+    # Nothing added: the sum says why in one word, "shared" or "kept". Not
+    # of links, which the fact beside it already tells.
+    said = disk.frees.removeprefix("+ ")
+    said = "nothing" if said == "nothing, hardlinked" else said
+    frees = said.removeprefix("nothing, ")
     gain = disk.frees.startswith("+ ")
     ink = {Tone.GOOD: palette.ok, Tone.WARNING: palette.warning}.get(
         disk.frees_tone, faint
