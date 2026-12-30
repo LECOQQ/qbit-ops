@@ -4180,3 +4180,68 @@ def test_why_a_read_failed_comes_from_the_type_of_the_error(
     error: Exception, motif: str
 ) -> None:
     assert failure_motif(error) == motif
+
+
+def _motif_at_sign_in(config: QbitConfig, request_timeout: float = 5.0) -> str:
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(config, request_timeout=request_timeout)
+    return failure_motif(raised.value)
+
+
+@pytest.mark.parametrize("api_key", ["", "qbt_UNMISTAKABLEFAKEKEY0000000000"])
+def test_a_closed_port_at_sign_in_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch, api_key: str
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with socket.socket() as freed:
+        freed.bind(("127.0.0.1", 0))
+        port = freed.getsockname()[1]
+    config = QbitConfig(f"http://127.0.0.1:{port}", "someone", "other", api_key)
+
+    assert _motif_at_sign_in(config) == "no answer"
+
+
+def test_no_answer_in_time_at_sign_in_is_no_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with socket.socket() as silent:
+        # It takes a connection and never answers.
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        config = QbitConfig(
+            f"http://127.0.0.1:{silent.getsockname()[1]}", "someone", "other"
+        )
+
+        assert _motif_at_sign_in(config, 0.2) == "no answer"
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_a_gateway_at_sign_in_is_no_answer(fakes: _Fakes, status: int) -> None:
+    fakes.plain_front.answers[("POST", _LOGIN)] = (status, b"")
+
+    assert _motif_at_sign_in(_config(fakes.plain_front, "http")) == "no answer"
+
+
+@pytest.mark.parametrize("refusal", ["answer", "certificate", "redirect"])
+def test_what_was_answered_or_refused_at_sign_in_could_not_be_read(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, refusal: str
+) -> None:
+    config = _config(fakes.tls, "https")
+    if refusal == "answer":
+        fakes.tls.answers[("POST", _LOGIN)] = (500, b"")
+    elif refusal == "certificate":
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+    else:
+        fakes.tls.routes[("POST", _LOGIN)] = (
+            307,
+            fakes.plain_target.url("http"),
+        )
+
+    assert _motif_at_sign_in(config) == "could not be read"
+
+
+def test_an_address_which_cannot_be_read_is_not_said_unanswered() -> None:
+    config = QbitConfig("http://[", "someone", "other")
+
+    assert _motif_at_sign_in(config) == "could not be read"

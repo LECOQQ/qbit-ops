@@ -652,11 +652,17 @@ def _connection_failure(
             return raised
     if isinstance(error, qbittorrentapi.HTTPError):
         # It did answer, so it is not said unreachable.
-        return QbitConnectionError(_answered_text(error, f" at {shown}"))
+        answered = QbitConnectionError(_answered_text(error, f" at {shown}"))
+        # Marked as `refused_login` is, for `failure_motif`: a gateway's
+        # answer says qBittorrent gave none.
+        vars(answered)["unanswered"] = not is_error_answer(error)
+        return answered
     if isinstance(error, qbittorrentapi.APIConnectionError):
         if probe_refusal:
             return QbitConnectionError(failure_text(probe_refusal))
-        return QbitConnectionError(_unreachable_text(error, raised, shown))
+        lost = QbitConnectionError(_unreachable_text(error, raised, shown))
+        vars(lost)["unanswered"] = not _certificate_refused(error)
+        return lost
     return QbitConnectionError(
         f"Unable to initialize qBittorrent client. Check {HOST_VARIABLE} and "
         "the proxy settings of the environment."
@@ -1056,7 +1062,8 @@ def failure_motif(error: Exception) -> str:
         return "login refused"
     if is_request_refused(error):
         return "access refused"
-    if (
+    # A sign-in which got none is marked by `_connection_failure`.
+    if getattr(error, "unanswered", False) or (
         is_connection_lost(error)
         and not isinstance(error, _RedirectRefused)
         and not _certificate_refused(error)
