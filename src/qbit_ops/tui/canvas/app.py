@@ -59,6 +59,7 @@ from qbit_ops.tui.data import (
 )
 from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
+    HALTED_REFUSAL,
     ConnectionState,
     TuiController,
     connection_policy,
@@ -175,6 +176,9 @@ class CanvasApp(SafeTraceApp):
         """The name of the instance on screen, `None` when none is named."""
         self.instances: Reading[tuple[InstanceSummary, ...]] = Reading()
         self._controllers = {self.instance: self.controller}
+        #: Why the TUI stopped, once an internal error did: no connection,
+        #: made before or after, sends anything then.
+        self._halted: AppError | None = None
         self._connect = connect
         self._refresh_interval = refresh_interval
         self._refresh_timer: Timer | None = None
@@ -301,6 +305,8 @@ class CanvasApp(SafeTraceApp):
                 host=host,
                 name=name,
             )
+            if self._halted:
+                controller.mark_halted(self._halted)
             self._controllers[name] = controller
             self._left[controller] = left
         return controller
@@ -463,7 +469,12 @@ class CanvasApp(SafeTraceApp):
 
     @contextmanager
     def _hold(self, waiting: Callable[[], bool]) -> Iterator[None]:
-        """No request of any instance, while a connection is being tried."""
+        """No request of any instance, while a connection is being tried.
+
+        Raises `ConfigError` once the TUI stopped: no connection is tried.
+        """
+        if self._halted:
+            raise ConfigError(HALTED_REFUSAL)
         until = time.monotonic() + LEFT_SECONDS
 
         def reading() -> bool:
@@ -653,13 +664,13 @@ class CanvasApp(SafeTraceApp):
         # logged, its type alone is shown.
         text = sanitize_tracker_text(failure_text(defect))
         self.log.error(f"{type(defect).__name__}: {text}")
-        controller.mark_halted(
-            AppError(
-                category=ErrorCategory.INTERNAL,
-                code="internal_error",
-                message=f"{type(defect).__name__}. Restart qbit-ops.",
-            )
+        self._halted = AppError(
+            category=ErrorCategory.INTERNAL,
+            code="internal_error",
+            message=f"{type(defect).__name__}. Restart qbit-ops.",
         )
+        for each in {controller, *self._controllers.values()}:
+            each.mark_halted(self._halted)
 
     def _apply_instances(self, result: Any, error: Exception | None) -> None:
         if error is not None:

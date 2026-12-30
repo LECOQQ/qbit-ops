@@ -1110,6 +1110,9 @@ class _AbandonedReadError(Exception):
 # identity: a plan read by one is never taken by another.
 _CLIENT_IDENTITIES = itertools.count(1)
 
+#: Why nothing is connected or sent once `ConnectionState.HALTED`.
+HALTED_REFUSAL = "The TUI stopped after an internal error."
+
 
 def _refuse_destination(path: Path) -> None:
     """A backup creates its file, it replaces none."""
@@ -1319,6 +1322,50 @@ class TuiController:
         self.state.stale = self.state.status is not None
         self.state.last_error = error
 
+    def _refuse_halted(self) -> None:
+        if self.state.connection is ConnectionState.HALTED:
+            raise QbitConnectionError(HALTED_REFUSAL)
+
+    def _unless_halted(
+        self, still_wanted: Callable[[], bool]
+    ) -> Callable[[], bool]:
+        """`still_wanted`, no once an internal error stopped the TUI."""
+        return lambda: (
+            still_wanted()
+            and self.state.connection is not ConnectionState.HALTED
+        )
+
+    def _record_and_apply(
+        self,
+        client: QbitClient,
+        operation: MutationOperation,
+        plan: Any,
+        apply_fn: Callable[[], object],
+        *,
+        still_wanted: Callable[[], bool],
+        warn: Callable[[str], None] | None = None,
+        incomplete: Callable[[], bool] | None = None,
+        unanswered: Callable[[], bool] | None = None,
+        recorded: Callable[[JournalEntry], None] = lambda entry: None,
+    ) -> bool:
+        """`record_and_apply` for a change of the TUI. An internal error
+        is asked about last, the journal's own reads done."""
+        sent = record_and_apply(
+            client,
+            operation,
+            plan,
+            apply_fn,
+            warn=warn or self._keep_journal_failure,
+            incomplete=incomplete,
+            unanswered=unanswered,
+            still_wanted=self._unless_halted(still_wanted),
+            name=self._name,
+            recorded=recorded,
+        )
+        if not sent:
+            self._refuse_halted()
+        return sent
+
     @property
     def max_concurrent_remote_operations(self) -> int:
         """High-water mark of simultaneous remote client operations.
@@ -1408,10 +1455,7 @@ class TuiController:
                 refusal = self._current_refusal
                 if refusal is not None:
                     raise refusal.with_traceback(None)
-                if self.state.connection is ConnectionState.HALTED:
-                    raise QbitConnectionError(
-                        "The TUI stopped after an internal error."
-                    )
+                self._refuse_halted()
                 try:
                     client = self._client_factory()
                 except QbitAuthenticationError as error:
@@ -1529,10 +1573,12 @@ class TuiController:
         """Ask for the alternative limits on or off, and return the mode
         read back afterwards. Worker threads only. `None`: nothing was
         sent."""
+        self._refuse_halted()
 
         def wanted() -> bool:
             if still_wanted is not None and not still_wanted():
                 raise _AbandonedReadError
+            self._refuse_halted()
             return True
 
         try:
@@ -1679,6 +1725,7 @@ class TuiController:
         A preview: nothing sent, and it is what would be written now.
         `None`: nothing sent, `still_wanted` said no.
         """
+        self._refuse_halted()
         try:
             with self._remote_operation(still_wanted) as client:
                 fresh = self._restore_preview(
@@ -1700,16 +1747,17 @@ class TuiController:
                 def restore() -> None:
                     done.append(
                         apply_backup_restore(
-                            client, fresh.plan, still_wanted=still_wanted
+                            client,
+                            fresh.plan,
+                            still_wanted=self._unless_halted(still_wanted),
                         )
                     )
 
-                record_and_apply(
+                self._record_and_apply(
                     client,
                     MutationOperation.BACKUP_RESTORE,
                     fresh.plan,
                     restore,
-                    warn=self._keep_journal_failure,
                     incomplete=lambda: any(
                         bool(result.failures) or result.stopped
                         for result in done
@@ -1720,7 +1768,6 @@ class TuiController:
                         for failure in result.failures
                     ),
                     still_wanted=still_wanted,
-                    name=self._name,
                 )
                 return done[0] if done else None
         except _AbandonedReadError:
@@ -2493,20 +2540,19 @@ class TuiController:
                 f"{plan.action!r} is not a TUI-reachable bulk action -- the "
                 "TUI never applies 'delete'."
             )
+        self._refuse_halted()
         with self._remote_operation() as client:
             if should_proceed is not None and not should_proceed():
                 return False
             # Set first: a call failing halfway has still changed things.
             self._reread_library = True
             self.state.journal_failure = None
-            return record_and_apply(
+            return self._record_and_apply(
                 client,
                 MutationOperation(f"torrents_{plan.action}"),
                 plan,
                 lambda: apply_bulk_torrent_action(client, plan),
-                warn=self._keep_journal_failure,
                 still_wanted=should_proceed or (lambda: True),
-                name=self._name,
                 recorded=recorded,
             )
 
@@ -2558,6 +2604,7 @@ class TuiController:
         listing on screen and this call do not share one client. Raises as
         the read does, with nothing sent.
         """
+        self._refuse_halted()
 
         def proceed() -> bool:
             return still_wanted() and (
@@ -2662,6 +2709,7 @@ class TuiController:
 
         The one path of the TUI that sends a delete.
         """
+        self._refuse_halted()
 
         def proceed() -> bool:
             return still_wanted() and (
@@ -2693,14 +2741,12 @@ class TuiController:
                 # Set first: a call failing halfway has still changed things.
                 self._reread_library = True
                 self.state.journal_failure = None
-                if not record_and_apply(
+                if not self._record_and_apply(
                     client,
                     MutationOperation.TORRENTS_DELETE,
                     plan,
                     send,
-                    warn=self._keep_journal_failure,
                     still_wanted=proceed,
-                    name=self._name,
                 ):
                     return None
         except Exception as error:
@@ -2748,6 +2794,7 @@ class TuiController:
         `None`, and nothing sent, once `still_wanted` says no, or when the
         plan, the listing on screen and this call do not share one client.
         """
+        self._refuse_halted()
         try:
             with self._remote_operation(still_wanted) as client:
                 if (
@@ -2755,6 +2802,8 @@ class TuiController:
                     or not self.lists_client_of(fresh)
                 ):
                     return None
+                # Asked again: the wait for the client may have been long.
+                self._refuse_halted()
                 (outcome,) = apply_torrent_add(
                     client,
                     fresh.plan,
@@ -2811,6 +2860,7 @@ class TuiController:
         It is asked again before each batch: the result says what was not
         sent.
         """
+        self._refuse_halted()
         result: TorrentImportResult | None = None
         try:
             with self._remote_operation(still_wanted) as client:
@@ -2829,25 +2879,23 @@ class TuiController:
                         save_path=save_path,
                         tags=tags,
                         paused=stopped,
-                        still_wanted=still_wanted,
+                        still_wanted=self._unless_halted(still_wanted),
                     )
                     return result
 
                 # Set first: a call failing halfway has still added things.
                 self._reread_library = True
                 self.state.journal_failure = None
-                record_and_apply(
+                self._record_and_apply(
                     client,
                     MutationOperation.TORRENTS_IMPORT,
                     fresh.plan,
                     apply,
-                    warn=self._keep_journal_failure,
                     incomplete=lambda: (
                         result is not None
                         and bool(result.failed or result.pending_hashes)
                     ),
                     still_wanted=still_wanted,
-                    name=self._name,
                 )
                 return result
         except _AbandonedReadError:
@@ -2932,6 +2980,7 @@ class TuiController:
         `None`: nothing sent, `still_wanted` said no, or the preview, the
         listing on screen and this call do not share one client.
         """
+        self._refuse_halted()
         try:
             with self._remote_operation(still_wanted) as client:
                 if not (
@@ -2950,14 +2999,12 @@ class TuiController:
                 self._reread_library = True
                 self.trackers_owed = True
                 self.state.journal_failure = None
-                sent = record_and_apply(
+                sent = self._record_and_apply(
                     client,
                     _TRACKER_OPERATIONS[type(fresh.plan)],
                     fresh.plan,
                     _tracker_apply(client, fresh.plan),
-                    warn=self._keep_journal_failure,
                     still_wanted=still_wanted,
-                    name=self._name,
                     recorded=recorded,
                 )
                 return (True, fresh) if sent else None
@@ -2994,6 +3041,7 @@ class TuiController:
         `None`, and nothing sent, once `still_wanted` says no, or when the
         plan, the listing on screen and this call do not share one client.
         """
+        self._refuse_halted()
         entry, record = fresh.entry, fresh.entry.record
         assert record is not None
         warnings: list[str] = []
@@ -3020,14 +3068,13 @@ class TuiController:
                 ):
                     self.trackers_owed = True
                 # Asked again there: the reading took time.
-                if not record_and_apply(
+                if not self._record_and_apply(
                     client,
                     MutationOperation.UNDO,
                     fresh.plan,
                     partial(apply_undo, client, fresh.plan),
                     warn=warnings.append,
                     still_wanted=still_wanted,
-                    name=self._name,
                 ):
                     return None
                 mark_undone(
