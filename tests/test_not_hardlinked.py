@@ -598,6 +598,76 @@ def test_a_figure_which_may_fall_short_is_not_taken(tmp_path: Path) -> None:
     assert plan.files.hardlinked_bytes == 0
 
 
+def _episodes(root: Path) -> list[dict[str, Any]]:
+    """Three torrents of one folder, which qBittorrent lists as sharing it,
+    and a linked one: without a hardlink, a disk proves nothing."""
+    folder = root / "downloads/show"
+    _write(folder / "1.mkv")
+    linked = _write(root / "downloads/linked.mkv")
+    _link(linked, root / "library/linked.mkv")
+    return [
+        _torrent(f"episode{number}", folder, save_path=str(folder.parent))
+        for number in (1, 2, 3)
+    ] + [_torrent("linked", linked)]
+
+
+def test_with_no_figure_to_prove_the_listed_one_keeps_its_warning(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    """Three files for three torrents listed as one: the files may be theirs
+    one each, so nothing about links is claimed."""
+    configure_qbit_backend(client=FakeQbitClient(torrents=_episodes(tmp_path)))
+    for name in ("2.mkv", "3.mkv"):
+        _write(tmp_path / "downloads/show" / name)
+
+    document = _preview(runner)
+    table = runner.invoke(
+        app, ["torrents", "delete", "--not-hardlinked", "--with-data"]
+    )
+
+    assert document["freed_bytes"] == SIZE
+    assert "hardlinked_bytes" not in document
+    assert "Hardlinks are not detected" in table.stdout
+    assert f"Frees {SIZE} B" in table.stdout
+    assert "Shared between them" not in table.stdout
+    assert "held by hardlinks" not in table.stdout
+    assert "nothing" not in table.stdout.lower()
+
+
+@pytest.mark.parametrize(
+    ("options", "answers", "questions"),
+    [(["--yes"], "", 0), ([], "y\nn\n", 2)],
+    ids=["unattended", "asked again"],
+)
+def test_a_figure_no_longer_provable_sends_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+    answers: str,
+    questions: int,
+) -> None:
+    make_interactive(monkeypatch)
+    client = FakeQbitClient(torrents=_episodes(tmp_path))
+    configure_qbit_backend(client=client)
+
+    def _added() -> None:
+        for name in ("2.mkv", "3.mkv"):
+            _write(tmp_path / "downloads/show" / name)
+
+    _change_before_the_send(monkeypatch, _added)
+
+    result = _delete(runner, *options, answers=answers)
+
+    # The figure does not move: only what proves it is gone.
+    assert _questions(result) == questions
+    assert _sent(client) == []
+    assert read_journal() == []
+    assert "Hardlinks are not detected" in result.stdout
+    assert result.exit_code == (ExitCode.ERROR if options else ExitCode.SUCCESS)
+
+
 # Every command which takes the filters, with what it needs to run.
 _TAKING_THE_FILTER: dict[str, list[str]] = {
     "peers": [],
