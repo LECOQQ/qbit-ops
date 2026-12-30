@@ -101,6 +101,7 @@ __all__ = [
     "CategoryNotFoundError",
     "HashActionOutcome",
     "HashActionStatus",
+    "LinksChangedError",
     "NO_RATE_LIMIT_MESSAGE",
     "NO_TAG_NAME_MESSAGE",
     "PartialDeleteError",
@@ -1242,12 +1243,28 @@ def apply_bulk_torrent_action(
             plan = _delete_with_data(client, plan, hashes)
         else:
             _call_bulk_torrent_action(client, plan.action, hashes)
-    except (PartialDeleteError, NoFileFoundError):
-        # No file found while reading the links again: nothing was sent.
+    except (PartialDeleteError, NoFileFoundError, LinksChangedError):
+        # The last two: reading the links again, before anything was sent.
         raise
     except Exception as error:
         raise RuntimeError(_failed_action(plan.action, error)) from error
     return plan
+
+
+def _as_confirmed(plan: BulkTorrentActionPlan) -> tuple[object, ...]:
+    """What the preview of a delete with data says it does: two plans which
+    differ here are not confirmed by one answer."""
+    files = plan.files
+    assert files is not None
+    return (
+        {change.hash for change in plan.changes},
+        {entry.hash.lower() for entry in files.shared},
+        files.freed_bytes,
+        files.freed_is_minimum,
+        files.kept_bytes,
+        files.hardlinked_bytes,
+        plan.links_counted,
+    )
 
 
 def _going(
@@ -1271,8 +1288,10 @@ def _delete_with_data(
 ) -> BulkTorrentActionPlan:
     """The only path that removes data. The library is read and judged
     again, on top of what the plan already listed, and so are the links
-    of a delete filtered on them."""
+    of a delete filtered on them: it then sends nothing unless it would
+    still do what the plan says."""
     library = list(client.torrents_info())
+    confirmed = plan
     links = plan.filters.not_hardlinked
     if links is not None:
         # Before the judgement: a torrent that leaves the selection now
@@ -1283,24 +1302,27 @@ def _delete_with_data(
         plan = replace(
             plan,
             changes=tuple(c for c in plan.changes if c.hash in unlinked),
-            left_out_by_links=left,
-            links_counted=False,
+            left_out_by_links=plan.left_out_by_links + left,
         )
         if not hashes:
-            return replace(plan, files=None)
+            raise LinksChangedError(
+                replace(plan, files=None, links_counted=False)
+            )
     report = judge_delete_files(
         client,
         library,
         hashes,
         delete_shared_files=plan.delete_shared_files,
-        already_kept=plan.files.shared if plan.files else (),
+        already_kept=confirmed.files.shared if confirmed.files else (),
     )
     if links is not None:
         report, counted = links.count_links(
             report,
             _going(plan.changes, report, plan.delete_shared_files),
         )
-        plan = replace(plan, links_counted=counted)
+        plan = replace(plan, files=report, links_counted=counted)
+        if _as_confirmed(plan) != _as_confirmed(confirmed):
+            raise LinksChangedError(plan)
     plan = replace(plan, files=report)
     kept = (
         set[str]()
@@ -1373,6 +1395,18 @@ class PartialDeleteError(RuntimeError):
         self.plan = plan
         self.removed = removed
         self.unconfirmed = unconfirmed
+
+
+class LinksChangedError(RuntimeError):
+    """A delete filtered on hardlinks no longer does what its plan says, so
+    nothing was sent. `plan` is what it would do now, to be confirmed."""
+
+    def __init__(self, plan: BulkTorrentActionPlan) -> None:
+        super().__init__(
+            "The torrents or the space freed have changed since the preview: "
+            "nothing was sent."
+        )
+        self.plan = plan
 
 
 class HashActionStatus(StrEnum):

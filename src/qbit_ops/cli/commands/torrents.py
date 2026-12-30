@@ -1,11 +1,11 @@
 """Register the `torrents` command group."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 
@@ -24,7 +24,9 @@ from qbit_core.features.torrent_import import (
     plan_torrent_import,
 )
 from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
     CategoryNotFoundError,
+    LinksChangedError,
     PartialDeleteError,
     TorrentBulkAction,
     apply_bulk_torrent_action,
@@ -407,16 +409,19 @@ def _run_bulk_torrent_action(
 
     def _apply() -> object:
         nonlocal plan
-        try:
-            plan = apply_bulk_torrent_action(client, plan)
-        except PartialDeleteError as error:
-            if machine_readable:
-                _print_partial_delete(error)
-            error_boundary.fail(cli_message(error))
-        except NoFileFoundError as error:
-            error_boundary.fail_no_file_found(error, " Nothing was deleted.")
-        except RuntimeError as error:
-            error_boundary.fail(cli_message(error))
+        with rendering.transient_spinner(
+            "Reading hardlinks again before deleting...",
+            enabled=enabled
+            and delete_files
+            and plan.filters.not_hardlinked is not None,
+        ):
+            plan = _applied_or_stopped(
+                client,
+                plan,
+                unattended=assume_yes,
+                machine_readable=machine_readable,
+                verbose=verbose,
+            )
         return plan
 
     # `run_mutation` owns the status: it is the only thing that knows
@@ -446,36 +451,106 @@ def _run_bulk_torrent_action(
             details=verbose and not listed,
         )
 
-    run_mutation(
-        operation=operation,
-        dry_run=dry_run,
-        assume_yes=assume_yes,
-        matched=plan.matched,
-        targets=len(plan.changes),
-        then=_finish,
-        has_changes=bool(plan.changes),
-        apply_fn=_apply,
-        record=(client, plan),
-        summary_rows=_summary_rows,
-        quiet=machine_readable,
-        confirmation_message=(
-            rendering.bulk_delete_confirmation_message(plan)
-            if action == "delete"
-            else None
-        ),
-        question_start=(
-            rendering.bulk_delete_question_start(plan)
-            if action == "delete"
-            else "Apply to"
-        ),
-        details=(
-            _delete_details
-            if action == "delete"
-            else lambda _applied: rendering.print_category_moves(plan)
-        ),
-    )
+    def _mutate() -> None:
+        run_mutation(
+            operation=operation,
+            dry_run=dry_run,
+            assume_yes=assume_yes,
+            matched=plan.matched,
+            targets=len(plan.changes),
+            then=_finish,
+            has_changes=bool(plan.changes),
+            apply_fn=_apply,
+            record=(client, plan),
+            summary_rows=_summary_rows,
+            quiet=machine_readable,
+            confirmation_message=(
+                rendering.bulk_delete_confirmation_message(plan)
+                if action == "delete"
+                else None
+            ),
+            question_start=(
+                rendering.bulk_delete_question_start(plan)
+                if action == "delete"
+                else "Apply to"
+            ),
+            details=(
+                _delete_details
+                if action == "delete"
+                else lambda _applied: rendering.print_category_moves(plan)
+            ),
+        )
 
+    def _adopt(now: BulkTorrentActionPlan) -> None:
+        nonlocal plan
+        plan = now
+
+    _until_confirmed(_mutate, _adopt)
     exit_if_no_targeted_matches(plan.matched)
+
+
+def _until_confirmed(
+    mutate: Callable[[], None],
+    adopt: Callable[[BulkTorrentActionPlan], None],
+) -> None:
+    """Run `mutate` again as long as what it was confirmed for no longer
+    holds: the new plan is shown and asked about like the first."""
+    while True:
+        try:
+            mutate()
+            return
+        except LinksChangedError as error:
+            adopt(error.plan)
+            rendering.print_warning(str(error))
+
+
+def _applied_or_stopped(
+    client: Any,
+    plan: BulkTorrentActionPlan,
+    *,
+    unattended: bool,
+    machine_readable: bool,
+    verbose: bool,
+) -> BulkTorrentActionPlan:
+    """Apply `plan`, or stop saying why not."""
+    try:
+        return apply_bulk_torrent_action(client, plan)
+    except LinksChangedError as error:
+        _stop_unless_askable(
+            error,
+            unattended=unattended,
+            machine_readable=machine_readable,
+            verbose=verbose,
+        )
+    except PartialDeleteError as error:
+        if machine_readable:
+            _print_partial_delete(error)
+        error_boundary.fail(cli_message(error))
+    except NoFileFoundError as error:
+        error_boundary.fail_no_file_found(error, " Nothing was deleted.")
+    except RuntimeError as error:
+        error_boundary.fail(cli_message(error))
+
+
+def _stop_unless_askable(
+    error: LinksChangedError,
+    *,
+    unattended: bool,
+    machine_readable: bool,
+    verbose: bool,
+) -> NoReturn:
+    """Raise `error` for a new question when one can be put: one instance, a
+    person there and something left to delete. Else stop, showing what would
+    have gone."""
+    if error.plan.changes and not (
+        unattended or machine_readable or fleet.planning()
+    ):
+        raise error
+    if not machine_readable:
+        rendering.print_bulk_delete_listing(
+            error.plan, applied=False, verbose=verbose
+        )
+    error_boundary.fail(cli_message(error))
 
 
 def _tell_bulk_result(

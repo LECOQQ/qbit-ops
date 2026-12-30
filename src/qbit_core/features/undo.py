@@ -693,15 +693,6 @@ def _with_removal(record: ChangeRecord, plan: object) -> ChangeRecord:
     delete_files = getattr(plan, "delete_files", None)
     if delete_files is None:
         return record
-    # Written down before applying, then left in the library: not removed.
-    left = {
-        change.hash.lower() for change in getattr(plan, "left_out_by_links", ())
-    }
-    if left:
-        torrents = tuple(
-            t for t in record.torrents if t.hash.lower() not in left
-        )
-        record = replace(record, torrents=torrents, count=len(torrents))
     if not delete_files:
         return replace(record, files="kept")
     report = getattr(plan, "files", None)
