@@ -1302,6 +1302,26 @@ def test_statistics_starts_category_bars_nine_cells_after_the_name() -> None:
     assert first[name + 9] in "━╾─" and first[name + 8] == " "
 
 
+def test_statistics_sizes_each_category() -> None:
+    held = [("iso", 3), ("books", 1), ("", 2), ("iso", 2), ("", 1)]
+    torrents = [
+        torrent(number, category=category, size=gib * 2**30)
+        for number, (category, gib) in enumerate(held, start=1)
+    ]
+
+    shown = _statistics(library_client(torrents=torrents))
+
+    rows = [
+        re.fullmatch(r"(.*?)\s+[━╾─]+\s+(.+)", line)
+        for line in _box(shown, "Categories")
+    ]
+    assert [(row[1], row[2]) for row in rows if row] == [
+        ("iso", "5.0 GiB"),
+        ("none", "3.0 GiB"),
+        ("books", "1.0 GiB"),
+    ]
+
+
 def test_an_empty_library_still_tells_how_the_instance_is_set_up() -> None:
     client = library_client(torrents=[])
     client.preferences.update(_QUEUE)
