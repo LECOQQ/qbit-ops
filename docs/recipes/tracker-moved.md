@@ -15,7 +15,7 @@ address. Pick the line that matches, then preview and apply.
 | still answers, a second one is available | [`trackers add-if-present`](#-add-the-new-one-beside-it) |
 | is dead, nothing replaces it | [`trackers remove`](#-remove-a-dead-tracker) |
 
-![A torrent has old.example and other.example. trackers replace leaves new.example and other.example, trackers add-if-present leaves all three, and trackers remove leaves other.example. Each one previews first.](../assets/tracker-actions.svg)
+![Before, a torrent has the tracker old and another tracker, other. replace takes old away and adds new. add-if-present adds new and old stays. remove takes old away. other stays in all three.](../assets/tracker-actions.svg)
 
 You need qbit-ops [installed](../INSTALL.md) and connected
 (`qbit-ops init`). To see which torrents are concerned:
