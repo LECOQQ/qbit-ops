@@ -4,7 +4,7 @@ description: "Agissez sur un torrent, une liste de hashes ou tout, retrouvez un 
 lang: fr
 translation: reference/lists-and-search/
 ---
-<!-- translates: docs/reference/lists-and-search.md 67d1631461c0 -->
+<!-- translates: docs/reference/lists-and-search.md c44ab9012897 -->
 
 # Listes et recherche
 
@@ -110,9 +110,10 @@ jamais la sélection. Les torrents sans valeur pour le champ trié viennent en
 dernier.
 
 `--sort freed` ajoute une colonne `Frees` : la place que
-`torrents delete --with-data` libérerait pour chaque torrent pris seul. Les
-liens durs ne sont pas détectés. Voyez
-[Suppression et espace](suppression-et-espace.md).
+`torrents delete --with-data` libérerait pour chaque torrent pris seul. La
+colonne ne lit pas les liens durs :
+[`--not-hardlinked`](../filtres.md#liens-durs) écarte les torrents liés
+ailleurs. Voyez [Suppression et espace](suppression-et-espace.md).
 
 **Sans rapport de tracker, la colonne `Seeds` compte les seeders vus parmi les
 pairs, souvent `0` : cela ne dit pas qu'un torrent est rare.**

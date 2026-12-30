@@ -4,7 +4,7 @@ description: "Lister, chercher, taguer, brider, importer et supprimer des torren
 lang: fr
 translation: COMMANDS/
 ---
-<!-- translates: docs/COMMANDS.md e36a01cc95ab -->
+<!-- translates: docs/COMMANDS.md 6848ca1c4f1f -->
 
 # Commandes
 
@@ -132,7 +132,9 @@ Ses règles et ses codes de sortie sont dans
 
 Tout changement reste un simple aperçu tant que vous n'ajoutez pas
 `--no-dry-run`. Ce que vous confirmez est ce qui s'exécute : la commande ne
-refait pas la recherche.
+refait pas la recherche. Une exception :
+[`delete --with-data --not-hardlinked`](reference/suppression-et-espace.md#-avec---not-hardlinked)
+relit les fichiers, et n'envoie rien si la réponse a changé.
 
 | Risque | Changements | Avec `--no-dry-run` |
 | --- | --- | --- |

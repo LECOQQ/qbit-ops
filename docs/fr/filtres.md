@@ -4,7 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
-<!-- translates: docs/FILTERS.md 15aaf19804de -->
+<!-- translates: docs/FILTERS.md 16df8fa140ef -->
 
 # Filtres
 
@@ -123,6 +123,12 @@ d'abord par une catégorie ou un état.
 | `--private` | | privés (qBittorrent 5.0+) |
 | `--public` | | publics (qBittorrent 5.0+) |
 
+### Fichiers
+
+| Filtre | Exemple | Garde les torrents |
+| --- | --- | --- |
+| `--not-hardlinked` | | sans [lien dur](#liens-durs) hors de vos torrents ; lit les fichiers là où la commande tourne |
+
 ## 📏 Les unités
 
 | Type | À écrire | Refusé |
@@ -152,7 +158,7 @@ d'abord par une catégorie ou un état.
 | `torrents search` | refuse `--tracker`, `--exclude-tracker`, `--tracker-health`, `--unregistered`, `--seeds-min` et `--seeds-max` |
 | `trackers list` | ni `--exclude-tracker` ni `--no-tracker` ; `--tracker` prend une seule valeur |
 | `trackers status` | comme `trackers list`, et pas de `--tracker-health` |
-| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | aucun filtre de tracker : `--tracker` ou `--source` désigne le tracker que vous modifiez |
+| `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | aucun filtre de tracker : `--tracker` ou `--source` désigne le tracker que vous modifiez ; pas de `--not-hardlinked` |
 
 Un hash, une liste, tous les torrents ou une recherche par nom : voyez
 [Listes et recherche](reference/listes-et-recherche.md).
@@ -192,3 +198,31 @@ Un hash, une liste, tous les torrents ou une recherche par nom : voyez
 - Le verdict porte sur le torrent : un tracker mort sur trois donne `warning`.
 - Un torrent sans tracker n'a aucun verdict, pas même `unknown`.
 - `qbit-ops explain torrent --hash HASH` montre sur quoi il repose.
+
+### Liens durs
+
+```bash
+qbit-ops torrents list --not-hardlinked --inactive-for 90d
+```
+
+- qbit-ops lit les noms, les tailles et le nombre de liens
+  ([où sont les fichiers](reference/suppression-et-espace.md#-où-sont-les-fichiers))
+  et juge chaque torrent par rapport à toute la bibliothèque : un lien entre deux
+  torrents n'est pas un lien extérieur.
+- Un fichier de moins d'un dixième du plus gros fichier du torrent, un
+  sous-titre ou un échantillon, ne compte pas.
+- Un torrent dont une partie des fichiers seulement est liée ne correspond pas,
+  pas plus qu'un torrent qui ne peut pas être lu. La commande dit sur la sortie
+  d'erreur combien n'ont pas pu être lus, et quand la lecture s'est arrêtée à
+  ses 30 secondes.
+- Quand aucun fichier n'est trouvé sur cette machine, elle s'arrête avec le code
+  de sortie `4` et nomme `QBIT_PATH_MAP`.
+- Avec plusieurs instances, comme sur la page Space, les fichiers de toutes sont
+  lus ensemble, chacune avec son propre réglage de chemins : un lien qu'un
+  torrent d'une instance détient est à l'intérieur pour les autres. Une instance
+  qui ne répond pas est nommée et ses fichiers ne sont pas lus.
+- `--instance NAME` juge cette instance seule, et une commande sans `--instance`
+  juge seulement celle par défaut : un lien détenu par un torrent d'une autre
+  instance est alors extérieur.
+- Avec `delete --with-data`,
+  [la place libérée compte les liens](reference/suppression-et-espace.md#-avec---not-hardlinked).
