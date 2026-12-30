@@ -243,6 +243,19 @@ class HardlinkScan:
         roots, entries, _ = removed
         return _given_back(roots.values(), entries)
 
+    def held_bytes(self, deleted: Iterable[TorrentKey]) -> int | None:
+        """The bytes of the files of `deleted` which a link elsewhere keeps:
+        outside them, not between them. `None` unless all was read."""
+        removed = self._removed(deleted)
+        if removed is None:
+            return None
+        _, entries, files = removed
+        return sum(
+            file.size
+            for inode, file in files.items()
+            if file.links > len(entries[inode])
+        )
+
     def only_a_floor(self, deleted: Iterable[TorrentKey]) -> bool:
         """Whether no figure is to be claimed from `freed_bytes(deleted)`.
 

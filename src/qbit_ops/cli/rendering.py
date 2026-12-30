@@ -3203,18 +3203,29 @@ def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
     selected = _format_optional_bytes(files.selected_bytes)
     # The figure the delete is run for stands out; unknown, it does not.
     style = "" if files.freed_bytes is None else "bold cyan"
+    # With the links read, what the chosen torrents share is not held back.
+    shared = files.counted_once_bytes if plan.links_counted else None
     gap = [
         f"{format_bytes(byte_count)} {reason}"
         for byte_count, reason in (
             (files.kept_bytes, "in torrents that keep their files"),
             (files.not_downloaded_bytes, "not downloaded"),
-            (files.counted_once_bytes, "counted once in shared files"),
+            (
+                None if plan.links_counted else files.counted_once_bytes,
+                "counted once in shared files",
+            ),
             (files.hardlinked_bytes, "held by hardlinks"),
         )
         if byte_count
     ]
     if gap:
         console.print(literal(f"Not freed: {', '.join(gap)}."))
+    if shared:
+        console.print(
+            literal(
+                f"Shared between them: {format_bytes(shared)}, counted once."
+            )
+        )
     console.print(
         Text.assemble(
             "Frees ",
