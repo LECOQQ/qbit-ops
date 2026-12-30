@@ -64,7 +64,7 @@ _DOUBT_TEXT: dict[MoveDoubt, str | tuple[str, str]] = {
         "they are moving or outside the save path",
         "they are moving or outside their save paths",
     ),
-    MoveDoubt.VERSION: "that depends on the qBittorrent version",
+    MoveDoubt.VERSION: "whether they move depends on the qBittorrent version",
 }
 
 
@@ -82,13 +82,15 @@ class CategoryMoves:
     qBittorrent 4.6, which ignores the parent category's folder, would go.
     `switched_to_manual` torrents leave automatic management. Whether their
     files move first depends on the version: those not proven in place are
-    in `may_move` too.
+    in `may_move` too. `changed` counts every torrent the change modifies,
+    moving or not.
     """
 
     destinations: tuple[str, ...] = field(default=(), repr=False)
     moving: tuple[str, ...] = ()
     may_move: tuple[UncertainMove, ...] = ()
     switched_to_manual: tuple[str, ...] = ()
+    changed: int = 0
 
 
 def judge_category_moves(
@@ -136,6 +138,7 @@ def judge_category_moves(
         moving=tuple(moving),
         may_move=tuple(may_move),
         switched_to_manual=tuple(switched),
+        changed=len(torrents),
     )
 
 
@@ -284,10 +287,11 @@ def describe_category_moves(moves: CategoryMoves) -> tuple[str, ...]:
         switch = "torrent switches" if count == 1 else "torrents switch"
         lines.append(f"{count} {switch} to manual management.")
     if moves.moving:
-        lines.append(f"{_files(len(moves.moving))} move to {where}.")
+        files = _files(len(moves.moving), moves.changed)
+        lines.append(f"{files} move to {where}.")
     doubts = Counter(move.reason for move in moves.may_move)
     lines.extend(
-        _may_move(reason, doubts[reason], where)
+        _may_move(reason, doubts[reason], moves.changed, where)
         for reason in _DOUBT_TEXT
         if doubts[reason]
     )
@@ -304,7 +308,7 @@ def describe_category_moves_in_one(moves: CategoryMoves) -> str | None:
     unsure = len(moves.may_move)
     if moves.switched_to_manual:
         # Nothing is then sure to move.
-        files = _files(unsure).lower()
+        files = _files(unsure, moves.changed).lower()
         return f"{lines[0][:-1]}; {files} may move to {where}."
     if moves.moving:
         count = len(moves.moving)
@@ -313,7 +317,7 @@ def describe_category_moves_in_one(moves: CategoryMoves) -> str | None:
             f"Files of {count} {torrents} move to {where}, {unsure} more "
             "may move."
         )
-    return f"{_files(unsure)} may move to {where}."
+    return f"{_files(unsure, moves.changed)} may move to {where}."
 
 
 def _where(moves: CategoryMoves) -> str:
@@ -324,15 +328,19 @@ def _where(moves: CategoryMoves) -> str:
     return f"{moves.destinations[0]} (qBittorrent 4.6: {moves.destinations[1]})"
 
 
-def _files(count: int) -> str:
-    return "Files" if count == 1 else f"Files of {count} torrents"
+def _files(count: int, changed: int) -> str:
+    """Without a count only when the change is of a single torrent."""
+    if count == 1 and changed <= 1:
+        return "Files"
+    return f"Files of {count} {'torrent' if count == 1 else 'torrents'}"
 
 
-def _may_move(reason: MoveDoubt, count: int, where: str) -> str:
+def _may_move(reason: MoveDoubt, count: int, changed: int, where: str) -> str:
     text = _DOUBT_TEXT[reason]
     if not isinstance(text, str):
         text = text[0 if count == 1 else 1]
+    files = _files(count, changed)
     if reason is MoveDoubt.SETTINGS_UNREAD:
-        return f"Files may move: {text}."
+        return f"{files} may move: {text}."
     to = "" if reason is MoveDoubt.UNKNOWN_DESTINATION else f" to {where}"
-    return f"{_files(count)} may move{to}: {text}."
+    return f"{files} may move{to}: {text}."
