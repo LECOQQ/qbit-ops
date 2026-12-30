@@ -502,24 +502,24 @@ class DeleteWindow(Window):
             bool(going.torrents)
             and (len(torrents) > 1 or bool(self.target.owners))
         )
-        # A short window where the whole question does not fit draws no box
-        # around the names, no rule between the choices and no blank line
-        # before the way out. So does a taller one whose card lists an
-        # instance not read.
+        # A question which does not fit draws no box around the names, no
+        # rule between the choices and no blank line before the way out. A
+        # short window also keeps the top bar, as does a taller one whose card
+        # lists an instance not read; another only has to be whole.
         short = narrow.short(frame.height)
         told = bool(self.change.report)
-        # What the notes keep of a short window: a row for each thing
+        # What the notes keep of such a question: a row for each thing
         # which may be to count.
         kept = 5
-        if short or self._unread():
-            said_lines = len(
-                by_rank(notes, width - 10, 4, kept, ink_of_rest, told=told)
-            )
-            whole = y - top + said_lines + bool(said_lines) + 3
-            whole += 3 * len(offered) + 1 if offered else 0
-            if listing:
-                whole += len(self._rows(going, names)) + 2
-            short = whole > frame.height - narrow.KEPT_LINES
+        spared = narrow.KEPT_LINES if short or self._unread() else 4
+        said_lines = len(
+            by_rank(notes, width - 10, 4, kept, ink_of_rest, told=told)
+        )
+        whole = y - top + said_lines + bool(said_lines) + 3
+        whole += 3 * len(offered) + 1 if offered else 0
+        if listing:
+            whole += len(self._rows(going, names)) + 2
+        short = whole > frame.height - spared
         if listing and short:
             # The choices and their box, the notes and the way out follow.
             after = 2 * len(offered) + 2 if offered else 0

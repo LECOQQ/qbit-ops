@@ -2540,11 +2540,26 @@ def _sheet_asked(kind: str, count: int, told: bool) -> _Together:
     return both
 
 
+def _delete_asked(kind: str, count: int, told: bool) -> _Together:
+    refusing = range(0, count, 2) if told else ()
+    files = kind == "delete-files"
+    choose = _FILES if files else ("down",)
+    both = (_to_delete if files else _boxes)(count, refusing)
+    _at_ease(both, _ALL)
+    _unreadable(both, count)
+    _at_ease(both, ("a", "d", *choose))
+    if told:
+        _at_ease(both, ("enter",))
+        _at_ease(both, choose)
+    return both
+
+
 _CONFIRMATIONS: dict[str, Callable[[str, int, bool], _Together]] = {
     **dict.fromkeys(
         ("pause", "resume", "reannounce", "category", "tags", "limits"),
         _selection_asked,
     ),
+    **dict.fromkeys(("delete", "delete-files"), _delete_asked),
     "undo": lambda kind, count, told: _undo_asked(count, told),
     **dict.fromkeys(_SHEETS, _sheet_asked),
 }
@@ -2566,11 +2581,16 @@ def _counted_lines(
             stands = "{} instance"
         elif "Files move" in row:
             stands = "Files move on {} instance"
+        elif "Files kept" in row:
+            stands = "Files kept on {} instance"
         elif int(number) in refused:
             stands = "Failed on {} instance"
         else:
             continue
         found.setdefault(stands, {})[row.rstrip()] = int(number)
+    # A row of the card of a delete, counted by its last one.
+    for row, number in re.findall(r"(On box-(\d+)  [^│]*)", said):
+        found.setdefault("more instances", {})[row.rstrip()] = int(number)
     return found
 
 
