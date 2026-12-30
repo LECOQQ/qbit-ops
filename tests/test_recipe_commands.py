@@ -31,8 +31,9 @@ PAGES = sorted(
         "ERRORS_AND_EXIT_CODES.md",
     )
     for page in DOCS.glob(pattern)
-    # The MCP page installs a server and configures a client: no command.
-    if page.name != "mcp.md"
+    # The MCP page installs a server and configures a client, the TUI and
+    # theme pages show a screen: no command to copy.
+    if page.name not in ("mcp.md", "themes.md") and page.parent.name != "tui"
 )
 
 

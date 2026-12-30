@@ -4,7 +4,7 @@ description: "Décrivez plusieurs qBittorrent dans un seul fichier, choisissez-e
 lang: fr
 translation: reference/several-instances/
 ---
-<!-- translates: docs/reference/several-instances.md c0ab41e7f98f -->
+<!-- translates: docs/reference/several-instances.md ee14e3fe94f7 -->
 
 # Plusieurs instances
 
@@ -49,8 +49,9 @@ QBIT_SEEDBOX_API_KEY=...
 - Sans `--instance`, si votre shell exporte sans préfixe l'un des cinq réglages
   ci-dessus alors que l'instance par défaut ne le lit pas, la commande sort avec
   le code `4` : retirez-le du shell ou passez `--instance`.
-- La TUI garde l'instance avec laquelle elle a démarré. Le serveur MCP et la
-  complétion lisent l'instance par défaut.
+- `qbit-ops tui` s'ouvre sur l'instance que ce tableau nomme, et `o` passe à une
+  autre, ou à toutes. Le serveur MCP et la complétion lisent l'instance par
+  défaut.
 
 ## 🛠️ Modifier la liste
 

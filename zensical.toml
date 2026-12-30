@@ -25,7 +25,17 @@ nav = [
     { "Connect" = "reference/connect.md" },
     { "Several instances" = "reference/several-instances.md" },
   ] },
-  # The page "The TUI" goes here, between Start and Recipes.
+  { "The TUI" = [
+    { "Tour" = "tui/index.md" },
+    { "Overview" = "tui/overview.md" },
+    { "Torrents" = "tui/torrents.md" },
+    { "Trackers" = "tui/trackers.md" },
+    { "Space" = "tui/space.md" },
+    { "History" = "tui/history.md" },
+    { "Instances" = "tui/instances.md" },
+    { "Keyboard" = "tui/keyboard.md" },
+    { "Themes" = "THEMES.md" },
+  ] },
   { "Recipes" = [
     { "Change your passkey" = "recipes/change-passkey.md" },
     { "Follow a tracker that moved" = "recipes/tracker-moved.md" },
@@ -62,6 +72,17 @@ nav = [
       { "Installer" = "fr/installer.md" },
       { "Connexion" = "fr/reference/connexion.md" },
       { "Plusieurs instances" = "fr/reference/plusieurs-instances.md" },
+    ] },
+    { "La TUI" = [
+      { "Visite guidée" = "fr/tui/index.md" },
+      { "Overview" = "fr/tui/vue-d-ensemble.md" },
+      { "Torrents" = "fr/tui/torrents.md" },
+      { "Trackers" = "fr/tui/trackers.md" },
+      { "Space" = "fr/tui/espace.md" },
+      { "History" = "fr/tui/historique.md" },
+      { "Instances" = "fr/tui/instances.md" },
+      { "Clavier" = "fr/tui/clavier.md" },
+      { "Thèmes" = "fr/themes.md" },
     ] },
     { "Recettes" = [
       { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },

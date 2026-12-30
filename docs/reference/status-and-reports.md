@@ -95,8 +95,8 @@ filters as `stats` and reads the 500 fastest active torrents at most.
 qbit-ops tui --interval 10
 ```
 
-`--interval` sets how often it refreshes, over the value kept in Settings.
-The live `/` search matches a hash from 1 character.
+`--interval` sets how often it refreshes, instead of **Refresh Every** in
+Settings (`,`). The live `/` search matches a hash from 1 character.
 
 ## 🏷️ Versions
 

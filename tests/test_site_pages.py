@@ -55,7 +55,7 @@ def _translation(page: str) -> str | None:
     if not match:
         return None
     address = match[1].removeprefix(".")
-    if address in {"", "fr/"}:
+    if address in {"", "fr/"} or (DOCS / address / "index.md").is_file():
         return f"{address}index.md"
     return f"{address.removesuffix('/')}.md"
 
@@ -69,6 +69,7 @@ def test_a_page_and_its_translation_name_each_other() -> None:
             "index.md",
             "recipes/*.md",
             "reference/*.md",
+            "tui/*.md",
             "fr/**/*.md",
             *REFERENCE_PAGES,
         )
