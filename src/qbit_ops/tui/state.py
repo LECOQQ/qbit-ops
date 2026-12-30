@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache, partial
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, assert_never, get_args
+from typing import Any, Literal, NamedTuple, assert_never, cast, get_args
 
 from qbit_core.errors import (
     AppError,
@@ -102,6 +102,7 @@ from qbit_core.features.torrent_import import (
 )
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
+    PartialDeleteError,
     TorrentBulkAction,
     apply_bulk_torrent_action,
     build_bulk_action_plan_from_snapshot,
@@ -1113,6 +1114,70 @@ _CLIENT_IDENTITIES = itertools.count(1)
 #: Why nothing is connected or sent once `ConnectionState.HALTED`.
 HALTED_REFUSAL = "The TUI stopped after an internal error."
 
+#: What the TUI only reads. Once halted, its client is asked nothing else.
+_READS = frozenset(
+    {
+        "app_default_save_path",
+        "app_get_free_space_at_path",
+        "app_preferences",
+        "app_version",
+        "app_web_api_version",
+        "rss_rules",
+        "sync_maindata",
+        "sync_torrent_peers",
+        "torrents_categories",
+        "torrents_files",
+        "torrents_info",
+        "torrents_tags",
+        "torrents_trackers",
+        "transfer_info",
+        "transfer_speed_limits_mode",
+    }
+)
+
+
+class _WriteRefusedError(QbitConnectionError):
+    """A write an internal error stopped: it was not sent."""
+
+
+class _Haltable:
+    """A client which sends no write once `halted`, however many requests a
+    change takes. It still reads, for the journal to keep what was sent."""
+
+    _client: Any
+    _halted: Callable[[], bool]
+
+    def __init__(self, client: Any, halted: Callable[[], bool]) -> None:
+        object.__setattr__(self, "_client", client)
+        object.__setattr__(self, "_halted", halted)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # What patches a client, such as `send_once`, patches this one.
+        setattr(self._client, name, value)
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._client, name)
+        if name.startswith("_") or name in _READS or not callable(found):
+            return found
+
+        def unless_halted(*args: Any, **kwargs: Any) -> Any:
+            if self._halted():
+                raise _WriteRefusedError(HALTED_REFUSAL)
+            return found(*args, **kwargs)
+
+        return unless_halted
+
+
+def _refused_write(error: BaseException) -> Exception:
+    """The refusal behind `error`, else `error` itself."""
+    link: BaseException | None = error
+    while link is not None:
+        if isinstance(link, _WriteRefusedError):
+            return link
+        link = link.__cause__
+    assert isinstance(error, Exception)
+    return error
+
 
 def _refuse_destination(path: Path) -> None:
     """A backup creates its file, it replaces none."""
@@ -1356,7 +1421,9 @@ class TuiController:
         recorded: Callable[[JournalEntry], None] = lambda entry: None,
     ) -> bool:
         """`record_and_apply` for a change of the TUI. An internal error
-        is asked about last, the journal's own reads done."""
+        is asked about last, the journal's own reads done. One met later
+        stops the writes still to come (`_Haltable`), and the journal keeps
+        what was sent."""
         sent = record_and_apply(
             client,
             operation,
@@ -1427,8 +1494,12 @@ class TuiController:
                 if still_wanted is not None and not still_wanted():
                     raise _AbandonedReadError
                 client = self._ensure_client()
+                haltable = _Haltable(
+                    client,
+                    lambda: self.state.connection is ConnectionState.HALTED,
+                )
                 try:
-                    yield client
+                    yield cast(QbitClient, haltable)
                 except QbitAuthenticationError as error:
                     # The library signed in again on the open session and
                     # was refused: nothing is owed a login any more.
@@ -2759,6 +2830,10 @@ class TuiController:
                 ):
                     return None
         except Exception as error:
+            # Refused before its first call, a delete removed nothing: the
+            # refusal is all there is to say of it.
+            if not isinstance(error, PartialDeleteError):
+                error = _refused_write(error)
             return DeleteOutcome(
                 fresh, error=error, unanswered=went_unanswered(error)
             )

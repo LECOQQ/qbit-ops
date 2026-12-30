@@ -318,9 +318,9 @@ class CanvasApp(SafeTraceApp):
         left: threading.Event,
     ) -> Callable[[], Any]:
         """`factory`, whose client sends nothing while a connection is tried,
-        nor once `left` is set. A sign-in nobody answers is given up early,
-        unless `name` is the instance on screen: that one keeps the usual
-        wait."""
+        nor once `left` is set, and signs in no more after an internal error.
+        A sign-in nobody answers is given up early, unless `name` is the
+        instance on screen: that one keeps the usual wait."""
 
         def connect() -> Any:
             limit = math.inf if name == self.instance else SIGN_IN_SECONDS
@@ -337,7 +337,9 @@ class CanvasApp(SafeTraceApp):
                     deadline = now + 2 * limit
                 else:
                     deadline += now - held
-                return not left.is_set() and (signed_in or now < deadline)
+                return not left.is_set() and (
+                    signed_in or (now < deadline and not self._halted)
+                )
 
             try:
                 with bounded_clients(
