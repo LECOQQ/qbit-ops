@@ -475,12 +475,8 @@ def test_torrent_explanation_uses_at_most_one_tracker_lookup() -> None:
 
 # --- Pure builder: build_torrent_explanation ----------------------------------
 #
-# `explain_torrent` (client-calling, ambiguity-aware) is now a thin wrapper
-# around `build_torrent_explanation` (pure, zero-API) -- the TUI's `e`
-# binding calls the builder directly with already-fetched data (see
-# `qbit_ops.tui.state.TuiController.build_explanation`), so both interfaces must
-# produce identical findings for identical evidence, with no second,
-# TUI-only rule catalogue.
+# `explain_torrent` (client-calling, ambiguity-aware) is a thin wrapper
+# around `build_torrent_explanation` (pure, zero-API).
 
 
 _MIB = 1024 * 1024
