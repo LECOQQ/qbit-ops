@@ -42,6 +42,7 @@ nav = [
     { "Filters" = "FILTERS.md" },
     { "Overview" = "COMMANDS.md" },
     { "Lists and search" = "reference/lists-and-search.md" },
+    { "Trackers and passkeys" = "reference/trackers-and-passkeys.md" },
   ] },
   { "More" = [
     { "MCP server" = "MCP.md" },
@@ -72,6 +73,7 @@ nav = [
       { "Filters" = "FILTERS.md" },
       { "Overview" = "COMMANDS.md" },
       { "Lists and search" = "reference/lists-and-search.md" },
+      { "Trackers and passkeys" = "reference/trackers-and-passkeys.md" },
     ] },
     { "Plus, en anglais" = [
       { "MCP server" = "MCP.md" },
