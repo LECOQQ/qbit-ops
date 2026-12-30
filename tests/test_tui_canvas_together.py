@@ -2403,7 +2403,16 @@ def test_an_instance_not_read_is_written_nothing(
             _read_through(both)
 
     lost = f"On {down}: no answer"
-    assert _colour(both, lost) == both.shell.stage.palette.warning
+    warning = both.shell.stage.palette.warning
+    # A delete says it on the row of the instance, in its card.
+    carded = change in ("torrents", "files")
+
+    def inked() -> object:
+        if carded:
+            return _beside(both, down, "no answer")
+        return _colour(both, lost)
+
+    assert inked() == warning
 
     if back:
         # It answers again: what is confirmed is what was read without it.
@@ -2417,8 +2426,24 @@ def test_an_instance_not_read_is_written_nothing(
     if back:
         return
     # Read again, it is said once, by the report or by the preview.
-    assert said.count("nothing changes") == 1
-    assert _colour(both, lost) == both.shell.stage.palette.warning
+    assert said.count("no answer" if carded else "nothing changes") == 1
+    assert inked() == warning
+
+
+def _beside(
+    both: _Together,
+    name: str,
+    why: str,
+    size: tuple[int, int] = (120, 36),
+) -> object:
+    """How `why` is inked on the row of the instance `name`, a pattern."""
+    frame = both.shell.draw(*size)
+    ((row, line),) = [
+        (row, line)
+        for row, line in enumerate(frame.text().split("\n"))
+        if re.search(rf"On {name} +{why} ", line)
+    ]
+    return frame.rows[row][line.index(why)].ink
 
 
 #: One failure for each reason said of an instance not read.
@@ -2479,6 +2504,9 @@ def _asked_of_one_failing(
     _failing(
         both.clients[away], "torrents_tags" if lists else "torrents_info", why
     )
+    if window == "delete":
+        _asked_to_delete(both)
+        return both
     opens = {"pause": "p", "resume": "r", "reannounce": "n", "category": "c"}
     both.press("a", opens.get(window, {"limits": "l"}.get(window, "t")))
     wait(both.shell, 0.5)
@@ -2521,6 +2549,47 @@ def test_why_an_instance_was_not_read_is_said_on_one_line(
     # A long name is cut, never why.
     name = r"seed[\w-]*…" if away == _FAR else away
     assert re.search(rf"On {name}: {why}, nothing changes\.", row), row
+
+
+@pytest.mark.parametrize("away", ["attic", _FAR], ids=["ordinary", "long"])
+@pytest.mark.parametrize("why", _REASONS)
+def test_a_delete_says_why_beside_the_name_of_an_instance_not_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, why: str, away: str
+) -> None:
+    both = _asked_of_one_failing(monkeypatch, tmp_path, "delete", why, away)
+
+    said = screen(both.shell, 80, 24)
+
+    # A long name is cut, never why, and nothing else says it again.
+    name = r"seed[\w-]*…" if away == _FAR else away
+    warning = both.shell.stage.palette.warning
+    assert _beside(both, name, why, (80, 24)) == warning
+    assert said.count(why) == 1
+    assert "nothing changes" not in said
+    # What goes is only what was read.
+    assert re.search(r"On home +1 torrent, ", said)
+    assert re.search(r"Delete example-1\S*\?", said)
+
+
+def test_a_delete_no_instance_was_read_for_says_why_of_each(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        home=library_client(torrents=[torrent(1)]),
+        attic=library_client(torrents=[torrent(1)]),
+    )
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    _failing(both.clients["home"], "torrents_info", "access refused")
+    _failing(both.clients["attic"], "torrents_info", "no answer")
+
+    _asked_to_delete(both)
+
+    said = screen(both.shell, 80, 24)
+    assert re.search(r"On home +access refused ", said)
+    assert re.search(r"On attic +no answer ", said)
+    assert "Delete Torrent" not in said
 
 
 @pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
