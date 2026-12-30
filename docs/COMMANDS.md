@@ -136,8 +136,7 @@ by itself. `init` is different: it writes qbit-ops' own settings file.
 
 ## 📤 Output
 
-Read commands print a `table`, `json`, `jsonl` or `csv`. A format that a
-command does not have is refused before anything is read. Machine formats put
+Read commands print a `table`, `json`, `jsonl` or `csv`. Machine formats put
 only data on stdout, without colors.
 
 In `csv`, a cell that looks like a spreadsheet formula starts with `'`, so a
@@ -169,10 +168,7 @@ qbit-ops backup export --output export.json
 qbit-ops backup restore export.json
 ```
 
-**The file holds your passkeys: keep it like a password.** See
-[Backup and restore](reference/backup-and-restore.md).
-
-### RSS auto-download rules
-
-A restore also adds your RSS rules, and an enabled rule may start downloading:
-see [the details](reference/backup-and-restore.md#-rss-rules-may-start-downloading).
+**The file holds your passkeys: keep it like a password.** A restore also adds
+your RSS rules, and an enabled rule
+[may start downloading](reference/backup-and-restore.md#-rss-rules-may-start-downloading).
+See [Backup and restore](reference/backup-and-restore.md).

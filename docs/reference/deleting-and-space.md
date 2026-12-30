@@ -69,6 +69,5 @@ The preview and `--sort freed` count what `--with-data` would delete:
 - Files shared by several selected torrents count once, and an unfinished
   torrent frees only what is on disk. The line `Not freed:` explains the gap.
 - A trash setting in qBittorrent frees nothing until you empty it.
-- `--format json` carries `selected_bytes`, `freed_bytes` (`null` when
-  unknown), `freed_bytes_is_minimum`, `kept_bytes`, `not_downloaded_bytes`,
-  `counted_once_bytes` and `shared_files`.
+- `--format json` carries the same figures in bytes: `freed_bytes` is `null`
+  when unknown.

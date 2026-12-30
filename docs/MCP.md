@@ -26,15 +26,13 @@ It reads the same settings as the CLI: if `qbit-ops status` works, this works.
 It only reads, unless you start it with
 [`--allow-changes`](#-changes-off-by-default).
 
-> **Experimental.** Its tools and their answers may change from one release to
-> the next.
+> **Experimental.** Its tools may change from one release to the next.
 
 ## 💬 What you can ask
 
 | You ask | The calls |
 |---|---|
 | "Which torrents over 20 GB, shared for more than 30 days, have a ratio under 1? And how much is that?" | `find_torrents` with `{"size_min": "20GB", "seeded_for": "30d", "ratio_max": 1}`, then `aggregate_stats` with the same |
-| "What takes the most space in my films category?" | `find_torrents` with `{"category": "films", "sort": "size", "descending": true}` |
 | "Which torrents of this tracker are no longer registered?" | `find_torrents` with `{"tracker": "tracker.example.org", "unregistered": true}` |
 
 ## 🧰 Tools
@@ -53,9 +51,8 @@ With `--allow-changes`, two more: `preview_action` and `apply_action`.
 
 Answers are bounded by the server: a request for five thousand torrents gives
 one page, and `next_offset` says where to go on. `aggregate_peers` returns no
-peer address: a peer on three torrents counts as three, and a client name
-that is not [a plain one](reference/status-and-reports.md#-peers) counts as
-unknown.
+peer address, and counts as [`peers`](reference/status-and-reports.md#-peers)
+does.
 
 ## 🔎 Selecting
 

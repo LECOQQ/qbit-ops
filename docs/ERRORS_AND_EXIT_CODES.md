@@ -71,13 +71,11 @@ state.
 | `undo` | `2`: nothing to undo, no change with this ID, or no recorded value |
 | `undo` | `1`: the change cannot be undone or read, belongs to another instance, changed since the preview, or `--list` came with an ID or `--no-dry-run` |
 | `undo` | `0`: already undone, or nothing left to restore |
-| `backup diff` | `0` same, `2` different (categories, tags and RSS rules included) |
+| `backup diff` | `0` same, `2` different (categories, tags and RSS rules included), `4` no read permission |
 | `backup diff`, `backup restore` | `1`: the file is not a valid export |
 | `backup export --output` | `1`, before any request: the destination cannot be written |
 
-A part that an export does not record is not a difference: `backup diff` calls
-it unknown. A command whose reader stops early (`| head`) exits `1` without a
-message.
+A command whose reader stops early (`| head`) exits `1` without a message.
 
 ## 🧮 Several instances
 
@@ -107,21 +105,17 @@ still receive their plan.
 - `torrents delete --with-data` can fail after some torrents are removed. Its
   JSON is still printed, with `status` `incomplete`.
 - `doctor` puts configuration and connection failures in its report, on stdout.
-- `version` shows an unreachable instance as `unavailable` and exits `0`.
 
 ## ⚙️ Configuration errors
 
-The message starts with `Configuration error:` and names the file at fault.
-Causes: a variable that is not set, a file that cannot be read, a value that
-cannot be used, or a
+`Configuration error:` names the file at fault: a missing variable, an
+unreadable file, an unusable value, or a
 [password command](INSTALL.md#-a-password-from-a-command) that is refused or
 gives no password. It never shows what that command printed.
 
 - `status --watch` exits `4` when the configuration breaks while it runs.
-  Without `--watch`, its JSON, JSONL and CSV also carry the message as an alert.
 - `tui` does not start, except that it opens its connection form when settings
   are missing or the credentials of a file were left out.
-- The MCP server answers with the same message, without local paths.
 
 ## 🕳️ An answer that cannot be read
 
@@ -129,30 +123,21 @@ A proxy page in place of a list, or a text in place of a version, is a failed
 read, never an empty library. The command exits `1`; `status` exits `3`;
 `doctor` fails the check and exits `2`.
 
-- A version that cannot be read stops no command that only shows it. With an
-  API key, the connection needs it and fails.
 - RSS rules that cannot be read: `backup export` exits `0`, records them as
   unknown and warns on stderr. `backup restore` of a file with rules then exits
   `1` before any change.
 
 ## 🔐 A refused login
 
-A refused login is not retried, so that it does not get your address banned:
-
-| Program | Logins it sends |
-|---|---|
-| A command | one |
-| The MCP server | one per process: restart it after the fix |
-| `status --watch` | one per watch, and one more if an open session is refused |
-| The TUI | one, until you set up the connection again |
-
-An unreachable server or an expired session is retried once.
+A refused login is not retried, so that your address is not banned. A command
+sends one login, the MCP server one per process (restart it after the fix),
+`status --watch` one per watch, and the TUI one until you set up the connection
+again. An unreachable server or an expired session is retried once.
 
 | Cause | What to do |
 |---|---|
 | Wrong credentials | fix `QBIT_USER` and `QBIT_PASSWORD` |
 | Banned address (`403`) | fix them, then wait (one hour by default) or restart qBittorrent. A new attempt does not end the ban. A proxy's `403` reads the same |
-| Unreachable host | check `QBIT_HOST` |
 
 With an API key there is no login, so no ban. A refused key (`401` or `403`,
 or a qBittorrent older than 5.2) is an authentication error. After a refusal,

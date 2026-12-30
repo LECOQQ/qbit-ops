@@ -179,6 +179,5 @@ see [Lists and search](reference/lists-and-search.md).
 ### Tracker health
 
 - It judges the torrent: one dead tracker out of three gives `warning`.
-- No tracker gives no verdict, not even `unknown`, which is a status that
-  qbit-ops does not recognise.
+- A torrent with no tracker has no verdict, not even `unknown`.
 - `qbit-ops explain torrent --hash HASH` shows the evidence.

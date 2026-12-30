@@ -39,8 +39,6 @@ never move.
   folder that cannot be worked out.
 - When qBittorrent is set to switch torrents to manual mode on a category
   change, the preview says so. Before qBittorrent 5.1, files can still move.
-- `--format json` adds `move_destinations`, `moving_hashes`, `may_move` and
-  `switched_to_manual_hashes`.
 
 ## 🚦 Speed limits
 
@@ -58,5 +56,3 @@ qbit-ops torrents throttle --all --down unlimited --up unlimited --no-dry-run
 - `unlimited` removes a limit. It does not bring back an earlier one, so a
   torrent with its own limit loses it under a limit on the whole library.
   [Undo](undo.md) can put it back.
-- `torrents list --format json` shows the current `download_limit` and
-  `upload_limit`.
