@@ -10,8 +10,13 @@ from qbit_core.features.hardlinks import (
     holds_known_torrent,
     qbittorrent_folder,
 )
-from qbit_core.qbit.client import failure_text
-from qbit_ops.config import ConfigError
+from qbit_core.instances import DEFAULT_INSTANCE_NAME, instance_variables
+from qbit_ops.config import (
+    ConfigError,
+    UnknownInstanceError,
+    load_path_map,
+    save_path_pair,
+)
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.frame import Frame, spelled, tail_of, width_of
 from qbit_ops.tui.canvas.sheet import Note, SheetWindow, TextField
@@ -19,11 +24,36 @@ from qbit_ops.tui.canvas.stage import Stage
 
 _KEPT = "qBittorrent keeps them in "
 _NOTHING_SAVED = "Nothing was saved."
+_UNREAD = (
+    "Saved, but not read back. A QBIT_HOST set by your shell can hide "
+    "your settings file."
+)
 
 
-def save_path_pair(name: str | None, there: str, here: str) -> object:
-    """Stands for `qbit_ops.config.save_path_pair`, which is not there yet."""
-    raise ConfigError("Saving this path is not available yet.")
+def _read_back(name: str | None, there: str, here: str) -> bool:
+    """Whether the pair just written is the one now read: an exported host
+    can leave aside the file that holds it."""
+    try:
+        pairs = load_path_map(name).pairs
+    except ConfigError:
+        return False
+    return (there.strip(), here) in pairs
+
+
+def _refusal(name: str | None, error: Exception) -> str:
+    """Why nothing was written, without the paths an error names."""
+    variable = instance_variables(name or DEFAULT_INSTANCE_NAME, {}).path_map
+    if isinstance(error, UnknownInstanceError):
+        said = "This instance is no longer in your settings."
+    elif isinstance(error, InvalidInputError):
+        said = "The path setting in your file is badly written."
+    elif not isinstance(error, ConfigError):
+        said = "Unexpected error."
+    elif variable in os.environ:
+        said = f"Your shell sets {variable}: change it there."
+    else:
+        said = "Your settings file cannot be changed."
+    return f"{said} {_NOTHING_SAVED}"
 
 
 class FindFilesWindow(SheetWindow):
@@ -146,14 +176,14 @@ class FindFilesWindow(SheetWindow):
             self._save(there, here)
 
     def _save(self, there: str, here: str) -> None:
+        name = self._controller.name
         try:
-            save_path_pair(self._controller.name, there, here)
-        except (ConfigError, InvalidInputError, OSError) as error:
-            said = f"{_NOTHING_SAVED} {failure_text(error)}"
-            self._say(here, spelled(said))
+            save_path_pair(name, there, here)
+        except Exception as error:
+            self._say(here, _refusal(name, error))
             return
-        except Exception:
-            self._say(here, f"Unexpected error. {_NOTHING_SAVED}")
+        if not _read_back(name, there, here):
+            self._say(here, _UNREAD)
             return
         self.stage.close()
         self.stage.read_links()
