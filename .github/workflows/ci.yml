@@ -249,9 +249,9 @@ jobs:
             tests/test_tracker_status.py
             tests/test_tracker_status_cli.py
             tests/test_trackers.py
-            tests/test_tui_filter_form.py
+            tests/test_tui_canvas_app.py
+            tests/test_tui_canvas_shell.py
             tests/test_tui_state.py
-            tests/test_tui_tab_bar.py
             tests/test_usage_exit_codes_cli.py
             tests/test_version_cli.py
             # Writing the connection file. Their neighbours are not run here:
@@ -267,8 +267,7 @@ jobs:
             "tests/test_init_cli.py::test_init_promises_a_mode_only_where_it_means_something[True-]"
             tests/test_init_cli.py::test_force_overwrites_an_existing_file
             tests/test_init_cli.py::test_switching_to_a_password_with_force_drops_the_old_key
-            tests/test_tui_setup.py::test_a_successful_form_writes_and_then_shows_the_library
-            tests/test_tui_setup.py::test_windows_setup_writes_the_file_and_promises_no_mode
+            tests/test_tui_canvas_instances.py::test_a_connection_is_saved_once_it_answered
           )
           # Not run here: Windows holds no file whose name has a control
           # character, so the archive case alone plays that check.
