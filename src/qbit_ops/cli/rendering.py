@@ -150,6 +150,32 @@ class _SafeConsole(Console):
     def __init__(self, **options: Any) -> None:
         super().__init__(highlight=False, **options)
 
+    def print(self, *objects: Any, **options: Any) -> None:
+        """Print like `Console.print`, a long message folded between words.
+
+        `soft_wrap`, which stderr turns on, keeps a line whole for a pipe or
+        a file, and a terminal would then cut it inside a word. There, it is
+        broken between words only: an address longer than the screen stays in
+        one piece and can still be copied.
+        """
+        if self.soft_wrap and self.is_terminal and "soft_wrap" not in options:
+            objects = tuple(
+                (
+                    self._between_words(item)
+                    if isinstance(item, (str, Text))
+                    else item
+                )
+                for item in objects
+            )
+        super().print(*objects, **options)
+
+    def _between_words(self, line: str | Text) -> Text:
+        text = self.render_str(line) if isinstance(line, str) else line.copy()
+        # Set on the text, "ignore" still wraps, and never cuts a word; given
+        # as an argument of `wrap` or `print`, it would not wrap at all.
+        text.overflow = "ignore"
+        return Text("\n").join(text.wrap(self, self.width))
+
     def input(self, prompt: str | Text = "", **options: Any) -> str:
         """Ask like `Console.input`, a question folded between words.
 
