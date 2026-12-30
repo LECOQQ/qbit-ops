@@ -73,6 +73,27 @@ class _Batch:
 
 
 _batch: _Batch | None = None
+# What one command over several instances keeps from one to the next.
+_held: dict[str, Any] | None = None
+
+
+@contextmanager
+def _holding() -> Iterator[None]:
+    global _held
+    previous, _held = _held, {}
+    try:
+        yield
+    finally:
+        _held = previous
+
+
+def held(name: str, make: Callable[[], Any]) -> Any:
+    """What `make` returns, made once for all the instances of the command."""
+    if _held is None:
+        return make()
+    if name not in _held:
+        _held[name] = make()
+    return _held[name]
 
 
 def once[Answer](question: str, ask: Callable[[], Answer]) -> Answer:
@@ -177,16 +198,17 @@ def gather[Answer](
     _refuse_unreadable(names)
     answers: list[tuple[str, Answer]] = []
     failed: list[str] = []
-    for name in names:
-        with _one_of_several(name):
-            error_boundary.last_app_error = None
-            try:
-                with error_boundary.qbit_error_boundary():
-                    answers.append((name, collect()))
-            except typer.Exit:
-                if _for_every_instance():
-                    raise
-                failed.append(name)
+    with _holding():
+        for name in names:
+            with _one_of_several(name):
+                error_boundary.last_app_error = None
+                try:
+                    with error_boundary.qbit_error_boundary():
+                        answers.append((name, collect()))
+                except typer.Exit:
+                    if _for_every_instance():
+                        raise
+                    failed.append(name)
     return answers, failed
 
 
@@ -360,12 +382,13 @@ def _run_batch(
     )
     batch = _batch = _Batch()
     try:
-        with rendering.change_of_several(names) as start:
-            for name in names:
-                start(name)
-                batch.instance = name
-                _plan(batch, name, plan_one)
-        _apply(batch, names, machine_readable)
+        with _holding():
+            with rendering.change_of_several(names) as start:
+                for name in names:
+                    start(name)
+                    batch.instance = name
+                    _plan(batch, name, plan_one)
+            _apply(batch, names, machine_readable)
     finally:
         _batch = None
     if machine_readable:

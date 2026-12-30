@@ -17,13 +17,12 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features import link_filter
-from qbit_core.features.link_filter import NotHardlinked
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_core.shared.selection import TorrentFilter
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.config import load_path_map
+from qbit_ops.cli.link_filter import not_hardlinked
 from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 SIZE = 1000
@@ -187,16 +186,23 @@ def test_a_reading_cut_short_matches_nothing_and_is_said(
 
 
 def _change_before_the_send(
-    monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[], object],
+    *,
+    after_reading: bool = False,
 ) -> None:
     """Run `change` once, after the preview and before the files are read
-    again."""
+    again, or just `after_reading` them."""
     real = link_filter.scan_hardlinks
     reads: list[None] = []
 
     def _scan(libraries: Any) -> Any:
         reads.append(None)
         if len(reads) == 2:
+            if after_reading:
+                found = real(libraries)
+                change()
+                return found
             change()
         return real(libraries)
 
@@ -409,6 +415,114 @@ def test_a_change_which_cannot_be_asked_again_stops(
     assert read_journal() == []
 
 
+def test_a_link_gone_after_the_second_reading_sends_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    _change_before_the_send(
+        monkeypatch,
+        (tmp_path / "downloads/cross/paired.mkv").unlink,
+        after_reading=True,
+    )
+
+    result = _delete(runner, "--category", "kept", answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+    assert "Frees 1000 B" in result.stdout
+
+
+def test_a_file_lost_after_the_second_reading_sends_nothing(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    _change_before_the_send(
+        monkeypatch,
+        (tmp_path / "downloads/alone.mkv").unlink,
+        after_reading=True,
+    )
+
+    result = _delete(runner, "--name-regex", "^alone$", answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+    assert "Hardlinks are not detected" in result.stdout
+
+
+def test_a_torrent_added_during_the_second_reading_keeps_its_files(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+
+    def _added() -> None:
+        content = tmp_path / "downloads/alone.mkv"
+        client.torrents = [*client.torrents, _torrent("again", content)]
+
+    _change_before_the_send(monkeypatch, _added, after_reading=True)
+
+    result = _delete(runner, "--name-regex", "^alone$", answers="y\nn\n")
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+
+
+def test_a_torrent_leaving_is_asked_again_even_when_no_figure_moves(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+    third = tmp_path / "downloads/third.mkv"
+    _link(tmp_path / "downloads/paired.mkv", third)
+    client.torrents = [*client.torrents, _torrent("third", third)]
+
+    def _gone() -> None:
+        third.unlink()
+        client.torrents = [t for t in client.torrents if t["name"] != "third"]
+
+    _change_before_the_send(monkeypatch, _gone)
+
+    result = _delete(
+        runner, "--name-regex", "^(paired|twin|third)$", answers="y\nn\n"
+    )
+
+    assert _questions(result) == 2
+    assert _sent(client) == []
+
+
+@pytest.mark.parametrize("options", [["--yes"], ["--format", "json"]])
+def test_a_stop_records_nothing_of_a_torrent_gone_meanwhile(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+    options: list[str],
+) -> None:
+    client = _terminal(tmp_path, monkeypatch, configure_qbit_backend)
+
+    def _elsewhere() -> None:
+        (tmp_path / "downloads/cross/paired.mkv").unlink()
+        client.torrents = [t for t in client.torrents if t["name"] != "paired"]
+
+    _change_before_the_send(monkeypatch, _elsewhere)
+
+    result = _delete(runner, "--category", "kept", *options, answers="y\n")
+
+    assert result.exit_code == ExitCode.ERROR, result.stderr
+    assert _sent(client) == []
+    assert read_journal() == []
+
+
 def _preview(runner: CliRunner, *selection: str) -> dict[str, Any]:
     result = runner.invoke(
         app,
@@ -470,7 +584,7 @@ def test_a_figure_which_may_fall_short_is_not_taken(tmp_path: Path) -> None:
     )
     filters = TorrentFilter(
         name_regex="^pack$",
-        not_hardlinked=NotHardlinked(load_path_map, lambda *_: None),
+        not_hardlinked=not_hardlinked(),
     )
 
     plan = plan_bulk_torrent_action(

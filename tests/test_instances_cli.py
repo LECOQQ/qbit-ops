@@ -6,7 +6,7 @@ import json
 import os
 import re
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 from qbit_core.config import QbitConfig
 from qbit_core.features import link_filter
 from qbit_core.features.history import library_reading
+from qbit_core.features.link_filter import is_not_hardlinked
 from qbit_core.features.undo import irreversible_reason
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops import app_services, changes_store
@@ -27,6 +28,7 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.config import _forget_project_env_history
 from qbit_ops.history_store import HistoryRecorder, history_path
+from qbit_ops.tui.canvas.pages import space_links
 from tests.support import FakeQbitClient, make_interactive, make_torrent
 from tests.test_torrents_add_cli import _torrent
 
@@ -1483,3 +1485,283 @@ def test_an_instance_whose_files_are_not_found_is_named(
     gone = [([_SHARED[:-1] + "0"], True)] if "delete" in command else []
     assert servers.main.deleted_hashes == []
     assert servers.box.deleted_hashes == gone
+
+
+def _seeding(name: str, content: str, *, size: int = 1000) -> dict[str, Any]:
+    return make_torrent(
+        hash=name.encode().hex().ljust(40, "0"),
+        name=name,
+        content_path=f"/srv/{content}",
+        save_path=f"/srv/{content.rpartition('/')[0]}",
+        size=size,
+        completed=size,
+        state="uploading",
+    )
+
+
+def _video(path: Path, *, linked_to: Path | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if linked_to is None:
+        path.write_bytes(b"x" * 1000)
+    else:
+        os.link(linked_to, path)
+
+
+def _one_folder_for_both(user_file: Path, data: Path) -> None:
+    user_file.write_text(
+        _TWO
+        + f"QBIT_MAIN_PATH_MAP=/srv={data}\n"
+        + f"QBIT_BOX_PATH_MAP=/srv={data}\n"
+    )
+
+
+def _cross_seeded(servers: _Servers, user_file: Path, data: Path) -> None:
+    """One file, a hardlink of it on each instance."""
+    _video(data / "main/film.mkv")
+    _video(data / "box/film.mkv", linked_to=data / "main/film.mkv")
+    servers.main.torrents = [_seeding("film-main", "main/film.mkv")]
+    servers.box.torrents = [_seeding("film-box", "box/film.mkv")]
+    _one_folder_for_both(user_file, data)
+
+
+def _folder_seeded_by_both(
+    servers: _Servers, user_file: Path, data: Path
+) -> None:
+    """main seeds a folder, box one file of it; a linked torrent shows that
+    the disk counts links."""
+    _video(data / "Show/e1.mkv")
+    _video(data / "Show/e2.mkv")
+    _video(data / "witness.mkv")
+    _video(data.parent / "outside.mkv", linked_to=data / "witness.mkv")
+    servers.main.torrents = [
+        _seeding("show", "Show", size=2000),
+        _seeding("witness", "witness.mkv"),
+    ]
+    servers.box.torrents = [_seeding("episode", "Show/e1.mkv")]
+    _one_folder_for_both(user_file, data)
+
+
+def _over_all(runner: CliRunner, *argv: str) -> Any:
+    return runner.invoke(
+        app, ["torrents", *argv, "--not-hardlinked", "--instance", "all"]
+    )
+
+
+def _listed(runner: CliRunner) -> set[tuple[str, str]]:
+    result = _over_all(runner, "list", "--format", "json")
+    matched = json.loads(result.stdout)["torrents"]
+    return {(one["instance"], one["name"]) for one in matched}
+
+
+def test_a_cross_seed_between_instances_counts_as_inside(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _cross_seeded(servers, user_file, tmp_path / "data")
+
+    assert _listed(runner) == {("main", "film-main"), ("box", "film-box")}
+
+
+def test_a_folder_shared_between_instances_is_not_read(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _folder_seeded_by_both(servers, user_file, tmp_path / "data")
+
+    result = _over_all(runner, "list", "--format", "json")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    matched = json.loads(result.stdout)["torrents"]
+    assert [one["name"] for one in matched] == ["episode"]
+    assert "main: 1 of 2 torrents" in result.stderr
+
+
+def test_a_delete_sends_nothing_of_a_folder_another_instance_seeds(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _folder_seeded_by_both(servers, user_file, tmp_path / "data")
+
+    result = _over_all(runner, "delete", "--with-data", "--no-dry-run", "--yes")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert servers.main.deleted_hashes == []
+    assert [sent[1] for sent in servers.box.deleted_hashes] == [True]
+
+
+def test_the_command_takes_what_the_space_page_lights(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    data = tmp_path / "data"
+    _folder_seeded_by_both(servers, user_file, data)
+    _video(data / "main/film.mkv")
+    _video(data / "box/film.mkv", linked_to=data / "main/film.mkv")
+    _video(data / "alone.mkv")
+    servers.main.torrents += [_seeding("film-main", "main/film.mkv")]
+    servers.box.torrents += [
+        _seeding("film-box", "box/film.mkv"),
+        _seeding("alone", "alone.mkv"),
+        _seeding("gone", "gone.mkv"),
+    ]
+    both = (("main", servers.main), ("box", servers.box))
+    scan, refused = space_links.read(
+        [
+            space_links.Source(name, name, tuple(server.torrents))
+            for name, server in both
+        ]
+    )
+    assert refused is None
+    lit = {
+        (name, torrent["name"])
+        for name, server in both
+        for torrent in server.torrents
+        if is_not_hardlinked(scan, (name, torrent["hash"]))
+    }
+
+    assert _listed(runner) == lit
+    assert ("main", "film-main") in lit
+    assert ("main", "show") not in lit
+
+
+def test_delete_figures_over_instances_add_up_to_what_goes(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _cross_seeded(servers, user_file, tmp_path / "data")
+
+    result = _over_all(runner, "delete", "--with-data", "--format", "json")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    main, box = json.loads(result.stdout)["instances"]
+    # The first one sent keeps the data: the other still links it.
+    assert (main["freed_bytes"], main["hardlinked_bytes"]) == (0, 1000)
+    assert box["freed_bytes"] == 1000
+
+
+@pytest.mark.parametrize("file_gone", [True, False])
+def test_what_the_first_instance_removed_holds_nothing_back(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    file_gone: bool,
+) -> None:
+    data = tmp_path / "data"
+    _cross_seeded(servers, user_file, data)
+    real = servers.main.torrents_delete
+
+    def _delete(**sent: Any) -> None:
+        real(**sent)
+        # qBittorrent drops the torrent at once, and the file when it can.
+        servers.main.torrents = []
+        if file_gone:
+            (data / "main/film.mkv").unlink()
+
+    monkeypatch.setattr(servers.main, "torrents_delete", _delete)
+
+    result = _over_all(runner, "delete", "--with-data", "--no-dry-run", "--yes")
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(servers.main.deleted_hashes) == 1
+    assert len(servers.box.deleted_hashes) == 1
+
+
+def _after_main_removed(
+    servers: _Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    then: Callable[[], object],
+) -> None:
+    real = servers.main.torrents_delete
+
+    def _delete(**sent: Any) -> None:
+        real(**sent)
+        then()
+
+    monkeypatch.setattr(servers.main, "torrents_delete", _delete)
+
+
+def test_a_link_gone_while_the_first_is_served_stops_the_other(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = tmp_path / "data"
+    _video(data / "box/film.mkv")
+    _video(data / "main/keeper.mkv", linked_to=data / "box/film.mkv")
+    _video(data / "main/other.mkv")
+    servers.main.torrents = [
+        _seeding("film-other", "main/other.mkv"),
+        _seeding("keeper", "main/keeper.mkv"),
+    ]
+    servers.box.torrents = [_seeding("film-box", "box/film.mkv")]
+    _one_folder_for_both(user_file, data)
+    _after_main_removed(servers, monkeypatch, (data / "main/keeper.mkv").unlink)
+
+    result = _over_all(
+        runner,
+        *("delete", "--name-regex", "^film", "--with-data"),
+        *("--no-dry-run", "--yes"),
+    )
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert len(servers.main.deleted_hashes) == 1
+    assert servers.box.deleted_hashes == []
+
+
+def test_a_file_the_first_instance_removed_does_not_stop_the_other(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = tmp_path / "data"
+    _video(data / "film.mkv")
+    _video(data / "witness.mkv")
+    _video(tmp_path / "outside.mkv", linked_to=data / "witness.mkv")
+    servers.main.torrents = [
+        _seeding("film-main", "film.mkv"),
+        _seeding("witness", "witness.mkv"),
+    ]
+    servers.box.torrents = [_seeding("film-box", "film.mkv")]
+    _one_folder_for_both(user_file, data)
+    _after_main_removed(servers, monkeypatch, (data / "film.mkv").unlink)
+
+    result = _over_all(
+        runner,
+        *("delete", "--name-regex", "^film", "--with-data"),
+        *("--no-dry-run", "--yes"),
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert len(servers.box.deleted_hashes) == 1
+
+
+def test_an_instance_not_listed_is_said_and_the_other_judged(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _cross_seeded(servers, user_file, tmp_path / "data")
+    _video(tmp_path / "data/alone.mkv")
+    servers.main.torrents += [_seeding("alone", "alone.mkv")]
+    servers.muted.add("http://box:2")
+
+    result = _over_all(runner, "list", "--format", "json")
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    matched = json.loads(result.stdout)["torrents"]
+    # The link box holds is not read: the file of main counts as linked.
+    assert [one["name"] for one in matched] == ["alone"]
+    assert "files of box" in result.stderr
+
+
+def test_one_instance_asked_for_is_judged_alone(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    _cross_seeded(servers, user_file, tmp_path / "data")
+
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--not-hardlinked", "--instance", "main"]
+        + ["--format", "json"],
+    )
+
+    assert json.loads(result.stdout)["torrents"] == []

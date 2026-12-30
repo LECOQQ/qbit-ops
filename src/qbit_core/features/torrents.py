@@ -1296,7 +1296,9 @@ def _delete_with_data(
     if links is not None:
         # Before the judgement: a torrent that leaves the selection now
         # counts as one that still uses its files.
-        unlinked = set(links(library, hashes))
+        unlinked = set(links.again(library, hashes))
+        # A scan takes long: shared files are judged on a listing read after.
+        library = list(client.torrents_info())
         left = tuple(c for c in plan.changes if c.hash not in unlinked)
         hashes = [value for value in hashes if value in unlinked]
         plan = replace(

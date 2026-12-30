@@ -87,7 +87,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         qbittorrent_folder reread_links scan_hardlinks
     """,
     "qbit_core.features.link_filter": """
-        NoFileFoundError NotHardlinked is_not_hardlinked
+        NoFileFoundError NotHardlinked Together is_not_hardlinked
     """,
     "qbit_core.features.shared_files": """
         DeleteFilesReport FreedEstimate MAX_FILE_LIST_READS MAX_USED_BY

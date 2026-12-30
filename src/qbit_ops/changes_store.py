@@ -179,8 +179,10 @@ def record_and_apply(
     except BaseException as error:
         if entry is None:
             raise
-        if isinstance(error, LinksChangedError):
-            # Raised before anything was sent.
+        if isinstance(error, LinksChangedError) or isinstance(
+            error.__context__, LinksChangedError
+        ):
+            # Raised before anything was sent, or by what stops on that.
             _drop_entry(entry, warn)
             raise
         # A call cut by Ctrl-C may still be carried out, as an unanswered
