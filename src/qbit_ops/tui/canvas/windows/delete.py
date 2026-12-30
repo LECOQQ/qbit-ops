@@ -481,9 +481,15 @@ def _only_a_floor(
     scan: HardlinkScan,
     shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
 ) -> bool:
-    return any(
-        scan.only_a_floor(_removed(shown, shared)) for shared in (False, True)
-    )
+    """Whether the links of one of the deletes on offer leave no figure."""
+    for shared in (False, True):
+        gone = list(_removed(shown, shared))
+        report = _report(shown, shared)
+        if scan.only_a_floor(gone) or report.disproved_by(
+            scan.freed_bytes(gone)
+        ):
+            return True
+    return False
 
 
 def _past(

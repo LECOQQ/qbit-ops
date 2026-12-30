@@ -117,6 +117,14 @@ class DeleteFilesReport:
     # What the others hold on disk, each counted whole.
     deleted_on_disk_bytes: int | None = 0
 
+    def disproved_by(self, freed: int | None) -> bool:
+        """Whether `freed`, found on the disk, is more than a figure given as
+        exact here, which then is not one: the listing counts once two folders
+        whose names differ only by case."""
+        if self.freed_is_minimum or freed is None or self.freed_bytes is None:
+            return False
+        return freed > self.freed_bytes
+
     @property
     def counted_once_bytes(self) -> int | None:
         """What several deleted torrents each hold and is freed once."""
