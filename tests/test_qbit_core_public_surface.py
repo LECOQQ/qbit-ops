@@ -209,6 +209,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         is_refused_login
         is_request_refused is_unreadable_answer UNREADABLE_ANSWER_MESSAGE
         UNENCODABLE_VALUE_MESSAGE send_once is_error_answer went_unanswered
+        unauthorized_cause
     """,
     "qbit_core.qbit.address": """
         AT_SIGN split_host

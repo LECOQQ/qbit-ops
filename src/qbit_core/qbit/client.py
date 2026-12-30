@@ -67,6 +67,7 @@ __all__ = [
     "is_request_refused",
     "is_unreadable_answer",
     "send_once",
+    "unauthorized_cause",
     "went_unanswered",
 ]
 
@@ -996,6 +997,20 @@ def is_request_refused(error: Exception) -> bool:
     return isinstance(
         error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
     )
+
+
+def unauthorized_cause(error: BaseException) -> Exception | None:
+    """Return the answer of HTTP 401 behind `error`, itself or a cause of it.
+
+    qBittorrent also gives it to a request whose Host header it refuses, so
+    it says more than a refused credential.
+    """
+    link: BaseException | None = error
+    while link is not None:
+        if isinstance(link, qbittorrentapi.HTTP401Error):
+            return link
+        link = link.__cause__
+    return None
 
 
 def is_refused_login(error: Exception) -> bool:
