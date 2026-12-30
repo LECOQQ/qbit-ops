@@ -1,0 +1,84 @@
+---
+title: "Supprimer des torrents et libérer de la place sur le disque"
+description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fichiers qu'un autre torrent utilise et voyez la place qu'une suppression libère."
+lang: fr
+translation: reference/deleting-and-space/
+---
+
+# Suppression et espace
+
+```bash
+qbit-ops torrents list --sort freed --desc --limit 20   # ce qui libère le plus
+qbit-ops torrents delete --category radarr-old --with-data              # aperçu
+qbit-ops torrents delete --category radarr-old --with-data --no-dry-run
+```
+
+L'aperçu nomme les torrents et finit par la place libérée, par exemple
+`Frees 412.0 GiB of 1.1 TiB selected.`
+
+## 💾 Vos fichiers restent, sauf si vous le demandez
+
+| Option | Effet |
+| --- | --- |
+| aucune | Aperçu seulement : rien n'est supprimé |
+| `--no-dry-run` | Retire les torrents de qBittorrent, **garde les fichiers** |
+| `--with-data` | Supprime aussi les fichiers du disque |
+| `--delete-shared-files` | Supprime aussi les fichiers qu'un autre torrent utilise |
+| `--yes` | Saute la confirmation ; un script en a besoin |
+
+Une suppression ne peut pas être annulée. La confirmation dit si les données
+sont gardées ou supprimées, et les dix premiers torrents sont nommés avant et
+après (`--verbose` donne le tableau entier, avec les hashes). `delete` demande
+un [filtre](../filtres.md), `--hash`, `--hashes-from` ou `--all` : sans aucun
+d'eux, la commande refuse. **Avec `--tracker`, `--unregistered` juge
+[ce tracker seul](../filtres.md#torrents-non-enregistrés).**
+
+## 🔗 Les fichiers partagés sont gardés
+
+Avec `--with-data`, un torrent dont les fichiers servent aussi à un autre
+torrent qui reste, comme un cross-seed, est retiré mais ses fichiers restent.
+L'aperçu nomme ces torrents. `--delete-shared-files` supprime les fichiers
+malgré tout, et `--yes` ne l'implique jamais. Quand tous les torrents qui
+partagent les fichiers sont sélectionnés, les fichiers sont supprimés.
+
+Dès que qbit-ops ne peut pas être sûr, il garde les fichiers :
+
+- un torrent en cours de déplacement, sans état ou sans chemin, ou dont la liste
+  des fichiers ne peut pas être lue ou n'est pas fiable (un `..` ou un nom
+  absolu dedans) ;
+- un seul torrent hors de votre sélection et sans chemin fiable fait garder les
+  fichiers de **tous** les torrents sélectionnés : attendez, ou retirez-le
+  d'abord s'il n'a pas encore de fichiers ;
+- un torrent sans dossier racine, au-delà de 50 listes de fichiers par aperçu ou
+  par application, compte comme s'il utilisait tout son dossier de
+  téléchargement.
+
+Les chemins sont comparés sans tenir compte de la casse ni de la façon dont ils
+sont écrits, et deux chemins dont l'un contient l'autre comptent aussi. La
+bibliothèque est relue avant la suppression, et cette relecture ne peut que
+garder davantage. Les torrents qui gardent leurs fichiers sont retirés en premier : si la suppression
+échoue ensuite, l'erreur dit ce qui a été retiré et ce qui n'est pas confirmé
+(en `json` : `status` `incomplete`, `removed_hashes`, `unconfirmed_hashes`).
+Listez de nouveau vos torrents avant de réessayer.
+
+**Les liens durs, les liens symboliques et deux points de montage d'un même
+dossier ne sont pas détectés.** Une fois un torrent retiré, qbit-ops ne peut
+plus supprimer les fichiers qu'il a gardés.
+
+## 📏 La place que vous récupérez
+
+L'aperçu et `--sort freed` comptent ce que `--with-data` supprimerait :
+
+| Vous voyez | Cela veut dire |
+| --- | --- |
+| `0 B` | Un autre torrent utilise les fichiers |
+| `at least …`, `≥` | La place libérée peut être plus grande : fichiers désélectionnés, fichiers partagés en partie, taille non communiquée |
+| `unknown`, `an unknown amount` | Impossible à dire : torrent en cours de déplacement ou de vérification, fichiers manquants, liste des fichiers illisible |
+
+- Les fichiers partagés par plusieurs torrents sélectionnés comptent une fois,
+  et un torrent inachevé ne libère que ce qui est sur le disque. La ligne
+  `Not freed:` explique l'écart.
+- Si qBittorrent met les fichiers à la corbeille, rien n'est libéré tant que
+  vous ne l'avez pas vidée.
+- `--format json` porte les mêmes chiffres en octets : `freed_bytes` vaut `null`
+  quand la place libérée est inconnue.
