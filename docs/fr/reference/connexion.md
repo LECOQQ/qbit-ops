@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md 772520d78242 -->
+<!-- translates: docs/reference/connect.md bedc5ccbc0e2 -->
 
 # Connexion
 
@@ -46,6 +46,7 @@ La première source l'emporte :
 | `QBIT_API_KEY` | une clé d'API, utilisée à la place d'un utilisateur et d'un mot de passe |
 | `QBIT_USER`, `QBIT_PASSWORD` | l'identification |
 | `QBIT_PASSWORD_COMMAND` | [un mot de passe tiré d'une commande](#-un-mot-de-passe-tiré-dune-commande) |
+| `QBIT_PATH_MAP` | [où sont les fichiers](suppression-et-espace.md#-où-sont-les-fichiers) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | un proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | votre autorité de certification |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | désactive la vérification du certificat |

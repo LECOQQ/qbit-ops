@@ -4,7 +4,7 @@ description: "Toutes les façons d'installer qbit-ops, la CLI et la TUI pour qBi
 lang: fr
 translation: INSTALL/
 ---
-<!-- translates: docs/INSTALL.md 52573e3e7dfe -->
+<!-- translates: docs/INSTALL.md 43ecb5771106 -->
 
 # Installer
 
@@ -52,6 +52,10 @@ docker run --rm -it \
 
 - Remplacez `status` par `tui` pour l'interface en terminal.
 - Avec une clé d'API, passez `-e QBIT_HOST -e QBIT_API_KEY`.
+- qbit-ops lit les liens durs dans les fichiers eux-mêmes : montez le dossier
+  de téléchargement en lecture seule au chemin que qBittorrent lui donne, avec
+  `-v /path/on/host:/downloads:ro`
+  ([où sont les fichiers](reference/suppression-et-espace.md#-où-sont-les-fichiers)).
 - Pour une installation durable, voyez
   [l'exemple Compose](https://github.com/LECOQQ/qbit-ops/blob/main/docs/examples/docker-compose.yml).
 
