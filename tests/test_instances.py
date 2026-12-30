@@ -579,20 +579,10 @@ def test_a_command_reads_the_instance_named_then_the_default_one(
     assert clients == [_BOX, _MAIN]
 
 
-@pytest.mark.parametrize(
-    ("flags", "launcher"),
-    [
-        ([], "qbit_ops.tui.app.run_tui"),
-        (["--canvas"], "qbit_ops.tui.canvas.app.run_canvas"),
-    ],
-    ids=["current", "canvas"],
-)
 def test_the_tui_reads_the_instance_named_for_as_long_as_it_runs(
     runner: CliRunner,
     user_file: Path,
     monkeypatch: pytest.MonkeyPatch,
-    flags: list[str],
-    launcher: str,
 ) -> None:
     user_file.write_text(_TWO)
     asked: list[QbitConfig] = []
@@ -610,30 +600,20 @@ def test_the_tui_reads_the_instance_named_for_as_long_as_it_runs(
         client_factory()
         client_factory()  # a later refresh, which reads the settings again
 
-    monkeypatch.setattr(launcher, launch)
+    monkeypatch.setattr("qbit_ops.tui.canvas.app.run_canvas", launch)
 
-    result = runner.invoke(app, ["tui", *flags, "--instance", "box"])
+    result = runner.invoke(app, ["tui", "--instance", "box"])
 
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert hosts == [_BOX.host]
     assert asked == [_BOX, _BOX]
 
 
-@pytest.mark.parametrize(
-    ("flags", "launcher"),
-    [
-        ([], "qbit_ops.tui.app.run_tui"),
-        (["--canvas"], "qbit_ops.tui.canvas.app.run_canvas"),
-    ],
-    ids=["current", "canvas"],
-)
 @pytest.mark.parametrize("started", [_TWO, _DEFAULT_LINES], ids=["two", "one"])
 def test_a_tui_session_keeps_the_instance_it_started_with(
     runner: CliRunner,
     user_file: Path,
     monkeypatch: pytest.MonkeyPatch,
-    flags: list[str],
-    launcher: str,
     started: str,
 ) -> None:
     user_file.write_text(started)
@@ -649,9 +629,9 @@ def test_a_tui_session_keeps_the_instance_it_started_with(
         user_file.write_text(_BOX_BY_DEFAULT)
         client_factory()
 
-    monkeypatch.setattr(launcher, launch)
+    monkeypatch.setattr("qbit_ops.tui.canvas.app.run_canvas", launch)
 
-    result = runner.invoke(app, ["tui", *flags])
+    result = runner.invoke(app, ["tui"])
 
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert asked == [_MAIN, _MAIN]
@@ -1162,28 +1142,21 @@ def test_doctor_reports_a_shell_connection_left_unread(
     assert clients == []
 
 
-@pytest.mark.parametrize(
-    ("flags", "launcher"),
-    [
-        ([], "qbit_ops.tui.app.run_tui"),
-        (["--canvas"], "qbit_ops.tui.canvas.app.run_canvas"),
-    ],
-    ids=["current", "canvas"],
-)
 def test_no_tui_opens_on_a_shell_connection_left_unread(
     runner: CliRunner,
     user_file: Path,
     clients: list[QbitConfig],
     monkeypatch: pytest.MonkeyPatch,
-    flags: list[str],
-    launcher: str,
 ) -> None:
     user_file.write_text(_BOX_BY_DEFAULT)
     _export(monkeypatch, "QBIT_HOST")
     launched: list[object] = []
-    monkeypatch.setattr(launcher, lambda **options: launched.append(options))
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **options: launched.append(options),
+    )
 
-    result = runner.invoke(app, ["tui", *flags])
+    result = runner.invoke(app, ["tui"])
 
     assert result.exit_code == ExitCode.INVALID_USAGE, result.output
     assert launched == [] and clients == []

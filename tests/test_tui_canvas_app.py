@@ -1208,7 +1208,7 @@ def _run_the_preview(
     client: FakeQbitClient,
     drive: Callable[[Pilot[Any]], Any] | None = None,
 ) -> Result:
-    """`qbit-ops tui --canvas`, its application run without a terminal."""
+    """`qbit-ops tui`, its application run without a terminal."""
     real = CanvasApp.run
 
     async def leave(pilot: Pilot[Any]) -> None:
@@ -1227,7 +1227,7 @@ def _run_the_preview(
         "qbit_ops.cli.error_boundary.create_qbit_client",
         lambda **settings: client,
     )
-    return CliRunner().invoke(cli, ["tui", "--canvas", "--interval", "0.05"])
+    return CliRunner().invoke(cli, ["tui", "--interval", "0.05"])
 
 
 @pytest.mark.parametrize("seeded", ["__init__", "draw", "press_key"])
@@ -1385,32 +1385,18 @@ def test_what_is_no_defect_invites_no_report(
 
     monkeypatch.setattr("qbit_ops.tui.canvas.app.run_canvas", stop)
 
-    result = CliRunner().invoke(cli, ["tui", "--canvas"])
+    result = CliRunner().invoke(cli, ["tui"])
 
     assert result.exit_code == exit_code, result.output
     assert "issues" not in result.output
 
 
-@pytest.mark.parametrize(
-    ("arguments", "seeded"),
-    [
-        (["tui"], "qbit_ops.tui.app.run_tui"),
-        (
-            ["torrents", "list"],
-            "qbit_ops.cli.error_boundary.create_qbit_client",
-        ),
-    ],
-    ids=["former-tui", "another-command"],
-)
 def test_a_defect_elsewhere_invites_no_report(
-    own_state: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    arguments: list[str],
-    seeded: str,
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(seeded, _boom)
+    monkeypatch.setattr("qbit_ops.cli.error_boundary.create_qbit_client", _boom)
 
-    result = CliRunner().invoke(cli, arguments)
+    result = CliRunner().invoke(cli, ["torrents", "list"])
 
     assert result.exit_code == ExitCode.INTERNAL, result.output
     assert "issues" not in result.output

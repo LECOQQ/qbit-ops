@@ -124,7 +124,8 @@ def test_tui_refuses_a_broken_configuration_as_other_commands_do(
         monkeypatch.delenv(variable, raising=False)
     launched: list[object] = []
     monkeypatch.setattr(
-        "qbit_ops.tui.app.run_tui", lambda **options: launched.append(options)
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **options: launched.append(options),
     )
 
     result = runner.invoke(app, ["tui", *flags])
@@ -225,14 +226,23 @@ def test_status_doctor_and_torrents_list_never_import_textual() -> None:
     assert result.stdout.strip() == "False", result.stderr
 
 
-def test_the_preview_is_not_announced(runner: CliRunner) -> None:
-    result = runner.invoke(app, ["tui", "--help"])
+@pytest.mark.parametrize("flag", ["--canvas"])
+def test_the_former_flags_are_refused_and_nothing_opens(
+    flag: str, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    opened: list[object] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
 
-    assert result.exit_code == 0
-    assert "--canvas" not in result.stdout
+    result = runner.invoke(app, ["tui", flag])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert opened == []
 
 
-def test_the_preview_opens_on_the_configured_instance(
+def test_tui_opens_on_the_configured_instance(
     monkeypatch: pytest.MonkeyPatch, runner: CliRunner
 ) -> None:
     opened: list[dict[str, object]] = []
@@ -241,7 +251,7 @@ def test_the_preview_opens_on_the_configured_instance(
         lambda **settings: opened.append(settings),
     )
 
-    result = runner.invoke(app, ["tui", "--canvas", "--interval", "7"])
+    result = runner.invoke(app, ["tui", "--interval", "7"])
 
     assert result.exit_code == 0, result.output
     (settings,) = opened
@@ -249,7 +259,7 @@ def test_the_preview_opens_on_the_configured_instance(
     assert settings["host"]
 
 
-def test_the_preview_without_a_connection_opens_on_the_welcome(
+def test_tui_without_a_connection_opens_on_the_welcome(
     monkeypatch: pytest.MonkeyPatch, runner: CliRunner
 ) -> None:
     for name in CONNECTION_VARIABLES:
@@ -260,7 +270,7 @@ def test_the_preview_without_a_connection_opens_on_the_welcome(
         lambda **settings: opened.append(settings),
     )
 
-    result = runner.invoke(app, ["tui", "--canvas"])
+    result = runner.invoke(app, ["tui"])
 
     assert result.exit_code == 0, result.output
     (settings,) = opened

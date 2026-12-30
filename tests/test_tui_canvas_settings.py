@@ -465,7 +465,7 @@ def test_a_refresh_asked_on_the_command_line_comes_first(
         lambda **settings: opened.append(settings),
     )
 
-    result = CliRunner().invoke(app, ["tui", "--canvas", *asked])
+    result = CliRunner().invoke(app, ["tui", *asked])
 
     assert result.exit_code == 0, result.output
     assert [each["refresh_interval"] for each in opened] == [seconds]

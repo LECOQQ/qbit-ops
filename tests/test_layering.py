@@ -207,7 +207,7 @@ def test_deferred_tui_import_in_main_is_not_flagged_as_module_level() -> None:
     Textual import is allowed.
 
     Proves the module-level/deferred distinction is real:
-    `qbit_ops/cli/commands/tui.py` does reference `qbit_ops.tui.app`
+    `qbit_ops/cli/commands/tui.py` does reference `qbit_ops.tui.canvas.app`
     (inside the `tui` command body), yet the recursive scan above does
     not flag it.
     """
@@ -215,7 +215,7 @@ def test_deferred_tui_import_in_main_is_not_flagged_as_module_level() -> None:
         encoding="utf-8"
     )
 
-    assert "qbit_ops.tui.app" in main_source
+    assert "qbit_ops.tui.canvas.app" in main_source
     roots = module_level_imported_roots(main_source)
     assert "textual" not in roots
 

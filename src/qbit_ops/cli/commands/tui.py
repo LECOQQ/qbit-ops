@@ -18,7 +18,6 @@ from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
     keep_default_name,
-    load_small_caps_titles_preference,
     named_instance,
     select_instance,
 )
@@ -39,42 +38,28 @@ def register(app: typer.Typer) -> None:
             typer.Option(
                 "--interval",
                 help=(
-                    "Seconds between refreshes (default: "
-                    f"{DEFAULT_STATUS_WATCH_INTERVAL_SECONDS:g})."
+                    "Seconds between refreshes. Without it, the value kept "
+                    "in Settings, else "
+                    f"{DEFAULT_STATUS_WATCH_INTERVAL_SECONDS:g}."
                 ),
+                show_default=False,
             ),
         ] = DEFAULT_STATUS_WATCH_INTERVAL_SECONDS,
         small_caps_titles: Annotated[
             bool,
             typer.Option(
                 "--small-caps-titles",
-                help=(
-                    "Draw window titles in Unicode small capitals "
-                    "instead of letter-spaced capitals. Needs a font "
-                    "covering all three blocks they live in; run "
-                    "'qbit-ops doctor' to see which. Also settable as "
-                    "QBIT_OPS_SMALL_CAPS_TITLES."
-                ),
-            ),
-        ] = False,
-        canvas: Annotated[
-            bool,
-            typer.Option(
-                "--canvas",
-                hidden=True,
-                help="Preview the next TUI. Unfinished: only the overview.",
+                help="No effect: the interface draws its own titles.",
             ),
         ] = False,
     ) -> None:
         """Launch the interactive TUI.
 
-        Shows the status header, torrent table, shared filters, search
-        and focused-torrent details, and reaches exactly two kinds of
-        write: LOW-risk bulk torrent actions (pause/resume/reannounce/
-        category/tags/throttle, never `delete`), and its own
-        configuration file, saved from the connection form, which opens
-        when qbit-ops is not set up, after a refused login, or with
-        `ctrl+o`. Requires the optional `tui` extra.
+        Five tabs: an overview of the instance, its torrents, their
+        trackers, the disk space they take, and the history of what was
+        shared. Every change to a torrent is shown before it is applied,
+        deletions and tracker edits included. The connection form opens
+        when qbit-ops is not set up. Requires the optional `tui` extra.
         """
         if not (interval > 0) or math.isinf(interval):
             error_boundary.fail(
@@ -113,8 +98,6 @@ def register(app: typer.Typer) -> None:
                 keep_layout=True,
             )
 
-        from qbit_ops.tui.app import run_tui
-
         # The first client is built from the settings the header names; a
         # later one reads them as they are by then.
         unused: list[QbitConfig] = []
@@ -141,29 +124,12 @@ def register(app: typer.Typer) -> None:
                 config=unused.pop() if unused else None
             )
 
-        if canvas:
-            # An `--interval` given comes before the one kept in Settings.
-            source = ctx.get_parameter_source("interval")
-            if source is None or source.name == "DEFAULT":
-                kept = load_tui_preferences().refresh_seconds
-                interval = float(kept or interval)
-            _run_canvas(client_factory, host, interval, needs_setup)
-            return
-
-        run_tui(
-            client_factory=client_factory,
-            host=host,
-            refresh_interval=interval,
-            needs_setup=needs_setup,
-            # The header names the instance the next client connects to.
-            before_setup=keep_default_name,
-            # The flag only ever turns them *on*: a configured
-            # preference is an operator's standing answer, and a bare
-            # `qbit-ops tui` must not silently overrule it.
-            small_caps_titles=(
-                small_caps_titles or load_small_caps_titles_preference()
-            ),
-        )
+        # An `--interval` given comes before the one kept in Settings.
+        source = ctx.get_parameter_source("interval")
+        if source is None or source.name == "DEFAULT":
+            kept = load_tui_preferences().refresh_seconds
+            interval = float(kept or interval)
+        _run_canvas(client_factory, host, interval, needs_setup)
 
 
 def _run_canvas(

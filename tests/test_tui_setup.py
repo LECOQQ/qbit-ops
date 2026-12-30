@@ -49,6 +49,7 @@ from qbit_ops.config import (
     _forget_project_env_history,
     describe_config_error,
     get_user_env_file,
+    keep_default_name,
     load_qbit_config,
 )
 from qbit_ops.tui import app as tui_app
@@ -2561,15 +2562,16 @@ async def test_a_file_for_another_instance_is_not_used_at_start_up(
     wire = _Wire(monkeypatch)
     started: dict[str, Any] = {}
     monkeypatch.setattr(
-        "qbit_ops.tui.app.run_tui", lambda **kwargs: started.update(kwargs)
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **kwargs: started.update(kwargs),
     )
     assert CliRunner().invoke(cli_app, ["tui"]).exit_code == 0
-    assert (started["needs_setup"], started["host"]) == (True, None)
+    assert (started["first_run"], started["host"]) == (True, None)
     app = QbitOpsTuiApp(
         host=started["host"],
         client_factory=started["client_factory"],
         refresh_interval=LARGE_INTERVAL,
-        needs_setup=started["needs_setup"],
+        needs_setup=started["first_run"],
     )
     monkeypatch.setattr(app, "notify", lambda *args, **kwargs: None)
 
@@ -2901,11 +2903,16 @@ def test_a_list_written_elsewhere_does_not_part_the_header_from_the_server(
             shown.append(app.controller._host)
 
     def launch(**given: Any) -> None:
-        del given["small_caps_titles"]
-        given["refresh_interval"] = LARGE_INTERVAL
-        asyncio.run(through_the_form(QbitOpsTuiApp(**given)))
+        app = QbitOpsTuiApp(
+            client_factory=given["client_factory"],
+            host=given["host"],
+            refresh_interval=LARGE_INTERVAL,
+            needs_setup=given["first_run"],
+            before_setup=keep_default_name,
+        )
+        asyncio.run(through_the_form(app))
 
-    monkeypatch.setattr(tui_app, "run_tui", launch)
+    monkeypatch.setattr("qbit_ops.tui.canvas.app.run_canvas", launch)
     try:
         result = CliRunner().invoke(cli_app, ["tui"])
 

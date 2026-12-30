@@ -69,7 +69,8 @@ def test_the_tui_builds_its_first_client_from_the_read_it_started_with(
 ) -> None:
     started: dict[str, Any] = {}
     monkeypatch.setattr(
-        "qbit_ops.tui.app.run_tui", lambda **options: started.update(options)
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **options: started.update(options),
     )
 
     assert CliRunner().invoke(app, ["tui"]).exit_code == 0
