@@ -15,12 +15,16 @@ bibliothèque, et une **ligne de commande** pour l'automatiser. Les deux
 montrent exactement ce qu'un changement à vos torrents va toucher avant qu'il ne
 touche à quoi que ce soit.
 
+<div class="qo-start" markdown>
+
 ```bash
 brew install LECOQQ/qbit-ops/qbit-ops      # Homebrew
 uv tool install "qbit-ops[tui]"            # partout avec Python 3.12+
 ```
 
 [Installer et connecter](installer.md){ .md-button }
+
+</div>
 
 <figure class="qo-hero">
   <video class="qo-video" autoplay muted loop playsinline controls preload="metadata" width="1920" height="1290" poster="../assets/tui-globe-poster.webp" aria-label="La page Overview de la TUI : un globe tourne, les pays de vos pairs éclairés, avec les débits d'envoi et de réception et ce qui demande votre attention.">
@@ -87,8 +91,6 @@ Une année de seed, jour après jour, et ce qui s'est passé chaque jour.
 Plusieurs qBittorrent, un seul écran. On passe de l'un à l'autre avec la lettre o.
 
 ///
-
-Elle s'ouvre dès 80 colonnes sur 24 lignes.
 
 ## Sept thèmes, une touche
 

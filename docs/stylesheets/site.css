@@ -287,6 +287,15 @@ body[data-md-color-scheme="slate"] .md-typeset img[src$=".svg"] { color-scheme: 
 }
 .qo-home .md-button:is(:hover, :focus-visible) { background-color: var(--qo-fg); color: var(--qo-bg); }
 
+/* On a wide page it stands beside the commands, as tall as they are */
+.md-typeset .qo-start { display: grid; gap: 0.7rem; clear: both; margin: 1rem 0; }
+.md-typeset .qo-start > * { min-width: 0; margin: 0; }
+.qo-start pre { margin: 0; }
+@media (min-width: 60em) {
+  .md-typeset .qo-start { grid-template-columns: minmax(0, 1fr) auto; }
+  .qo-start .md-button { display: flex; align-items: center; height: 100%; }
+}
+
 /* Home, the two ways in: the same width, the same weight */
 .qo-home figure { width: auto; max-width: none; margin: 1.6rem 0; text-align: left; }
 .qo-home :is(.qo-hero, .tabbed-block) img { display: block; width: 100%; height: auto; margin: 0; border-radius: 0; }
