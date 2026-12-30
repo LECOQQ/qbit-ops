@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1270,6 +1271,88 @@ def _pause(both: _Together, search: str) -> str:
 def _asked_to_undo(both: _Together, key: str = "u") -> str:
     both.press(key)
     return _read_through(both)
+
+
+def _given_a_tag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, names: tuple[str, ...]
+) -> _Together:
+    """The torrent of each instance given the tag "new", in one change."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    both = _Together(
+        **{
+            name: library_client(
+                torrents=[torrent(1, tags="old")], tags=["new", "old"]
+            )
+            for name in names
+        }
+    )
+    for port, (name, client) in enumerate(both.clients.items(), 1):
+        client.host = f"http://127.0.0.1:{port}"  # type: ignore[attr-defined]
+        _tagging(client, name, [])
+    both.press("2", "ctrl+a", "a", "t")
+    wait(both.shell, 0.5)
+    both.press("space")
+    _read_through(both)
+    _confirmed(both)
+    both.press("escape")
+    return both
+
+
+def _answer_lost(client: FakeQbitClient) -> Callable[[], None]:
+    """A removal of tags is carried out, its answer lost. Returns what
+    brings the answers back."""
+    carried_out = client.torrents_remove_tags
+
+    def lost(*args: Any, **kwargs: Any) -> None:
+        carried_out(*args, **kwargs)
+        raise APIConnectionError("gone")
+
+    client.torrents_remove_tags = lost  # type: ignore[method-assign]
+    return lambda: setattr(client, "torrents_remove_tags", carried_out)
+
+
+_ONE_OR_TWO = pytest.mark.parametrize(
+    "names", [("home",), ("home", "attic")], ids=["one", "two"]
+)
+
+
+@_ONE_OR_TWO
+def test_an_undo_never_answered_is_not_offered_for_ever(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    both = _given_a_tag(monkeypatch, tmp_path, names)
+    answers = [_answer_lost(client) for client in both.clients.values()]
+    _asked_to_undo(both)
+    _confirmed(both)
+    both.press("escape")
+    for answer in answers:
+        answer()
+    both.read()
+
+    assert "Nothing to put back." in _asked_to_undo(both)
+    both.press("escape")
+
+    assert "No change to undo" in _asked_to_undo(both)
+
+
+@_ONE_OR_TWO
+def test_a_change_not_read_back_stays_to_be_undone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    both = _given_a_tag(monkeypatch, tmp_path, names)
+    for client in both.clients.values():
+        _down(client)
+    _asked_to_undo(both)
+    both.press("escape")
+    for client in both.clients.values():
+        del client.torrents_info
+    both.read()
+
+    said = _asked_to_undo(both)
+
+    assert "Nothing to put back." not in said
+    _confirmed(both)
+    assert _tags_held(both) == dict.fromkeys(names, "old")
 
 
 def _releases(length: int) -> FakeQbitClient:

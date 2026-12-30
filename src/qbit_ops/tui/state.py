@@ -182,6 +182,7 @@ from qbit_ops.changes_store import (
     JournalEntry,
     foretold,
     instance_key,
+    mark_if_back,
     mark_undone,
     record_and_apply,
     refusal,
@@ -2957,7 +2958,8 @@ class TuiController:
 
     def collect_undo_plan(self, entry: JournalEntry) -> FreshUndoPlan | str:
         """What undoing `entry` would put back now, or why it cannot be
-        undone from this instance. Blocking, no mutation."""
+        undone from this instance. Blocking, nothing sent: an entry with
+        nothing left to put back is marked undone in the journal."""
         with self._remote_operation() as client:
             current = reread(entry)
             reason = refusal(current, instance_key(client))
@@ -2967,6 +2969,8 @@ class TuiController:
                 return reason
             assert current.record is not None
             plan = plan_undo(client, current.record)
+            # Not written, it is offered again: nothing more is lost.
+            mark_if_back(current, plan, lambda _: None)
             return FreshUndoPlan(current, plan, self._client_identity)
 
     def apply_undo_plan(

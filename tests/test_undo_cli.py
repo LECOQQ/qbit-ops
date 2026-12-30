@@ -725,6 +725,71 @@ def test_an_oversized_change_is_recorded_without_its_torrents(
     assert TOO_LARGE in entry.record.kept
 
 
+@pytest.mark.parametrize("left", [False, True], ids=["back", "left"])
+def test_an_entry_with_nothing_to_put_back_is_marked_once_applied(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    left: bool,
+) -> None:
+    client = live(torrent("a"))
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY[:1])
+    # As an undo sent and never answered leaves it, or a change made since.
+    if left:
+        client.torrents_set_force_start(torrent_hashes=["a"], enable=True)
+    else:
+        client.torrents_start(torrent_hashes=["a"])
+
+    previewed = run(runner, "undo")
+    assert entry_of(journal).undone_at is None
+    assert NOTHING_IN_LATEST in said(previewed)
+
+    applied = run(runner, "undo", *APPLY[:1])
+
+    entry = entry_of(journal)
+    assert entry.undone_at is not None
+    assert entry.record is not None
+    assert bool(entry.record.kept) is left
+    assert NOTHING_IN_LATEST not in said(applied)
+
+
+def test_a_change_which_did_not_finish_is_not_marked(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = library()
+    configure_qbit_backend(client=client)
+    client.set_category_error = qbittorrentapi.APIConnectionError("cut")
+    runner.invoke(app, ["torrents", "category", "set", "new", "--all", *APPLY])
+
+    run(runner, "undo", *APPLY)
+
+    assert entry_of(journal).undone_at is None
+
+
+def test_an_entry_which_cannot_be_read_back_is_not_marked(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = live(torrent("a"))
+    configure_qbit_backend(client=client)
+    run(runner, "torrents", "pause", "--all", *APPLY[:1])
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        raise qbittorrentapi.APIConnectionError("gone")
+
+    monkeypatch.setattr(client, "torrents_info", lost)
+
+    result = runner.invoke(app, ["undo", *APPLY[:1]])
+
+    assert result.exit_code != 0, result.output
+    assert entry_of(journal).undone_at is None
+
+
 THIRD_TRACKER = "https://third.example.com/announce"
 MUTATORS = {
     "torrents_pause",
