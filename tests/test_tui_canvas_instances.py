@@ -324,6 +324,49 @@ def test_a_connection_is_saved_in_the_file_the_commands_read(
     assert not target.exists()
 
 
+async def test_the_command_sends_nothing_of_a_file_for_another_instance(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    monkeypatch.setenv("QBIT_HOST", _address(server))
+    attic = _FakeQbit()
+    _answers_a_refresh(server)
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        f"QBIT_HOST={_address(attic)}\n"
+        "QBIT_USER=admin\n"
+        "QBIT_PASSWORD=UNMISTAKABLE-OF-THE-FILE\n"
+    )
+    target.chmod(0o600)
+    opened: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        canvas_app, "run_canvas", lambda **given: opened.append(given)
+    )
+    # In a thread: the command is not run inside a loop.
+    result = await asyncio.to_thread(CliRunner().invoke, cli_app, ["tui"])
+    assert result.exit_code == 0, result.output
+    try:
+        app = CanvasApp(**opened[0])
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            assert isinstance(app.shell.stage.window, ConnectWindow)
+            assert server.requests == []
+            app.canvas.post_message(events.Paste(_address(server)))
+            await pilot.press("down", "down", "down")
+            app.canvas.post_message(events.Paste(PASSWORD))
+            # Tried, then the file is replaced on a second word.
+            await pilot.press("enter")
+            await pilot.press("enter")
+            read = "/api/v2/sync/maindata"
+            await _until(
+                pilot, lambda: any(path == read for _, path in server.requests)
+            )
+        assert attic.requests == []
+        assert not any(b"OF-THE-FILE" in body for _, body, _ in server.seen)
+    finally:
+        attic.close()
+
+
 def test_a_file_that_cannot_be_written_keeps_the_sheet_open(
     target: Path, server: _FakeQbit
 ) -> None:
