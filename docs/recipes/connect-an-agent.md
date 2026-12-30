@@ -14,9 +14,9 @@ server does today.
 ![On your machine, the AI client talks to qbit-ops, which talks to qBittorrent. Three tools go from the whole to the detail: library_summary for everything, find_torrents for a few, inspect_torrent for one.](../assets/mcp-flow.svg)
 
 In the client, the server is the `qbit-ops-mcp` command. It calls the
-qBittorrent Web API, on the same machine or another. Beside the three tools
-of the drawing, `aggregate_stats` adds up what a search matches, and
-`explain_torrent` says why a torrent is in its state.
+qBittorrent Web API, on the same machine or another. Among the other tools,
+`aggregate_stats` adds up what a search matches, and `explain_torrent` says
+why a torrent is in its state.
 
 ## 📦 Install and check
 

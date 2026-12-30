@@ -13,11 +13,11 @@ client le lance sur votre machine. La page
 [du serveur MCP](../../MCP.md), en anglais, liste les outils et dit ce que fait
 le serveur aujourd'hui.
 
-![Sur votre machine, le client IA parle à qbit-ops, qui parle à qBittorrent. Trois outils vont de l'ensemble au détail : library_summary pour tout, find_torrents pour quelques-uns, inspect_torrent pour un.](../../assets/mcp-flow.fr.svg)
+![Sur votre machine, le client IA parle à qbit-ops, qui parle à qBittorrent. Trois outils vont de l'ensemble au détail&nbsp;: library_summary pour tout, find_torrents pour quelques-uns, inspect_torrent pour un.](../../assets/mcp-flow.fr.svg)
 
 Dans le client, le serveur est la commande `qbit-ops-mcp`. Elle appelle
-l'API Web de qBittorrent, sur la même machine ou une autre. En plus des trois
-outils du schéma, `aggregate_stats` additionne ce qu'une recherche trouve, et
+l'API Web de qBittorrent, sur la même machine ou une autre. Parmi les autres
+outils, `aggregate_stats` additionne ce qu'une recherche trouve, et
 `explain_torrent` dit pourquoi un torrent est dans son état.
 
 ## 📦 Installer et vérifier

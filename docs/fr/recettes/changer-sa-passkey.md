@@ -19,7 +19,7 @@ remplace la liste entière de chacun par celle-là : les autres sont effacés
 sans un mot (vu en 5.3.1). qbit-ops change l'URL que vous nommez, et ne
 touche pas au reste.
 
-![Trois torrents à l'ancienne clé passent par un aperçu, puis par l'application : les trois mêmes ont maintenant la nouvelle clé. Leurs autres trackers ne bougent pas.](../../assets/passkey-flow.fr.svg)
+![Trois torrents à l'ancienne clé passent par un aperçu, puis par l'application&nbsp;: les trois mêmes ont maintenant la nouvelle clé. Leurs autres trackers ne bougent pas.](../../assets/passkey-flow.fr.svg)
 
 ## 🧭 Avant de commencer
 

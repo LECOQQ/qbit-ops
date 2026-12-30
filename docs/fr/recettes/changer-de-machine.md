@@ -17,7 +17,7 @@ Même système et mêmes dossiers des deux côtés ? Copiez plutôt
 le ratio et les dates suivent aussi. Ce n'est pas le cas ici, même si votre
 compte sur un tracker privé garde ses propres chiffres.
 
-![Trois choses vont de l'ancienne machine à trois étapes sur la nouvelle : BT_backup à l'étape 1, import ; old.json à l'étape 2, restore ; vos fichiers à l'étape 3, start.](../../assets/new-machine-flow.fr.svg)
+![Trois choses vont de l'ancienne machine à trois étapes sur la nouvelle&nbsp;: BT_backup à l'étape 1, import&nbsp;; old.json à l'étape 2, restore&nbsp;; vos fichiers à l'étape 3, start.](../../assets/new-machine-flow.fr.svg)
 
 Chacune de ces trois commandes montre d'abord un aperçu, et `--no-dry-run`
 l'applique.
