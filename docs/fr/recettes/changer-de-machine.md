@@ -17,7 +17,10 @@ Même système et mêmes dossiers des deux côtés ? Copiez plutôt
 le ratio et les dates suivent aussi. Ce n'est pas le cas ici, même si votre
 compte sur un tracker privé garde ses propres chiffres.
 
-![De l'ancienne machine, copiez old.json, le dossier BT_backup et vos fichiers. Sur la nouvelle, importez les torrents à l'arrêt, remettez catégories, tags et trackers depuis old.json, puis lancez-les pour que qBittorrent vérifie les fichiers. Chacune de ces trois commandes montre d'abord un aperçu.](../../assets/new-machine-flow.fr.svg)
+![Trois choses vont de l'ancienne machine à trois étapes sur la nouvelle : BT_backup à l'étape 1, import ; old.json à l'étape 2, restore ; vos fichiers à l'étape 3, start.](../../assets/new-machine-flow.fr.svg)
+
+Chacune de ces trois commandes montre d'abord un aperçu, et `--no-dry-run`
+l'applique.
 
 ## 📤 Sur l'ancienne machine
 

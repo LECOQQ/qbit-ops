@@ -16,7 +16,10 @@ Same system and same folders on both sides? Copy
 instead: your ratio and dates come along too. They do not with this recipe,
 although your account on a private tracker keeps its own count.
 
-![From the old machine, copy old.json, the BT_backup folder and your files. On the new one, import the torrents stopped, restore categories, tags and trackers from old.json, then start them so qBittorrent checks the files. Each of these three commands previews first.](../assets/new-machine-flow.svg)
+![Three things go from the old machine to three steps on the new one: BT_backup to step 1, import; old.json to step 2, restore; your files to step 3, start.](../assets/new-machine-flow.svg)
+
+Each of these three commands shows a preview first, and `--no-dry-run`
+applies it.
 
 ## 📤 On the old machine
 
