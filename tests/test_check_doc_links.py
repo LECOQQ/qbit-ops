@@ -229,6 +229,96 @@ def test_a_missing_root_is_a_setup_error_not_a_finding(
     assert "ERROR" in capsys.readouterr().err
 
 
+# --- Anchors --------------------------------------------------------------
+
+
+def _broken(repo: Path) -> list[tuple[str, str]]:
+    return [(f.kind, f.target) for f in cdl.check(repo)]
+
+
+def test_an_anchor_that_names_no_section_is_reported(repo: Path) -> None:
+    _write(repo, "docs/PAGE.md", "# Title\n\n## Kept\n\n[a](#gone)\n")
+    _write(repo, "docs/OTHER.md", "[b](PAGE.md#kept) [c](PAGE.md#lost)\n")
+
+    assert _broken(repo) == [
+        ("broken anchor on GitHub and site", "PAGE.md#lost"),
+        ("broken anchor on GitHub and site", "#gone"),
+    ]
+
+
+# "🗑️" is U+1F5D1 then the variation selector U+FE0F, which GitHub keeps
+# in the anchor and the site drops.
+@pytest.mark.parametrize(
+    ("link", "kind"),
+    [
+        ("PAGE.md#\N{VARIATION SELECTOR-16}-les-torrents-retirés", "site"),
+        ("PAGE.md#-les-torrents-retirés", "GitHub"),
+    ],
+)
+def test_one_anchor_form_is_not_enough_between_two_site_pages(
+    repo: Path, link: str, kind: str
+) -> None:
+    _write(
+        repo,
+        "docs/PAGE.md",
+        "## \U0001f5d1\N{VARIATION SELECTOR-16} Les torrents retirés\n",
+    )
+    _write(repo, "docs/OTHER.md", f"[a]({link})\n")
+
+    assert _broken(repo) == [(f"broken anchor on {kind}", link)]
+
+
+def test_a_file_outside_docs_only_needs_the_github_form(repo: Path) -> None:
+    _write(repo, "docs/PAGE.md", "## Twice\n\n## Twice\n")
+    _write(repo, "README.md", "[a](docs/PAGE.md#twice-1)\n")
+    _write(repo, "docs/OTHER.md", "[a](PAGE.md#twice-1)\n")
+
+    assert _broken(repo) == [("broken anchor on site", "PAGE.md#twice-1")]
+
+
+def test_an_explicit_anchor_answers_in_both_places(repo: Path) -> None:
+    _write(repo, "docs/PAGE.md", '<a id="plain"></a>\n\n## Title\n')
+    _write(repo, "docs/OTHER.md", "[a](PAGE.md#plain)\n\n[b]: PAGE.md#plain\n")
+
+    assert cdl.check(repo) == []
+
+
+@pytest.mark.parametrize(
+    ("heading", "anchor"),
+    [
+        ("## A list: `--hashes-from`", "a-list---hashes-from"),
+        ("## See [the list](REAL.md) ##", "see-the-list"),
+        ("## Un seul&nbsp;geste", "un-seulgeste"),
+    ],
+)
+def test_a_heading_is_named_from_the_text_it_shows(
+    repo: Path, heading: str, anchor: str
+) -> None:
+    _write(repo, "docs/PAGE.md", f"{heading}\n")
+    _write(repo, "docs/OTHER.md", f"[a](PAGE.md#{anchor})\n")
+
+    assert cdl.check(repo) == []
+
+
+def test_the_site_turns_a_no_break_space_into_a_dash(repo: Path) -> None:
+    """A French title writes one before `?`; GitHub drops it instead."""
+    _write(repo, "docs/PAGE.md", "## Que faire\N{NO-BREAK SPACE}?\n")
+    _write(
+        repo, "docs/OTHER.md", "[a](PAGE.md#que-faire) [b](PAGE.md#que-faire-)"
+    )
+
+    assert _broken(repo) == [
+        ("broken anchor on site", "PAGE.md#que-faire"),
+        ("broken anchor on GitHub", "PAGE.md#que-faire-"),
+    ]
+
+
+def test_a_heading_shown_in_a_code_block_is_no_section(repo: Path) -> None:
+    _write(repo, "docs/PAGE.md", "```\n## Shown\n```\n\n[a](#shown)\n")
+
+    assert _broken(repo) == [("broken anchor on GitHub and site", "#shown")]
+
+
 # --- Python prose ---------------------------------------------------------
 
 

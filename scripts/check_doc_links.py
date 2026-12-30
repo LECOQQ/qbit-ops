@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Check that Markdown links and repo-anchored path references resolve.
 
-Three independent checks, all hard failures:
+Four independent checks, all hard failures:
 
 1. Markdown links and reference definitions (`[text](target)`,
    `[id]: target`) whose target is local must resolve relative to the
    file that contains them.
-2. Backtick-quoted paths *anchored at a repository root directory*
+2. A `#fragment` of such a link must name a section of the target page,
+   as GitHub names it, and as the site names it too when both pages are
+   under `docs/`: the two differ, on a heading whose emoji carries a
+   variation selector for one.
+3. Backtick-quoted paths *anchored at a repository root directory*
    (`docs/...`, `src/...`, `tests/...`) must exist.
-3. A section citation on such a path -- a doc path immediately
+4. A section citation on such a path -- a doc path immediately
    followed by `§<number>` -- must name a section still present in
-   that file. (1) and (2) only ever prove the *file* resolves, not
+   that file. (1) and (3) only ever prove the *file* resolves, not
    that the cited section still exists inside it.
 
-The anchoring rule in (2) is what keeps this usable. Documentation is
+The anchoring rule in (3) is what keeps this usable. Documentation is
 full of contextual shorthand -- `shared/selection.py`, `conftest.py`,
 `REPORT.md` -- which names a real file without naming a real path from
 the repository root. Requiring the first segment to be an actual
@@ -25,13 +29,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import html
 import io
 import re
 import subprocess
 import sys
 import tokenize
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import unquote
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -106,6 +113,16 @@ SECTION_NUMBER = re.compile(r"§([\w.]+)")
 # An unquoted repository path in prose. The file extension is what keeps
 # this from matching an ordinary phrase containing a slash.
 BARE_PATH = re.compile(r"(?<![\w`/.-])([a-z_]+(?:/[\w.-]+)+\.[a-zA-Z]{2,4})")
+
+# What a heading's anchor is made from. The site's rule is the slugify
+# `zensical.toml` names, `pymdownx.slugs.slugify` with `case="lower"`.
+HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
+EXPLICIT_ANCHOR = re.compile(r"""<a\s+(?:id|name)=["']([^"']+)["']""")
+CODE_SPAN = re.compile(r"(`+)(.+?)\1")
+INLINE_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+HTML_TAG = re.compile(r"</?[^>]*>")
+SITE_DROPPED = re.compile(r"[^\w\- ]")
+ENTITY = re.compile(r"&[#a-zA-Z0-9]+;")
 
 IGNORE_DIRECTIVE = "<!-- doc-links: ignore-next-line -->"
 # The same escape hatch, spelled for a language without HTML comments.
@@ -307,21 +324,131 @@ def _fenced_line_numbers(text: str) -> frozenset[int]:
     return frozenset(fenced)
 
 
+def _link_targets(text: str) -> list[tuple[str, int]]:
+    """Every local link target of `text`, with the offset it starts at."""
+    matches = [
+        *MARKDOWN_LINK.finditer(text),
+        *MARKDOWN_REF_DEF.finditer(text),
+    ]
+    targets = [
+        (match.group(1).split()[0].strip().strip("<>"), match.start(1))
+        for match in matches
+    ]
+    return [
+        (target, offset)
+        for target, offset in targets
+        if not target.startswith(("http://", "https://", "mailto:"))
+    ]
+
+
+def _heading_text(heading: str) -> str:
+    """The text a heading shows: code as written, the rest without markup."""
+    # split() on two groups alternates: prose, ticks, code, prose, ...
+    parts = CODE_SPAN.split(INLINE_LINK.sub(r"\1", heading))
+    prose = [html.unescape(HTML_TAG.sub("", part)) for part in parts[0::3]]
+    code = [*parts[2::3], ""]
+    return "".join(a + b for a, b in zip(prose, code, strict=True)).strip()
+
+
+def _github_slug(text: str) -> str:
+    """GitHub keeps letters, marks, numbers, `_`, `-` and spaces."""
+    kept = "".join(
+        char
+        for char in text.lower()
+        if char in "- "
+        or unicodedata.category(char)[0] in "LMN"
+        or unicodedata.category(char) == "Pc"
+    )
+    return kept.replace(" ", "-")
+
+
+def _site_slug(text: str) -> str:
+    """The site drops the marks GitHub keeps, and anything tag-like.
+
+    Its table of contents first turns every run of whitespace, a
+    non-breaking space included, into one space.
+    """
+    text = " ".join(
+        HTML_TAG.sub("", unicodedata.normalize("NFC", text)).split()
+    )
+    return SITE_DROPPED.sub("", text.lower()).replace(" ", "-")
+
+
+def _add_anchor(anchors: dict[str, int], slug: str, separator: str) -> None:
+    """Number a repeated heading; the value counts the repeats of a slug."""
+    unique = slug
+    while unique in anchors:
+        anchors[slug] += 1
+        unique = f"{slug}{separator}{anchors[slug]}"
+    anchors[unique] = 0
+
+
+def _anchors(text: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The fragments a Markdown page answers to, on GitHub and on the site."""
+    github: dict[str, int] = {}
+    site: dict[str, int] = {}
+    explicit: set[str] = set()
+    fenced = _fenced_line_numbers(text)
+    for number, line in enumerate(text.splitlines(), start=1):
+        if number in fenced:
+            continue
+        explicit.update(EXPLICIT_ANCHOR.findall(line))
+        if heading := HEADING.match(line):
+            raw = heading.group(1)
+            _add_anchor(github, _github_slug(_heading_text(raw)), "-")
+            # The site leaves an entity (`&nbsp;`) out of the heading text.
+            on_site = _heading_text(ENTITY.sub("", raw))
+            _add_anchor(site, _site_slug(on_site), "_")
+    return frozenset(explicit | github.keys()), frozenset(
+        explicit | site.keys()
+    )
+
+
+def _check_anchors(
+    text: str,
+    source: Path,
+    root: Path,
+    pages: dict[Path, tuple[frozenset[str], frozenset[str]]],
+) -> list[Finding]:
+    """Flag a `#fragment` that names no section of the page linked to."""
+    findings: list[Finding] = []
+    skipped = _ignored_lines(text)
+    fenced = _fenced_line_numbers(text)
+    docs = root / "docs"
+
+    for target, offset in _link_targets(text):
+        path, _, fragment = target.partition("#")
+        page = (source.parent / path).resolve() if path else source
+        # A browser takes `#top` as the top of any page.
+        if fragment.lower() in ("", "top") or page.suffix != ".md":
+            continue
+        if not page.is_file():
+            continue
+        line = _line_of(text, offset)
+        if line in skipped or line in fenced:
+            continue
+        if page not in pages:
+            pages[page] = _anchors(
+                page.read_text(encoding="utf-8", errors="replace")
+            )
+        github, site = pages[page]
+        fragment = unquote(fragment)
+        missing = [] if fragment in github else ["GitHub"]
+        on_site = source.is_relative_to(docs) and page.is_relative_to(docs)
+        if on_site and fragment not in site:
+            missing.append("site")
+        if missing:
+            kind = f"broken anchor on {' and '.join(missing)}"
+            findings.append(Finding(source, line, kind, target))
+    return findings
+
+
 def _check_links(text: str, source: Path, root: Path) -> list[Finding]:
     findings: list[Finding] = []
     skipped = _ignored_lines(text)
-    targets = [
-        (match.group(1), match.start(1))
-        for match in MARKDOWN_LINK.finditer(text)
-    ]
-    targets += [
-        (match.group(1), match.start(1))
-        for match in MARKDOWN_REF_DEF.finditer(text)
-    ]
 
-    for raw, offset in targets:
-        target = raw.split()[0].strip().strip("<>")
-        if target.startswith(("http://", "https://", "mailto:", "#")):
+    for target, offset in _link_targets(text):
+        if target.startswith("#"):
             continue
         line = _line_of(text, offset)
         if line in skipped:
@@ -411,11 +538,14 @@ def check(root: Path) -> list[Finding]:
     if not root.is_dir():
         raise DocLinkError(f"{root} is not a directory.")
 
+    root = root.resolve()
     root_dirs = _root_directories(root)
     findings: list[Finding] = []
+    pages: dict[Path, tuple[frozenset[str], frozenset[str]]] = {}
     for source in _markdown_files(root):
         text = source.read_text(encoding="utf-8", errors="replace")
         findings.extend(_check_links(text, source, root))
+        findings.extend(_check_anchors(text, source, root, pages))
         findings.extend(_check_references(text, source, root, root_dirs))
         findings.extend(_check_section_citations(text, source, root, root_dirs))
 
@@ -452,13 +582,15 @@ def main(argv: list[str] | None = None) -> int:
             print(finding.render(args.root.resolve()), file=sys.stderr)
         print(
             f"\nERROR: {len(findings)} unresolved documentation reference(s). "
-            f"Fix the path, or mark a deliberate one with "
+            f"Fix the path or the anchor, or mark a deliberate one with "
             f"'{IGNORE_DIRECTIVE}' on the preceding line.",
             file=sys.stderr,
         )
         return 1
 
-    print("OK: every Markdown link and repo-anchored reference resolves.")
+    print(
+        "OK: every Markdown link, anchor and repo-anchored reference resolves."
+    )
     return 0
 
 
