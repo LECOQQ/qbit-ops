@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import socket
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -17,12 +18,14 @@ from qbittorrentapi import (
     LoginFailed,
 )
 
+from qbit_core.config import QbitConfig
 from qbit_core.features.history import (
     Bucket,
     RecordedHistory,
     advance,
     library_reading,
 )
+from qbit_core.qbit.client import create_qbit_client
 from qbit_core.shared.parsers import format_bytes
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
@@ -2608,6 +2611,51 @@ def test_a_delete_says_why_beside_the_name_of_an_instance_not_read(
     # What goes is only what was read.
     assert re.search(r"On home +1 torrent, ", said)
     assert re.search(r"Delete example-1\S*\?", said)
+
+
+@pytest.mark.parametrize("window", ["pause", "delete"])
+def test_an_instance_gone_since_it_was_read_is_said_to_give_no_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, window: str
+) -> None:
+    both = _journalled(
+        monkeypatch,
+        tmp_path,
+        home=library_client(torrents=[torrent(1, state="stalledUP")]),
+        attic=library_client(torrents=[torrent(1, state="stalledUP")]),
+    )
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    with socket.socket() as freed:
+        freed.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{freed.getsockname()[1]}"
+    client, gone = both.clients["attic"], False
+
+    def attic() -> Any:
+        """The client it was read with, then a sign-in nothing answers."""
+        if not gone:
+            return client
+        return create_qbit_client(QbitConfig(closed, "someone", "other"))
+
+    both.controllers["attic"] = TuiController(
+        client_factory=attic, host=HOST, name="attic"
+    )
+    both.controllers["attic"].refresh()
+    both.press("2", "/", *"example-1", "enter", "ctrl+a")
+    gone = True
+    # A refresh that fails drops the client: the window signs in again.
+    _lose(both, "attic")
+
+    if window == "delete":
+        _asked_to_delete(both)
+        warning = both.shell.stage.palette.warning
+        assert _beside(both, "attic", "no answer", (80, 24)) == warning
+        return
+    both.press("a", "p")
+    wait(both.shell, 0.5)
+    _read_through(both)
+
+    said = screen(both.shell, 80, 24)
+
+    assert "On attic: no answer, nothing changes." in said
 
 
 def test_a_delete_no_instance_was_read_for_says_why_of_each(
