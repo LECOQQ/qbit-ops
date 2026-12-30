@@ -39,6 +39,8 @@ class Source(NamedTuple):
     #: Its configured name, `None` for the one the command selects.
     instance: str | None
     torrents: tuple[Any, ...]
+    #: The folders whose free space the instance has told.
+    folders: tuple[str, ...] = ()
 
 
 def read(
@@ -56,7 +58,12 @@ def read(
             refused = refused or error
         else:
             libraries.append(
-                LinkLibrary(source.member, source.torrents, path_map)
+                LinkLibrary(
+                    source.member,
+                    source.torrents,
+                    path_map,
+                    folders=source.folders,
+                )
             )
     return scan_hardlinks(libraries), refused
 
@@ -70,6 +77,16 @@ def link_key(name: str) -> TorrentKey:
 def _state(scan: HardlinkScan, key: TorrentKey) -> LinkState:
     found = scan.torrents.get(key)
     return LinkState.UNKNOWN if found is None else found.state
+
+
+def disk_of(scan: HardlinkScan, names: Sequence[str]) -> int | None:
+    """The one disk the files of all the torrents `names` are on, `None` when
+    they are on several, or one of them was not read."""
+    found: set[int | None] = set()
+    for name in names:
+        links = scan.torrents.get(link_key(name))
+        found.add(None if links is None else links.disk)
+    return found.pop() if len(found) == 1 else None
 
 
 def said_of(

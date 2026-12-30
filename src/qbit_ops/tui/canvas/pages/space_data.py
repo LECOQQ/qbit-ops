@@ -36,6 +36,7 @@ from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.space_links import (
     UNREAD_LINKS,
+    disk_of,
     link_key,
     said_of,
 )
@@ -323,6 +324,33 @@ def reports_together(
     )
 
 
+def _free_of(
+    instance: str,
+    names: Sequence[str],
+    library: Library,
+    free: Sequence[DiskFreeSpace],
+    links: HardlinkScan | None,
+) -> tuple[int | None, int | None]:
+    """What is free where the torrents `names` of `instance` are, and the disk
+    that is when their files say. Over several save paths it takes their one
+    disk: the figure of any folder on it."""
+    paths = {library.paths[name] for name in names}
+    disks = {} if links is None else links.disks
+    if len(paths) == 1:
+        (path,) = paths
+        left = next((d.free_bytes for d in free if d.path == path), None)
+        return left, None if path is None else disks.get((instance, path))
+    disk = None if links is None else disk_of(links, names)
+    if disk is None:
+        return None, None
+    known = (
+        d.free_bytes
+        for d in free
+        if d.free_bytes is not None and disks.get((instance, d.path)) == disk
+    )
+    return next(known, None), disk
+
+
 def addition_together(
     hashes: Sequence[str],
     library: Library,
@@ -331,29 +359,30 @@ def addition_together(
     *,
     failed: bool,
     hardlinked: bool = False,
+    links: HardlinkScan | None = None,
 ) -> Addition:
     """`addition` over every instance `hashes` are on: what is free on the
-    disk its torrents are on, summed. `free` is what each read, `None` until
-    it is. Over several disks of one instance, its figure is not known."""
-    paths: dict[str, set[str | None]] = {}
+    disks their torrents are on, summed, each disk once. `free` is what each
+    read, `None` until it is. Over several disks of one instance, its figure
+    is not known."""
+    names: dict[str, list[str]] = {}
     for one in hashes:
         if one in library.paths:
-            instance = together.split(one)[0]
-            paths.setdefault(instance, set()).add(library.paths[one])
-    lefts: list[int | None] = []
+            names.setdefault(together.split(one)[0], []).append(one)
+    shared: dict[int, int | None] = {}
+    apart: list[int | None] = []
     pending = False
-    for instance, used in paths.items():
-        disks = free[instance]
-        if disks is None:
+    for instance, own in names.items():
+        read = free[instance]
+        if read is None:
             pending = True
             continue
-        path = next(iter(used)) if len(used) == 1 else None
-        lefts.append(
-            next(
-                (d.free_bytes for d in disks if d.path == path),
-                None,
-            )
-        )
+        left, disk = _free_of(instance, own, library, read, links)
+        if disk is None:
+            apart.append(left)
+        elif shared.get(disk) is None:
+            shared[disk] = left
+    lefts = [*shared.values(), *apart]
     left, unknown = (None, 0) if pending else _summed(lefts)
     now = PENDING if pending else measured(left, unknown)
     return _sum(
@@ -890,24 +919,24 @@ def addition(
     *,
     failed: bool,
     hardlinked: bool = False,
+    links: HardlinkScan | None = None,
 ) -> Addition:
     """What deleting `hashes` with their files would leave free. `report` is
     core's for exactly these, `None` while it is read. `hardlinked`: links to
-    some of the files hold bytes back."""
-    paths = {library.paths[h] for h in hashes if h in library.paths}
+    some of the files hold bytes back. `links` says when several save paths
+    are one disk."""
+    names = [h for h in hashes if h in library.paths]
+    paths = {library.paths[h] for h in names}
     path = next(iter(paths)) if len(paths) == 1 else None
     if len(paths) > 1:
-        where, now = f"{counted(len(paths))} save paths", UNKNOWN
-        left = None
+        where = f"{counted(len(paths))} save paths"
     else:
         where = spelled(path) if path else "no save path"
-        left = next(
-            (disk.free_bytes for disk in free or () if disk.path == path), None
-        )
-        if free is None:
-            now = PENDING
-        else:
-            now = UNKNOWN if left is None else format_bytes(left)
+    left, _ = _free_of("", names, library, free or (), links)
+    if free is None and len(paths) <= 1:
+        now = PENDING
+    else:
+        now = UNKNOWN if left is None else format_bytes(left)
     return _sum(where, now, left, report, failed=failed, hardlinked=hardlinked)
 
 
