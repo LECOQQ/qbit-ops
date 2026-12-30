@@ -1,6 +1,7 @@
 ---
 title: "Undo a change to your torrents"
 description: "Put back what a change altered, from the record qbit-ops keeps: what can be undone, what cannot, and where the record is stored."
+translation: fr/reference/annuler/
 ---
 
 # Undo
