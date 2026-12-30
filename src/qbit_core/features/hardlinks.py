@@ -517,7 +517,11 @@ class _Walk:
         self._deadline = deadline
         self._stop = stop
         self._entries: dict[tuple[int, int, str], int] = {}
+        # The first name read for each key of `_entries`.
+        self._names: dict[tuple[int, int, str], str] = {}
         self._folders: dict[str, os.stat_result] = {}
+        # Listed only where two names compare equal.
+        self._listings: dict[str, frozenset[str]] = {}
         # Per place, whether it is a single file, and its files.
         self._places: dict[
             str, tuple[bool, tuple[_File, ...], UnknownLinks | None]
@@ -586,9 +590,14 @@ class _Walk:
         folder = self._folders.get(parent)
         if folder is None:
             folder = self._folders[parent] = os.stat(parent)
-        # Two spellings of one entry, through a bind mount or a linked
-        # folder, are one link.
+        # Two spellings of one entry, through a bind mount, a linked folder or
+        # a mount which ignores case, are one link.
         entry = (folder.st_dev, folder.st_ino, _compared(name))
+        first = self._names.setdefault(entry, name)
+        if name != first and {first, name} <= self._listed(parent):
+            # Two names one folder lists are two links. No compared name
+            # holds a separator.
+            entry = (folder.st_dev, folder.st_ino, os.sep + name)
         return _File(
             entry=self._entries.setdefault(entry, len(self._entries)),
             inode=(found.st_dev, found.st_ino),
@@ -596,6 +605,12 @@ class _Walk:
             size=found.st_size,
             path=path,
         )
+
+    def _listed(self, folder: str) -> frozenset[str]:
+        listed = self._listings.get(folder)
+        if listed is None:
+            listed = self._listings[folder] = frozenset(os.listdir(folder))
+        return listed
 
 
 # Readers given up on, each inside a call of a mount which may never answer:
