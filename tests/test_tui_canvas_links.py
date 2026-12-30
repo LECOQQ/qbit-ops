@@ -352,6 +352,21 @@ def test_a_count_short_of_an_unknown_says_so(tmp_path: Path) -> None:
     assert _figure(shell, "Deleting frees") == "unknown"
 
 
+def test_two_folders_named_alike_but_for_case_are_given_no_figure(
+    tmp_path: Path,
+) -> None:
+    """The listed figure counts them once, and both go."""
+    torrents = [
+        _held(tmp_path, number, 1, at="film.iso", folder=folder)
+        for number, folder in ((1, "Rel"), (2, "rel"))
+    ]
+    client = _of(*torrents, _witness(tmp_path))
+
+    shell = _space(client, 1, 2)
+
+    assert _figure(shell, "Deleting frees") == "unknown"
+
+
 @pytest.mark.parametrize(
     ("sizes", "said"),
     (((1, 1, 1), "unknown"), ((1, 2), "+ ≥ 2.0 GiB")),

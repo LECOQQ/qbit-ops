@@ -132,8 +132,11 @@ def without_links(
     whole = freed >= report.freed_bytes
     # Files beside the torrents may leave no figure to claim, not even the
     # listed one, which counts once what they may hold one each. A listed
-    # minimum which the links leave whole stays true.
-    if not (whole and report.freed_is_minimum) and scan.only_a_floor(gone):
+    # minimum which the links leave whole stays true. Nor does a figure hold
+    # which the files exceed.
+    if report.disproved_by(freed) or (
+        not (whole and report.freed_is_minimum) and scan.only_a_floor(gone)
+    ):
         return replace(report, freed_bytes=None), False
     if whole:
         return report, False

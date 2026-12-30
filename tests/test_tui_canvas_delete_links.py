@@ -697,6 +697,32 @@ def test_a_figure_no_longer_proven_is_confirmed_again_though_the_same(
     _says(shell, window, 3000)
 
 
+def test_two_folders_named_alike_but_for_case_keep_the_sentence(
+    tmp_path: Path,
+) -> None:
+    """The listing counts them once, and both go."""
+    torrents = []
+    for number, name in ((1, "Rel"), (2, "rel")):
+        _file(tmp_path / name / "film", 4000)
+        torrents.append(
+            torrent(
+                number,
+                save_path=str(tmp_path),
+                content_path=str(tmp_path / name),
+                size=4000,
+                completed=4000,
+            )
+        )
+    torrents.append(_torrent(3, _file(tmp_path / "witness", 10, linked=True)))
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, 1, 2)
+
+    _known(shell, _scan(one=torrents))
+
+    _says(shell, window, 4000)
+    assert _UNREAD in screen(shell)
+
+
 def test_two_folders_whose_older_copies_lost_their_links_are_asked_again(
     tmp_path: Path,
 ) -> None:
