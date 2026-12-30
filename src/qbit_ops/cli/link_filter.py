@@ -16,7 +16,7 @@ def not_hardlinked() -> NotHardlinked:
     return NotHardlinked(load_path_map, _tell)
 
 
-def _tell(scan: HardlinkScan, unread: int, total: int) -> None:
+def _tell(scan: HardlinkScan, unread: int, bare: int, total: int) -> None:
     """Say on stderr what could not be read, so that no result reads as
     complete when it is not."""
     if unread:
@@ -26,6 +26,13 @@ def _tell(scan: HardlinkScan, unread: int, total: int) -> None:
         _warn(
             f"{unread} of {total} {noun} could not be checked for hardlinks "
             f"and {verb} left out."
+        )
+    if bare:
+        sit = "sits" if bare == 1 else "sit"
+        _warn(
+            f"{bare} of them {sit} on a disk where no file has a second "
+            "hardlink. If you make no hardlink there, leave --not-hardlinked "
+            "out."
         )
     if not scan.complete:
         _warn(

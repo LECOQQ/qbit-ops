@@ -144,6 +144,21 @@ def test_no_file_found_is_a_configuration_error_without_paths(
     assert str(tmp_path) not in result.stderr
 
 
+def test_a_disk_without_any_hardlink_says_what_to_do(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    torrents = [
+        _torrent(name, _write(tmp_path / f"downloads/{name}.mkv"))
+        for name in ("one", "two")
+    ]
+    configure_qbit_backend(client=FakeQbitClient(torrents=torrents))
+
+    result = runner.invoke(app, ["torrents", "list", "--not-hardlinked"])
+
+    assert "2 of 2 torrents" in result.stderr
+    assert "leave --not-hardlinked out" in result.stderr
+
+
 def test_a_link_made_after_the_preview_keeps_the_torrent(
     tmp_path: Path,
 ) -> None:
