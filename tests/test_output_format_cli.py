@@ -452,8 +452,15 @@ def _leftover_output_examples(lines: list[str]) -> list[str]:
     ]
 
 
-def test_docs_commands_reference_has_no_leftover_output_examples() -> None:
-    lines = COMMANDS_DOC.read_text(encoding="utf-8").splitlines()
+@pytest.mark.parametrize(
+    "page",
+    [COMMANDS_DOC, *sorted((COMMANDS_DOC.parent / "reference").glob("*.md"))],
+    ids=lambda page: page.name,
+)
+def test_docs_command_pages_have_no_leftover_output_examples(
+    page: Path,
+) -> None:
+    lines = page.read_text(encoding="utf-8").splitlines()
 
     assert _leftover_output_examples(lines) == []
 
