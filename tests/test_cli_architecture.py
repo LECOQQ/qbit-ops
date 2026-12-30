@@ -449,6 +449,11 @@ _EXACT_WRITES = {
     ): "a message qbit-ops composes keeps its own line breaks",
     (
         "rendering.py",
+        "print",
+        "super().print(*objects, **options)",
+    ): "where every admitted print ends, its long message folded",
+    (
+        "rendering.py",
         "input",
         "self.print(_keep_choices_whole(prompt, self), end='', "
         "soft_wrap=False)",

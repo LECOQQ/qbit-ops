@@ -1,4 +1,4 @@
-"""A question folds between words at the width of the terminal."""
+"""A question and a message fold between words on a terminal."""
 
 import io
 import re
@@ -16,14 +16,10 @@ _QUESTION = (
 _LONG_WORD = "https://tracker.example/" + "segment-" * 15 + "announce?"
 
 
-def _asked(
-    monkeypatch: pytest.MonkeyPatch,
-    ask: str,
-    question: str,
-    *,
-    width: int,
-    terminal: bool = True,
-) -> str:
+def _screen(
+    monkeypatch: pytest.MonkeyPatch, *, width: int, terminal: bool
+) -> io.StringIO:
+    """Put stderr on a screen of this width, and give what it receives."""
     buffer = io.StringIO()
     monkeypatch.setattr(
         rendering,
@@ -38,6 +34,18 @@ def _asked(
             width=width,
         ),
     )
+    return buffer
+
+
+def _asked(
+    monkeypatch: pytest.MonkeyPatch,
+    ask: str,
+    question: str,
+    *,
+    width: int,
+    terminal: bool = True,
+) -> str:
+    buffer = _screen(monkeypatch, width=width, terminal=terminal)
     monkeypatch.setattr("builtins.input", lambda *_: "n")
     monkeypatch.setattr("getpass.getpass", lambda *_, **__: "n")
     if ask == "confirm":
@@ -94,3 +102,60 @@ def test_a_question_into_a_pipe_stays_on_one_line(
     shown = _asked(monkeypatch, "confirm", _QUESTION, width=40, terminal=False)
 
     assert shown == f"{_QUESTION} [y/n] (n): "
+
+
+_MESSAGE = (
+    "No file of the chosen torrents was found here: set the path map to the "
+    "folder this machine reads them in, then run the command again."
+)
+_SAY = {
+    "error": (rendering.print_error, "✗ ERROR"),
+    "warning": (rendering.print_warning, "⚠"),
+}
+
+
+def _said(
+    monkeypatch: pytest.MonkeyPatch,
+    say: str,
+    message: str,
+    *,
+    width: int,
+    terminal: bool = True,
+) -> str:
+    buffer = _screen(monkeypatch, width=width, terminal=terminal)
+    _SAY[say][0](message)
+    return _SGR.sub("", buffer.getvalue())
+
+
+# A path: an error message masks the path of a tracker address.
+_LONG_PATH = "/data/torrents/" + "segment-" * 15 + "end"
+
+
+@pytest.mark.parametrize("say", sorted(_SAY))
+@pytest.mark.parametrize("width", [40, 72, 100])
+@pytest.mark.parametrize(
+    "message",
+    [_MESSAGE, f"Not read: {_LONG_PATH} today"],
+    ids=["words", "path"],
+)
+def test_a_message_breaks_between_words(
+    monkeypatch: pytest.MonkeyPatch, say: str, width: int, message: str
+) -> None:
+    shown = _said(monkeypatch, say, message, width=width)
+
+    lines = shown.splitlines()
+    assert len(lines) > 1
+    # Nothing is lost and no word is cut in two.
+    assert " ".join(shown.split()) == f"{_SAY[say][1]} {message}"
+    # Only a word wider than the screen goes past it, alone on its line.
+    for line in lines:
+        assert cell_len(line.rstrip()) <= width or len(line.split()) == 1
+
+
+@pytest.mark.parametrize("say", sorted(_SAY))
+def test_a_message_into_a_pipe_stays_on_one_line(
+    monkeypatch: pytest.MonkeyPatch, say: str
+) -> None:
+    shown = _said(monkeypatch, say, _MESSAGE, width=40, terminal=False)
+
+    assert shown == f"{_SAY[say][1]} {_MESSAGE}\n"
