@@ -2,8 +2,9 @@
 
 Read from the file system with `lstat` and folder listings alone: no file is
 opened, nothing is written and no symbolic link is followed. What cannot be
-proven is unknown. No message or `repr` holds a path, and a result holds only
-the folders it was asked about.
+proven is unknown. No message or `repr` holds a path. A result gives back only
+the folders it was asked about, and keeps, unshown, those of the files to read
+their links again.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from itertools import pairwise
 from typing import Any
@@ -29,6 +30,7 @@ from qbit_core.shared.torrent_states import is_checking_state
 
 __all__ = [
     "BIG_FILE_SHARE",
+    "REREAD_TIME_LIMIT_SECONDS",
     "SCAN_TIME_LIMIT_SECONDS",
     "HardlinkScan",
     "LinkLibrary",
@@ -41,6 +43,7 @@ __all__ = [
     "holds_known_torrent",
     "parse_path_map",
     "qbittorrent_folder",
+    "reread_links",
     "scan_hardlinks",
 ]
 
@@ -48,6 +51,8 @@ __all__ = [
 # and samples are below, the episodes of a pack are all above.
 BIG_FILE_SHARE = 10
 SCAN_TIME_LIMIT_SECONDS = 30.0
+# Of the files of a few torrents, while a question waits on the answer.
+REREAD_TIME_LIMIT_SECONDS = 2.0
 
 #: An instance name and a lowercase torrent hash.
 TorrentKey = tuple[str, str]
@@ -117,6 +122,7 @@ class _File:
     inode: tuple[int, int]
     links: int
     size: int
+    path: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -131,6 +137,8 @@ class _Read:
     at: str = field(default="", repr=False)
     # The same for the torrents whose files are read at one place.
     root: int = 0
+    # The content path qBittorrent gave then.
+    content: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -164,6 +172,75 @@ class HardlinkScan:
         Pass the torrents whose files go, as `judge_delete_files` settles
         it. `None` unless the links of every one of them were read.
         """
+        removed = self._removed(deleted)
+        if removed is None:
+            return None
+        roots, entries, files = removed
+        freed = sum(
+            file.size
+            for inode, file in files.items()
+            if file.links <= len(entries[inode])
+        )
+        # What a folder holds beyond its torrents may not be theirs to
+        # remove.
+        for members in roots.values():
+            held = sum(file.size for file in members[0].files)
+            freed -= max(held - max(m.on_disk for m in members), 0)
+        return max(freed, 0)
+
+    def only_a_floor(self, deleted: Iterable[TorrentKey]) -> bool:
+        """Whether `freed_bytes(deleted)` may fall short of what goes: a
+        folder holds more than its torrent, and only some of it is linked
+        elsewhere, so the torrent's own bytes are not proven to stay."""
+        removed = self._removed(deleted)
+        if removed is None:
+            return False
+        roots, entries, _ = removed
+        for members in roots.values():
+            files = members[0].files
+            held = sum(file.size for file in files)
+            kept = sum(
+                file.size
+                for file in files
+                if file.links > len(entries[file.inode])
+            )
+            if held > max(m.on_disk for m in members) and 0 < kept < held:
+                return True
+        return False
+
+    def since_moved(self, listed: Mapping[str, Iterable[Any]]) -> HardlinkScan:
+        """This scan, the torrents whose content path is no longer the one
+        read taken as not read, links and disk. `listed` holds the torrents
+        of each instance as last listed."""
+        moved: dict[TorrentKey, _Read] = {}
+        for instance, torrents in listed.items():
+            for item in torrents:
+                torrent_hash = get_field_as_string(item, "hash").lower()
+                key = (instance, torrent_hash)
+                read = self._reads.get(key)
+                if read is None or not read.files:
+                    continue
+                if read.content != get_field_as_string(item, "content_path"):
+                    moved[key] = replace(read, because=UnknownLinks.NOT_FOUND)
+        if not moved:
+            return self
+        unknown = TorrentLinks(LinkState.UNKNOWN, UnknownLinks.NOT_FOUND)
+        return replace(
+            self,
+            torrents={**self.torrents, **dict.fromkeys(moved, unknown)},
+            _reads={**self._reads, **moved},
+        )
+
+    def _removed(self, deleted: Iterable[TorrentKey]) -> (
+        tuple[
+            dict[int, list[_Read]],
+            dict[tuple[int, int], set[int]],
+            dict[tuple[int, int], _File],
+        ]
+        | None
+    ):
+        """What was read of `deleted`: its torrents by folder read, the names
+        which go of each file, and the files. `None` unless all was read."""
         roots: dict[int, list[_Read]] = {}
         entries: dict[tuple[int, int], set[int]] = {}
         files: dict[tuple[int, int], _File] = {}
@@ -177,18 +254,7 @@ class HardlinkScan:
                     return None
                 entries.setdefault(file.inode, set()).add(file.entry)
                 files[file.inode] = file
-
-        freed = sum(
-            file.size
-            for inode, file in files.items()
-            if file.links <= len(entries[inode])
-        )
-        # What a folder holds beyond its torrents may not be theirs to
-        # remove.
-        for members in roots.values():
-            held = sum(file.size for file in members[0].files)
-            freed -= max(held - max(m.on_disk for m in members), 0)
-        return max(freed, 0)
+        return roots, entries, files
 
 
 def _server_segments(path: str) -> _Segments | None:
@@ -351,6 +417,7 @@ class _Torrent:
     places: tuple[_Place, ...] = field(repr=False)
     because: UnknownLinks | None
     on_disk: int
+    content: str = field(repr=False)
     # Of the files selected: the same content has the same one.
     size: Any
     # No root folder: its content path is the whole download folder.
@@ -394,6 +461,7 @@ def _torrent(instance: str, path_map: PathMap, item: Any) -> _Torrent:
         places=tuple(places),
         because=because,
         on_disk=on_disk or 0,
+        content=content,
         size=get_optional_field(item, "size"),
         rootless=segments is not None and segments in folders,
         moving=state == "moving",
@@ -484,6 +552,7 @@ class _Walk:
             inode=(found.st_dev, found.st_ino),
             links=found.st_nlink,
             size=found.st_size,
+            path=path,
         )
 
 
@@ -587,6 +656,7 @@ def _read_all(
                 on_disk=torrent.on_disk,
                 at=_compared(path),
                 root=roots.setdefault(path, len(roots)),
+                content=torrent.content,
             )
         )
 
@@ -760,6 +830,57 @@ def scan_hardlinks(
         _reads={read.key: read for read in done},
         _devices=devices,
     )
+
+
+def reread_links(
+    scan: HardlinkScan,
+    chosen: Iterable[TorrentKey],
+    *,
+    time_limit: float = REREAD_TIME_LIMIT_SECONDS,
+) -> HardlinkScan | None:
+    """`scan` with the links of the files of `chosen` read again, by one
+    `lstat` each and no folder listed. `None` when one of `chosen` was not
+    read, or a file of one cannot be read or is no longer the one read.
+
+    Blocks for `time_limit` seconds at most: call it off the thread which
+    draws.
+    """
+    reads: dict[TorrentKey, _Read] = {}
+    for name, torrent_hash in chosen:
+        key = (name, torrent_hash.lower())
+        read = scan._reads.get(key)
+        if read is None or read.because is not None:
+            return None
+        reads[key] = read
+    fresh: dict[TorrentKey, _Read] = {}
+
+    def look(walk: _Walk) -> None:
+        # The torrents of one folder name the same files: each is read once.
+        links: dict[str, int] = {}
+        for key, read in reads.items():
+            files: list[_File] = []
+            for file in read.files:
+                if file.path not in links:
+                    walk.check_time()
+                    found = os.lstat(file.path)
+                    if not (
+                        stat.S_ISREG(found.st_mode)
+                        and (found.st_dev, found.st_ino) == file.inode
+                        and found.st_size == file.size
+                    ):
+                        return
+                    links[file.path] = found.st_nlink
+                files.append(replace(file, links=links[file.path]))
+            fresh[key] = replace(read, files=tuple(files))
+
+    try:
+        _within(time_limit, look)
+    except (OSError, ValueError):
+        return None
+    done = dict(fresh)
+    if len(done) != len(reads):
+        return None
+    return replace(scan, _reads={**scan._reads, **done})
 
 
 def qbittorrent_folder(torrents: Iterable[Any]) -> str | None:
