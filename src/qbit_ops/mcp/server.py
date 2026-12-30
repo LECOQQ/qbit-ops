@@ -73,9 +73,15 @@ class _Server(MCPServer):
                     if accepted
                     else "takes no argument"
                 )
+                elsewhere = (
+                    " The hardlink filter exists only on the command line: "
+                    "--not-hardlinked."
+                    if "not_hardlinked" in arguments
+                    else ""
+                )
                 raise ToolError(
                     f"{name} {takes}. Another argument is refused, never "
-                    "ignored."
+                    f"ignored.{elsewhere}"
                 )
             # `true` would be read as a ratio of 1.
             for parameter in ("ratio_min", "ratio_max"):
