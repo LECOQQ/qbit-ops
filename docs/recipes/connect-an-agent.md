@@ -11,7 +11,12 @@ client a few tools to search your library, and the client starts it on your
 machine. [The MCP server](../MCP.md) page lists the tools and says what the
 server does today.
 
-![The AI client talks to qbit-ops-mcp on your machine, which calls the qBittorrent Web API. The agent starts with a summary of the library, narrows it with a search, then reads one torrent.](../assets/mcp-flow.svg)
+![On your machine, the AI client talks to qbit-ops, which talks to qBittorrent. Three tools go from the whole to the detail: library_summary for everything, find_torrents for a few, inspect_torrent for one.](../assets/mcp-flow.svg)
+
+In the client, the server is the `qbit-ops-mcp` command. It calls the
+qBittorrent Web API, on the same machine or another. Beside the three tools
+of the drawing, `aggregate_stats` adds up what a search matches, and
+`explain_torrent` says why a torrent is in its state.
 
 ## 📦 Install and check
 
