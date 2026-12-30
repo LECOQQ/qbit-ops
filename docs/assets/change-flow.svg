@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" width="460" height="256" role="img" aria-labelledby="title desc">
   <title id="title">How a change happens</title>
-  <desc id="desc">Four steps in a row: filter, preview, apply, undo. Nothing changes during the first two. Undo puts back category, tags, limits, trackers and pause. It cannot put back a deletion or a new passkey.</desc>
+  <desc id="desc">Four steps in a row: filter, preview, apply, undo. Nothing changes during the first two. Undo puts back category, tags, limits and pause. It cannot put back a deletion, an addition or a new passkey.</desc>
   <style>
     .bg { fill: #f9f5ee; stroke: #dcd5ca; }
     .zone { fill: none; stroke: #b9afa3; stroke-dasharray: 4 4; }
@@ -51,7 +51,7 @@
   <path d="M16 120H342" class="zone"/>
 
   <path d="M18 139h16a7 7 0 0 1 0 14h-10M24 133l-6 6 6 6" class="ic"/>
-  <text x="54" y="148" class="s">category, tags, limits, trackers, pause</text>
+  <text x="54" y="148" class="s">category, tags, limits, pause</text>
   <path d="M24 168l11 11m0-11-11 11" class="ic ig"/>
-  <text x="54" y="178" class="s">a deletion, a new passkey</text>
+  <text x="54" y="178" class="s">a deletion, an addition, a new passkey</text>
 </svg>

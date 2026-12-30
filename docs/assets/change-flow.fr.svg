@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 200" width="460" height="256" role="img" aria-labelledby="title desc">
+  <title id="title">Comment se fait un changement</title>
+  <desc id="desc">Quatre étapes à la suite : filtrer, aperçu, appliquer, undo. Rien ne change pendant les deux premières. undo remet la catégorie, les tags, les limites et la pause. Il ne peut pas remettre une suppression, un ajout ni une nouvelle passkey.</desc>
+  <style>
+    .bg { fill: #f9f5ee; stroke: #dcd5ca; }
+    .zone { fill: none; stroke: #b9afa3; stroke-dasharray: 4 4; }
+    .box { fill: #f0eae1; stroke: #cfc6b9; }
+    .pick { fill: #f0eae1; stroke: #a04a04; stroke-width: 2; }
+    .keep { fill: #f0eae1; stroke: #27713d; stroke-width: 2; }
+    .ln { fill: none; stroke: #635951; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .ic { fill: none; stroke: #27221d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .ig { stroke: #8a7f75; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; font-weight: 400; fill: #635951; }
+    .c { text-anchor: middle; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1b1815; stroke: #3b3530; }
+      .zone { stroke: #5b534c; }
+      .box { fill: #25211d; stroke: #4a433d; }
+      .pick { fill: #25211d; stroke: #faa24b; }
+      .keep { fill: #25211d; stroke: #79d28d; }
+      .ln { stroke: #b2aba3; }
+      .ic { stroke: #f0ece5; }
+      .ig { stroke: #8b8279; }
+      text { fill: #f0ece5; }
+      .s { fill: #b2aba3; }
+    }
+  </style>
+  <rect x="0.5" y="0.5" width="359" height="199" rx="14" class="bg"/>
+
+  <rect x="16" y="18" width="70" height="66" rx="10" class="box"/>
+  <path d="M38 32h26l-10 11v10l-6-3v-7z" class="ic"/>
+  <text x="51" y="75" class="s c">filtrer</text>
+  <path d="M89 51h9m-4-4 4 4-4 4" class="ln"/>
+
+  <rect x="102" y="18" width="70" height="66" rx="10" class="box"/>
+  <path d="M122 42q15-19 30 0q-15 19-30 0m19 0a4 4 0 1 0-8 0a4 4 0 1 0 8 0" class="ic"/>
+  <text x="137" y="75" class="s c">aperçu</text>
+  <path d="M175 51h9m-4-4 4 4-4 4" class="ln"/>
+
+  <rect x="188" y="18" width="70" height="66" rx="10" class="pick"/>
+  <path d="M212 42l8 8 15-16" class="ic"/>
+  <text x="223" y="75" class="s c">appliquer</text>
+  <path d="M261 51h9m-4-4 4 4-4 4" class="ln"/>
+
+  <rect x="274" y="18" width="70" height="66" rx="10" class="keep"/>
+  <path d="M297 37h16a7 7 0 0 1 0 14h-10M303 31l-6 6 6 6" class="ic"/>
+  <text x="309" y="75" class="s c">undo</text>
+
+  <text x="94" y="104" class="s c">rien ne change encore</text>
+  <path d="M16 120H342" class="zone"/>
+
+  <path d="M18 139h16a7 7 0 0 1 0 14h-10M24 133l-6 6 6 6" class="ic"/>
+  <text x="54" y="148" class="s">catégorie, tags, limites, pause</text>
+  <path d="M24 168l11 11m0-11-11 11" class="ic ig"/>
+  <text x="54" y="178" class="s">suppression, ajout, nouvelle passkey</text>
+</svg>
