@@ -4,7 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
-<!-- translates: docs/reference/deleting-and-space.md 1922302e7b06 -->
+<!-- translates: docs/reference/deleting-and-space.md 825418e24401 -->
 
 # Suppression et espace
 
@@ -62,9 +62,11 @@ premier : si la suppression échoue ensuite, l'erreur dit ce qui a été retir�
 ce qui n'est pas confirmé (en `json` : `status` `incomplete`, `removed_hashes`,
 `unconfirmed_hashes`). Listez de nouveau vos torrents avant de réessayer.
 
-**Les liens durs, les liens symboliques et deux points de montage d'un même
-dossier ne sont pas détectés.** Une fois un torrent retiré, qbit-ops ne peut
-plus supprimer les fichiers qu'il a gardés.
+**Les liens symboliques et deux points de montage d'un même dossier ne sont pas
+détectés.** Les liens durs ne sont lus que par `qbit-ops tui --canvas`, l'aperçu
+de la prochaine interface ([où sont les fichiers](#-où-sont-les-fichiers)). Une
+fois un torrent retiré, qbit-ops ne peut plus supprimer les fichiers qu'il a
+gardés.
 
 ## 📏 La place que vous récupérez
 
@@ -83,3 +85,24 @@ L'aperçu et `--sort freed` comptent ce que `--with-data` supprimerait :
   vous ne l'avez pas vidée.
 - `--format json` porte les mêmes chiffres en octets : `freed_bytes` vaut `null`
   quand la place libérée est inconnue.
+
+## 📂 Où sont les fichiers
+
+Pour dire quels torrents ont des données sans aucun autre lien, qbit-ops lit
+leurs fichiers sur cette machine : noms, tailles et nombre de liens. Il n'ouvre
+aucun fichier et n'y écrit rien. Le chemin que qBittorrent indique est essayé
+en premier : il n'y a donc rien à régler quand les deux voient les fichiers au
+même endroit. Dans un conteneur, montez le dossier de téléchargement au chemin
+de qBittorrent, en lecture seule.
+
+Sinon, `QBIT_PATH_MAP` dit où se trouve ici un dossier de qBittorrent :
+
+```text
+QBIT_PATH_MAP=/downloads=/path/on/host
+```
+
+Des virgules séparent plusieurs paires, et le plus long dossier de qBittorrent
+qui contient un chemin l'emporte. Une instance nommée lit la sienne,
+`QBIT_SEEDBOX_PATH_MAP` par exemple. Le réglage ne peut pas contenir un chemin
+avec une virgule ou un signe égal. Définissez-le dans le shell ou dans le
+fichier de l'utilisateur : un `.env` du dossier courant ne le peut pas.
