@@ -17,7 +17,8 @@ from functools import partial
 from os.path import commonprefix
 from typing import NamedTuple
 
-from qbit_core.features.hardlinks import HardlinkScan, LinkState
+from qbit_core.features.hardlinks import HardlinkScan
+from qbit_core.features.link_filter import is_not_hardlinked
 from qbit_core.features.shared_files import DeleteFilesReport, SharedReason
 from qbit_core.features.space import (
     DiskFreeSpace,
@@ -778,15 +779,14 @@ def lit_by(
 ) -> frozenset[str]:
     """The torrents answering every switch which is on. What is not known of
     one never lights it."""
-    scanned = {} if links is None else links.torrents
     lit = []
     for name, torrent in library.torrents.items():
         if name not in library.listed:
             continue
-        if alone:
-            found = scanned.get(link_key(name))
-            if found is None or found.state is not LinkState.NOT_LINKED:
-                continue
+        if alone and (
+            links is None or not is_not_hardlinked(links, link_key(name))
+        ):
+            continue
         if quiet and not _quiet(torrent, now):
             continue
         lit.append(name)

@@ -3,6 +3,7 @@ files are real ones, sparse, under a temporary folder."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -16,12 +17,14 @@ from typing import Any
 
 import pytest
 from qbittorrentapi import APIConnectionError
+from typer.testing import CliRunner
 
 from qbit_core.features.hardlinks import (
     HardlinkScan,
     LinkState,
     TorrentLinks,
 )
+from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import Frame
 from qbit_ops.tui.canvas.pages import space_links
@@ -628,6 +631,40 @@ def test_the_cursor_goes_to_something_lit(tmp_path: Path) -> None:
     _not_hardlinked(shell)
 
     assert shell.page.wants_freed() == (_hash(2),)
+
+
+def test_the_switch_and_the_command_line_pick_the_same_torrents(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    paired = _held(tmp_path, 4, 2)
+    # 4 and 6 only link each other.
+    twin = tmp_path / "data" / "cross" / "twin.iso"
+    twin.parent.mkdir()
+    os.link(paired["content_path"], twin)
+    gone = _held(tmp_path, 5, 1)
+    os.remove(gone["content_path"])
+    client = _of(
+        _held(tmp_path, 1, 8, linked=True),
+        _held(tmp_path, 2, 4),
+        _held(tmp_path, 3, 2, progress=0.5, state="stalledDL"),
+        paired,
+        gone,
+        _held(tmp_path, 6, 2, at="cross/twin.iso"),
+        _pack(tmp_path, 7, linked=1),
+    )
+    configure_qbit_backend(client=client)
+    shell = _space(client)
+
+    _not_hardlinked(shell)
+    result = runner.invoke(
+        app, ["torrents", "list", "--not-hardlinked", "--format", "json"]
+    )
+
+    listed = json.loads(result.stdout)["torrents"]
+    assert _lit(shell) == {_hash(2), _hash(4), _hash(6)}
+    assert sorted(one["name"] for one in listed) == [
+        f"example-{number}.iso" for number in (2, 4, 6)
+    ]
 
 
 def test_quiet_lights_what_nobody_asked_for_in_90_days(tmp_path: Path) -> None:
