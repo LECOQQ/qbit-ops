@@ -37,11 +37,6 @@ from qbit_core.qbit.compatibility import (
     load_compatibility_evidence,
 )
 from qbit_core.qbit.fields import get_field, get_field_as_string
-from qbit_core.shared.small_caps import (
-    BLOCK_ORDER,
-    blocks_used,
-    describe_coverage,
-)
 from qbit_core.shared.torrent_states import classify_torrent_state
 
 __all__ = [
@@ -167,7 +162,6 @@ def collect_doctor_report(
     checks.append(
         _authentication_check(config, ignored_credentials, password_source)
     )
-    checks.append(_small_caps_coverage_check())
     config_ok = config is not None
 
     checks.extend(
@@ -292,43 +286,6 @@ def _compute_overall_status(checks: list[DoctorCheck]) -> CheckStatus:
     if any(check.status == CheckStatus.WARNING for check in checks):
         return CheckStatus.WARNING
     return CheckStatus.PASS
-
-
-# The window titles the TUI can draw in small capitals. `Session` comes
-# first as the worst case: it needs all three blocks at once, with three of
-# its letters from Latin Extended-D (the least covered by terminal fonts).
-# tests/test_tui_overview_windows.py compares them with the titles drawn.
-_SMALL_CAPS_TITLES: tuple[str, ...] = ("Session", "Trackers", "Transfer")
-
-
-def _small_caps_coverage_check() -> DoctorCheck:
-    """Always `SKIPPED`: no process can read the terminal's font, so
-    glyph coverage can only be described, never graded."""
-    worst = _SMALL_CAPS_TITLES[0]
-    blocks = blocks_used(worst)
-    return DoctorCheck(
-        code="TUI001",
-        section="terminal",
-        status=CheckStatus.SKIPPED,
-        message=(
-            "TUI window titles are letter-spaced capitals by default. "
-            "The optional Unicode small capitals need glyphs from "
-            f"{len(BLOCK_ORDER)} unrelated blocks, and a font covering "
-            "only some of them renders the rest at a different size."
-        ),
-        detail=(
-            f"{describe_coverage(_SMALL_CAPS_TITLES)}. "
-            f"Worst case: '{worst}' needs all "
-            f"{len(blocks)} blocks at once."
-        ),
-        remediation=(
-            "Nothing to do unless you want them: "
-            "QBIT_OPS_SMALL_CAPS_TITLES=1 turns them on. If a letter "
-            "then sits taller or shorter "
-            "than its neighbours, the font is substituting and the "
-            "default is the better look on this terminal."
-        ),
-    )
 
 
 def _authentication_check(

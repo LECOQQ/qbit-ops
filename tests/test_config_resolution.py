@@ -27,7 +27,6 @@ from qbit_ops.config import (
     describe_connection_config_source,
     get_user_env_file,
     load_qbit_config,
-    load_small_caps_titles_preference,
     take_ignored_connection_variables,
 )
 
@@ -470,7 +469,6 @@ def test_a_pass_after_a_change_says_what_a_fresh_process_says(
     assert second["loaded"] == loaded
 
 
-CAPS = "QBIT_OPS_SMALL_CAPS_TITLES"
 ALIAS = "RESOLUTION_ALIAS"
 
 
@@ -484,10 +482,10 @@ def _unset(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
 @pytest.mark.parametrize(
     "world",
     [
-        World(project=PROJECT + f"{CAPS}=1\n"),
-        World(user=USER + f"{CAPS}=1\n"),
-        World(named=NAMED + f"{CAPS}=1\n"),
-        World(shell=ONE, project=PROJECT + f"{CAPS}=1\n", user=USER),
+        World(project=PROJECT),
+        World(user=USER),
+        World(named=NAMED),
+        World(shell=ONE, project=PROJECT, user=USER),
     ],
     ids=["project", "user", "named", "project next to an export"],
 )
@@ -495,17 +493,14 @@ def test_the_four_names_are_never_written_to_the_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, world: World
 ) -> None:
     """For them `os.environ` is the shell's, whichever file supplies them."""
-    _unset(monkeypatch, CAPS)
     _arrange(tmp_path, monkeypatch, world, {})
-    names = (*CONNECTION, CAPS)
-    before = {name: os.environ.get(name) for name in names}
+    before = {name: os.environ.get(name) for name in CONNECTION}
 
     for _ in range(2):
         with contextlib.suppress(ConfigError):
             load_qbit_config()
-        assert load_small_caps_titles_preference() is True
 
-    assert {name: os.environ.get(name) for name in names} == before
+    assert {name: os.environ.get(name) for name in CONNECTION} == before
 
 
 def test_the_named_file_is_read_as_the_shell_outranks_it(
@@ -602,15 +597,15 @@ def test_the_user_file_does_not_interpolate_project_values(
 ) -> None:
     """A value of the project `.env` is not in the environment, so the
     user file cannot splice it in; the project's own setting still counts."""
-    _unset(monkeypatch, CAPS, ALIAS)
+    _unset(monkeypatch, ALIAS)
     _arrange(
         tmp_path,
         monkeypatch,
-        World(project=f"{CAPS}=1\n", user=USER + f"{ALIAS}=${{{CAPS}}}\n"),
+        World(project=PROJECT, user=f"{ALIAS}=${{QBIT_PASSWORD}}\n"),
         {},
     )
 
-    load_qbit_config()
+    config = load_qbit_config()
 
     assert os.environ[ALIAS] == ""
-    assert load_small_caps_titles_preference() is True
+    assert config.password == "project-pass"

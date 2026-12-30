@@ -169,7 +169,6 @@ def test_loading_the_settings_runs_nothing(tmp_path, command):
     config.describe_password_source()
     config.describe_connection_config_source()
     config.unused_credential_variables()
-    config.load_small_caps_titles_preference()
     config.collect_masking_sources(config.get_user_env_file())
     with config.settings_for_a_try(HOST):
         pass

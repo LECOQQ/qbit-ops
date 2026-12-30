@@ -40,7 +40,6 @@ EXPECTED_CHECK_ORDER = (
     "CFG002",
     "CFG003",
     "CFG004",
-    "TUI001",
     "CONN001",
     "CONN002",
     "CONN003",
@@ -89,13 +88,8 @@ def test_all_pass_report_is_healthy() -> None:
     )
 
     assert report.overall_status == CheckStatus.PASS
-    # TUI001 is `SKIPPED` on every run: no process can read the
-    # terminal's font, so it reports rather than judges -- and a check
-    # that could never pass must not hold the exit code hostage.
-    assert all(
-        check.status in (CheckStatus.PASS, CheckStatus.SKIPPED)
-        for check in report.checks
-    )
+    # A skipped check here would mean a real check stopped running.
+    assert all(check.status is CheckStatus.PASS for check in report.checks)
     assert doctor_exit_code(report.overall_status) == 0
 
 
@@ -789,9 +783,9 @@ def test_the_api_key_appears_in_no_doctor_output_even_inside_an_error() -> None:
 
 
 def test_overall_status_ignores_skipped_severity() -> None:
-
     report = collect_doctor_report(
-        config=CLEAN_CONFIG,
+        # A host that cannot be read leaves CFG003 without a verdict.
+        config=make_config(host="http://qbit.example/a@b"),
         config_error=None,
         connection_outcome=ConnectionOutcome.OK,
         connection_error=None,
@@ -799,10 +793,7 @@ def test_overall_status_ignores_skipped_severity() -> None:
     )
 
     skipped = {c.code for c in report.checks if c.status is CheckStatus.SKIPPED}
-    # TUI001 is the one check that is always skipped -- it reports what a
-    # terminal font would need and cannot verify it. A second one here
-    # would mean a real check stopped running.
-    assert skipped == {"TUI001"}
+    assert skipped == {"CFG003"}
     assert report.overall_status == CheckStatus.PASS
 
 

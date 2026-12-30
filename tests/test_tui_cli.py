@@ -96,9 +96,6 @@ def test_tui_missing_extra_fails_before_creating_a_client(
 
 
 @pytest.mark.parametrize(
-    "flags", [[], ["--small-caps-titles"]], ids=["plain", "small-caps"]
-)
-@pytest.mark.parametrize(
     ("content", "said"),
     [
         (b"\xff", "is not valid UTF-8 text"),
@@ -110,7 +107,6 @@ def test_tui_missing_extra_fails_before_creating_a_client(
     ids=["unreadable file", "invalid key"],
 )
 def test_tui_refuses_a_broken_configuration_as_other_commands_do(
-    flags: list[str],
     content: bytes,
     said: str,
     tmp_path: Path,
@@ -128,7 +124,7 @@ def test_tui_refuses_a_broken_configuration_as_other_commands_do(
         lambda **options: launched.append(options),
     )
 
-    result = runner.invoke(app, ["tui", *flags])
+    result = runner.invoke(app, ["tui"])
 
     assert launched == []
     assert result.exit_code == ExitCode.INVALID_USAGE
@@ -226,7 +222,7 @@ def test_status_doctor_and_torrents_list_never_import_textual() -> None:
     assert result.stdout.strip() == "False", result.stderr
 
 
-@pytest.mark.parametrize("flag", ["--canvas"])
+@pytest.mark.parametrize("flag", ["--canvas", "--small-caps-titles"])
 def test_the_former_flags_are_refused_and_nothing_opens(
     flag: str, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
 ) -> None:
