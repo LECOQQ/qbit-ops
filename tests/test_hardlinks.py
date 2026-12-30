@@ -1,0 +1,1029 @@
+"""Which torrents hold data that nothing outside qBittorrent links to."""
+
+from __future__ import annotations
+
+import builtins
+import io
+import os
+import threading
+import time
+import tracemalloc
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from qbit_core.errors import InvalidInputError
+from qbit_core.features import hardlinks
+from qbit_core.features.hardlinks import (
+    HardlinkScan,
+    LinkLibrary,
+    LinkState,
+    PathMap,
+    UnknownLinks,
+    add_path_pair,
+    holds_known_torrent,
+    parse_path_map,
+    qbittorrent_folder,
+    scan_hardlinks,
+)
+from tests.support import make_torrent
+
+MOVIE = 1000
+
+
+def _write(path: Path, size: int = MOVIE) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    return path
+
+
+def _link(source: Path, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.link(source, target)
+    return target
+
+
+def _torrent(
+    name: str,
+    content: Path | str,
+    size: int = MOVIE,
+    **extra: Any,
+) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "hash": name,
+        "name": name,
+        "content_path": str(content),
+        "save_path": os.path.dirname(str(content)),
+        "size": size,
+        "completed": size,
+        "progress": 1,
+        "state": "uploading",
+    }
+    values.update(extra)
+    return make_torrent(**values)
+
+
+def _scan(*torrents: dict, path_map: str = "", **options: Any) -> HardlinkScan:
+    library = LinkLibrary(
+        "main", torrents, parse_path_map(path_map, "QBIT_PATH_MAP")
+    )
+    return scan_hardlinks([library], **options)
+
+
+def _states(scan: HardlinkScan) -> dict[str, LinkState]:
+    return {key[1]: links.state for key, links in scan.torrents.items()}
+
+
+def _why(scan: HardlinkScan, name: str) -> UnknownLinks | None:
+    return scan.torrents["main", name].unknown_because
+
+
+def _proof(tmp_path: Path) -> dict[str, Any]:
+    """A torrent whose data a library links: the device counts links."""
+    source = _write(tmp_path / "downloads/proof.mkv")
+    _link(source, tmp_path / "library/proof.mkv")
+    return _torrent("proof", source)
+
+
+def _nothing_but(*names: str) -> dict[str, LinkState]:
+    return dict.fromkeys(names, LinkState.NOT_LINKED)
+
+
+def test_data_linked_into_a_library_is_told_apart_from_data_that_is_not(
+    tmp_path: Path,
+) -> None:
+    proof = _proof(tmp_path)
+    alone = _write(tmp_path / "downloads/alone.mkv")
+
+    scan = _scan(proof, _torrent("alone", alone))
+
+    assert _states(scan) == {
+        "proof": LinkState.LINKED,
+        "alone": LinkState.NOT_LINKED,
+    }
+    assert scan.complete
+
+
+@pytest.mark.parametrize(
+    ("linked", "expected"),
+    [
+        (("movie.nfo", "movie.srt", "sample.mkv"), LinkState.NOT_LINKED),
+        # From a tenth of the largest file, a file counts.
+        (("movie.mkv",), LinkState.PARTLY),
+        (("extra.mkv",), LinkState.PARTLY),
+        (("movie.mkv", "extra.mkv"), LinkState.LINKED),
+    ],
+)
+def test_a_torrent_is_judged_on_its_big_files(
+    tmp_path: Path, linked: tuple[str, ...], expected: LinkState
+) -> None:
+    folder = tmp_path / "downloads/film"
+    sizes = {
+        "movie.mkv": 1000,
+        "extra.mkv": 100,
+        "sample.mkv": 99,
+        "movie.srt": 3,
+        "movie.nfo": 1,
+    }
+    for name, size in sizes.items():
+        _write(folder / name, size)
+    for name in linked:
+        _link(folder / name, tmp_path / "library" / name)
+
+    scan = _scan(
+        _proof(tmp_path), _torrent("film", folder, sum(sizes.values()))
+    )
+
+    assert _states(scan)["film"] is expected
+
+
+def test_one_episode_of_a_pack_in_the_library_is_partly(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/season"
+    for episode in range(22):
+        _write(folder / f"{episode}.mkv", 100 + episode)
+    _link(folder / "4.mkv", tmp_path / "library/4.mkv")
+
+    scan = _scan(_torrent("season", folder, sum(range(100, 122))))
+
+    assert _states(scan) == {"season": LinkState.PARTLY}
+
+
+def test_two_torrents_sharing_data_are_not_a_use_of_it(
+    tmp_path: Path,
+) -> None:
+    first = _write(tmp_path / "downloads/a/film.mkv")
+    second = _link(first, tmp_path / "cross/b/film.mkv")
+    torrents = [_torrent("a", first), _torrent("b", second)]
+
+    assert _states(_scan(*torrents)) == _nothing_but("a", "b")
+
+    _link(first, tmp_path / "library/film.mkv")
+    assert _states(_scan(*torrents)) == {
+        "a": LinkState.LINKED,
+        "b": LinkState.LINKED,
+    }
+
+
+def test_two_instances_count_their_links_together(tmp_path: Path) -> None:
+    first = _write(tmp_path / "one/film.mkv")
+    second = _link(first, tmp_path / "two/film.mkv")
+
+    scan = scan_hardlinks(
+        [
+            LinkLibrary("one", [_torrent("a", first)]),
+            LinkLibrary("two", [_torrent("b", second)]),
+        ]
+    )
+
+    assert {links.state for links in scan.torrents.values()} == {
+        LinkState.NOT_LINKED
+    }
+
+
+def test_two_torrents_on_one_path_count_it_once(tmp_path: Path) -> None:
+    source = _write(tmp_path / "downloads/film.mkv")
+    _link(source, tmp_path / "library/film.mkv")
+
+    scan = _scan(_torrent("a", source), _torrent("b", source))
+
+    assert set(_states(scan).values()) == {LinkState.LINKED}
+
+
+def test_one_entry_reached_through_a_linked_folder_counts_once(
+    tmp_path: Path,
+) -> None:
+    source = _write(tmp_path / "downloads/film.mkv")
+    _link(source, tmp_path / "library/film.mkv")
+    (tmp_path / "alias").symlink_to(tmp_path / "downloads")
+
+    scan = _scan(
+        _torrent("a", source), _torrent("b", tmp_path / "alias/film.mkv")
+    )
+
+    assert set(_states(scan).values()) == {LinkState.LINKED}
+
+
+def test_names_differing_by_case_are_taken_for_one(tmp_path: Path) -> None:
+    lower = _write(tmp_path / "downloads/film.mkv")
+    upper = _link(lower, tmp_path / "downloads/FILM.mkv")
+
+    scan = _scan(_torrent("a", lower), _torrent("b", upper))
+
+    assert set(_states(scan).values()) == {LinkState.LINKED}
+
+
+def _answer(
+    monkeypatch: pytest.MonkeyPatch,
+    changed: dict[str, Any],
+    under: Path,
+) -> None:
+    """`os.lstat` under `under` answers with the fields of `changed`."""
+    real = os.lstat
+    fields = ("st_mode", "st_ino", "st_dev", "st_nlink", "st_uid", "st_gid")
+
+    def lstat(path: Any, **options: Any) -> Any:
+        found = real(path, **options)
+        if not str(path).startswith(str(under)):
+            return found
+        values = [getattr(found, name) for name in fields]
+        values += [found.st_size, 0, 0, 0]
+        for name, value in changed.items():
+            values[fields.index(name)] = value
+        return os.stat_result(values)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+
+def test_a_share_which_counts_one_link_proves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof = _proof(tmp_path)
+    alone = _write(tmp_path / "downloads/alone.mkv")
+    _answer(monkeypatch, {"st_nlink": 1}, tmp_path)
+
+    scan = _scan(proof, _torrent("alone", alone))
+
+    assert set(_states(scan).values()) == {LinkState.UNKNOWN}
+    assert _why(scan, "alone") is UnknownLinks.NO_LINK_COUNTS
+
+
+def test_links_counted_on_one_device_prove_nothing_of_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof = _proof(tmp_path)
+    share = _write(tmp_path / "share/film.mkv")
+    _answer(monkeypatch, {"st_dev": 7}, tmp_path / "share")
+
+    scan = _scan(proof, _torrent("film", share))
+
+    assert _states(scan)["film"] is LinkState.UNKNOWN
+    assert _why(scan, "film") is UnknownLinks.NO_LINK_COUNTS
+
+
+def test_a_file_system_without_inode_numbers_proves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof = _proof(tmp_path)
+    share = _write(tmp_path / "share/film.mkv")
+    _answer(monkeypatch, {"st_ino": 0}, tmp_path / "share")
+
+    scan = _scan(proof, _torrent("film", share))
+
+    assert _why(scan, "film") is UnknownLinks.NO_LINK_COUNTS
+
+
+def test_a_path_not_there_is_unknown(tmp_path: Path) -> None:
+    scan = _scan(_torrent("gone", tmp_path / "gone.mkv"))
+
+    assert _why(scan, "gone") is UnknownLinks.NOT_FOUND
+    assert not scan.found("main")
+
+
+def test_the_longest_folder_of_the_map_wins_part_by_part(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "all/films/a.mkv", 10)
+    _write(tmp_path / "films/a.mkv", 20)
+    _write(tmp_path / "all/base/b.mkv", 30)
+    path_map = (
+        f"/qb-data={tmp_path / 'all'},/qb-data/films={tmp_path / 'films'}"
+    )
+
+    scan = _scan(
+        _torrent("long", "/qb-data/films/a.mkv", 20),
+        _torrent("short", "/qb-data/base/b.mkv", 30),
+        # `/qb-data` does not hold `/qb-database`.
+        _torrent("other", "/qb-database/b.mkv", 30),
+        path_map=path_map,
+    )
+
+    assert _why(scan, "long") is UnknownLinks.NO_LINK_COUNTS
+    assert _why(scan, "short") is UnknownLinks.NO_LINK_COUNTS
+    assert _why(scan, "other") is UnknownLinks.NOT_FOUND
+    assert scan.found("main")
+
+
+def test_a_windows_path_is_read_under_its_folder_here(tmp_path: Path) -> None:
+    _write(tmp_path / "films/a.mkv")
+
+    scan = _scan(
+        _torrent("a", "D:\\Downloads\\films\\a.mkv"),
+        path_map=f"d:/downloads={tmp_path}",
+    )
+
+    assert scan.found("main")
+
+
+def test_the_reported_path_is_read_before_the_map(tmp_path: Path) -> None:
+    source = _write(tmp_path / "downloads/film.mkv")
+    _link(source, tmp_path / "library/film.mkv")
+    _write(tmp_path / "elsewhere/film.mkv")
+    path_map = f"{tmp_path / 'downloads'}={tmp_path / 'elsewhere'}"
+
+    scan = _scan(_torrent("film", source), path_map=path_map)
+
+    assert _states(scan) == {"film": LinkState.LINKED}
+
+
+@pytest.mark.parametrize("reported", [MOVIE - 1, MOVIE + 1])
+def test_a_reported_path_holding_something_else_leaves_it_to_the_map(
+    tmp_path: Path, reported: int
+) -> None:
+    # The same path exists on this machine and is another file.
+    stranger = _write(tmp_path / "downloads/film.mkv", reported)
+    real = _write(tmp_path / "mounted/film.mkv")
+    _link(real, tmp_path / "library/film.mkv")
+    path_map = f"{tmp_path / 'downloads'}={tmp_path / 'mounted'}"
+
+    mapped = _scan(_torrent("film", stranger), path_map=path_map)
+    unmapped = _scan(_torrent("film", stranger))
+
+    assert _states(mapped) == {"film": LinkState.LINKED}
+    assert _why(unmapped, "film") is UnknownLinks.OTHER_DATA
+    assert unmapped.freed_bytes([("main", "film")]) is None
+
+
+def test_a_folder_may_hold_more_than_its_torrent_and_never_less(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/film"
+    _write(folder / "movie.mkv")
+
+    fuller = _scan(_proof(tmp_path), _torrent("film", folder, MOVIE - 1))
+    short = _scan(_proof(tmp_path / "2"), _torrent("film", folder, MOVIE + 1))
+
+    assert _states(fuller)["film"] is LinkState.NOT_LINKED
+    assert _why(short, "film") is UnknownLinks.OTHER_DATA
+
+
+def test_a_download_folder_as_content_is_never_read(tmp_path: Path) -> None:
+    # The library sits in the save folder of a torrent without a root folder:
+    # read, its link would count as one of the torrents'. No other content is
+    # in there, so only this rule keeps the folder unread.
+    saved = tmp_path / "downloads"
+    source = _write(tmp_path / "films/film.mkv")
+    _link(source, saved / "library/film.mkv")
+
+    for folder in ("save_path", "download_path"):
+        rootless = {**_torrent("pack", saved), folder: f"{saved}/"}
+        scan = _scan(_torrent("film", source), rootless)
+
+        assert _states(scan)["film"] is LinkState.LINKED
+        assert _why(scan, "pack") is UnknownLinks.SHARED_FOLDER
+
+
+def test_a_folder_holding_the_content_of_another_torrent_is_never_read(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "downloads/pack"
+    source = _write(folder / "inner/film.mkv")
+    _link(source, folder / "library/film.mkv")
+
+    scan = _scan(
+        _torrent("film", source),
+        _torrent("pack", folder, save_path=str(tmp_path)),
+    )
+
+    assert _states(scan)["film"] is LinkState.LINKED
+    assert _why(scan, "pack") is UnknownLinks.SHARED_FOLDER
+
+
+@pytest.mark.parametrize("folder", ["save_path", "download_path"])
+def test_a_folder_a_torrent_without_a_root_folder_saves_in_is_not_anothers(
+    tmp_path: Path, folder: str
+) -> None:
+    # Read as the pack's own, the large files of the other torrent would
+    # leave the linked one out.
+    saved = tmp_path / "downloads/pack"
+    _link(_write(saved / "a.mkv"), tmp_path / "library/a.mkv")
+    _write(saved / "b.mkv", 20 * MOVIE)
+    rootless = {**_torrent("b", saved, 20 * MOVIE), folder: str(saved)}
+
+    scan = _scan(_torrent("a", saved), rootless)
+
+    assert set(_states(scan).values()) == {LinkState.UNKNOWN}
+    assert _why(scan, "a") is UnknownLinks.SHARED_FOLDER
+
+
+def test_two_contents_under_one_content_path_are_not_judged(
+    tmp_path: Path,
+) -> None:
+    mixed = tmp_path / "downloads/season"
+    _link(_write(mixed / "a.mkv"), tmp_path / "library/a.mkv")
+    _write(mixed / "b.mkv", 20 * MOVIE)
+    seeded = tmp_path / "downloads/film"
+    _write(seeded / "film.mkv")
+
+    scan = _scan(
+        _torrent("a", mixed),
+        _torrent("b", mixed, 20 * MOVIE),
+        _torrent("seeded", seeded),
+        # A cross-seed just added: nothing checked yet, the same content.
+        _torrent(
+            "added",
+            seeded,
+            completed=0,
+            progress=0,
+            state="pausedDL",
+        ),
+    )
+
+    assert _why(scan, "a") is UnknownLinks.SHARED_FOLDER
+    assert _why(scan, "b") is UnknownLinks.SHARED_FOLDER
+    assert _states(scan)["seeded"] is LinkState.NOT_LINKED
+
+
+def test_cross_seeds_which_differ_by_a_small_file_are_still_judged(
+    tmp_path: Path,
+) -> None:
+    torrents = []
+    for folder in ("alone", "linked"):
+        film = tmp_path / "downloads" / folder
+        _write(film / "film.mkv", 100 * MOVIE)
+        _write(film / "film.nfo", 10)
+        torrents.append(_torrent(f"{folder} plain", film, 100 * MOVIE))
+        torrents.append(_torrent(f"{folder} with", film, 100 * MOVIE + 10))
+    _link(tmp_path / "downloads/linked/film.mkv", tmp_path / "library.mkv")
+
+    scan = _scan(*torrents)
+
+    assert _states(scan) == {
+        "alone plain": LinkState.NOT_LINKED,
+        "alone with": LinkState.NOT_LINKED,
+        "linked plain": LinkState.LINKED,
+        "linked with": LinkState.LINKED,
+    }
+
+
+def test_one_content_path_found_in_two_places_is_two_contents(
+    tmp_path: Path,
+) -> None:
+    proof = _proof(tmp_path)
+    libraries = [LinkLibrary("proof", [proof])]
+    for name, size in (("one", MOVIE), ("two", 2 * MOVIE)):
+        _write(tmp_path / name / "film.mkv", size)
+        path_map = parse_path_map(f"/qb={tmp_path / name}", "V")
+        torrents = [_torrent("a", "/qb/film.mkv", size)]
+        libraries.append(LinkLibrary(name, torrents, path_map))
+
+    scan = scan_hardlinks(libraries)
+
+    assert scan.torrents["one", "a"].state is LinkState.NOT_LINKED
+    assert scan.torrents["two", "a"].state is LinkState.NOT_LINKED
+
+
+def test_a_folder_holding_more_than_its_torrent_does_not_leave_a_link_out(
+    tmp_path: Path,
+) -> None:
+    # A stranger twenty times larger leaves the movie out of the big files.
+    linked = tmp_path / "downloads/linked"
+    _link(_write(linked / "movie.mkv"), tmp_path / "library/movie.mkv")
+    _write(linked / "added by hand.mkv", 20 * MOVIE)
+    alone = tmp_path / "downloads/alone"
+    _write(alone / "movie.mkv")
+    _write(alone / "added by hand.mkv", 20 * MOVIE)
+
+    scan = _scan(_torrent("linked", linked), _torrent("alone", alone))
+
+    assert _why(scan, "linked") is UnknownLinks.OTHER_DATA
+    assert _states(scan)["alone"] is LinkState.NOT_LINKED
+
+
+@pytest.mark.parametrize("where", ["root", "inside", "below the map"])
+def test_no_symbolic_link_is_followed(tmp_path: Path, where: str) -> None:
+    real = _write(tmp_path / "real/film/movie.mkv")
+    local = tmp_path / "local"
+    local.mkdir()
+    path_map = f"/qb={local}"
+    if where == "root":
+        (local / "film").symlink_to(real.parent)
+        content = "/qb/film"
+    elif where == "inside":
+        _write(local / "film/other.mkv")
+        (local / "film/movie.mkv").symlink_to(real)
+        content = "/qb/film"
+    else:
+        (local / "sub").symlink_to(tmp_path / "real")
+        content = "/qb/sub/film"
+
+    scan = _scan(_torrent("film", content), path_map=path_map)
+
+    assert _why(scan, "film") is UnknownLinks.SYMLINK
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="permissions do not stop this user",
+)
+def test_a_folder_which_cannot_be_listed_is_unknown(tmp_path: Path) -> None:
+    folder = tmp_path / "downloads/film"
+    _write(folder / "closed/movie.mkv")
+    (folder / "closed").chmod(0)
+    try:
+        scan = _scan(_torrent("film", folder))
+    finally:
+        (folder / "closed").chmod(0o700)
+
+    assert _why(scan, "film") is UnknownLinks.UNREADABLE
+
+
+def test_a_file_gone_while_read_leaves_the_torrent_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "downloads/film"
+    _write(folder / "movie.mkv")
+    real = os.lstat
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path).endswith("movie.mkv"):
+            raise FileNotFoundError(path)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+    scan = _scan(_torrent("film", folder))
+
+    assert _why(scan, "film") is UnknownLinks.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "unfinished",
+    [
+        {"progress": 0.99},
+        {"state": "moving"},
+        {"state": "checkingUP"},
+        {"state": "missingFiles"},
+        {"state": ""},
+        {"progress": None},
+        {"completed": 0},
+        {"completed": None},
+    ],
+)
+def test_a_torrent_not_at_rest_is_unknown_and_its_links_still_count(
+    tmp_path: Path, unfinished: dict[str, Any]
+) -> None:
+    first = _write(tmp_path / "downloads/a/film.mkv")
+    second = _link(first, tmp_path / "downloads/b/film.mkv")
+
+    scan = _scan(
+        _torrent("done", first), _torrent("other", second, **unfinished)
+    )
+
+    assert _why(scan, "other") is UnknownLinks.NOT_COMPLETE
+    assert _states(scan)["done"] is LinkState.NOT_LINKED
+
+
+@pytest.mark.parametrize(
+    ("content", "why"),
+    [
+        ("", UnknownLinks.NO_PATH),
+        ("film.mkv", UnknownLinks.NO_PATH),
+        ("/", UnknownLinks.NO_PATH),
+        ("/qb/../secret/film.mkv", UnknownLinks.NO_PATH),
+        ("/qb/./film.mkv", UnknownLinks.NO_PATH),
+        ("/qb/film\x00.mkv", UnknownLinks.NO_PATH),
+        ("/qb/film\n.mkv", UnknownLinks.NO_PATH),
+        ("C:", UnknownLinks.NO_PATH),
+        ("\\\\host\\..\\film.mkv", UnknownLinks.NO_PATH),
+        ("C:\\films\\film.mkv", UnknownLinks.NOT_FOUND),
+        ("/qb/\udcff.mkv", UnknownLinks.NOT_FOUND),
+        ("/qb/" + "a" * 5000, UnknownLinks.UNREADABLE),
+    ],
+)
+def test_a_path_which_cannot_be_followed_reads_nothing(
+    tmp_path: Path, content: str, why: UnknownLinks
+) -> None:
+    _write(tmp_path / "secret/film.mkv")
+
+    scan = _scan(
+        _torrent("bad", content, save_path="/elsewhere"),
+        path_map=f"/qb={tmp_path / 'local'}",
+    )
+
+    assert _why(scan, "bad") is why
+    assert not scan.found("main")
+
+
+@pytest.mark.parametrize("field", ["content_path", "save_path", "hash"])
+def test_a_listing_field_of_another_type_reads_as_none(
+    tmp_path: Path, field: str
+) -> None:
+    source = _write(tmp_path / "film.mkv")
+
+    for value in (None, 7, ["x"]):
+        scan = _scan({**_torrent("a", source), field: value})
+        assert len(scan.torrents) == 1
+
+
+def test_what_the_time_limit_cuts_short_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proof = _proof(tmp_path)
+    alone = _write(tmp_path / "downloads/alone.mkv")
+    hung = _write(tmp_path / "downloads/hung.mkv")
+    release, real = threading.Event(), os.lstat
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path) == str(hung):
+            release.wait(30)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    began = time.monotonic()
+    try:
+        scan = _scan(
+            _torrent("alone", alone),
+            proof,
+            _torrent("hung", hung),
+            _torrent("after", alone),
+            time_limit=0.5,
+        )
+        elapsed = time.monotonic() - began
+        readers = [t for t in threading.enumerate() if t.daemon]
+    finally:
+        release.set()
+
+    assert elapsed < 5
+    assert readers
+    assert not scan.complete
+    assert _why(scan, "hung") is UnknownLinks.TIME_LIMIT
+    assert _why(scan, "after") is UnknownLinks.TIME_LIMIT
+    # An unread torrent may be the other link, never a proof of one less.
+    assert _why(scan, "proof") is UnknownLinks.TIME_LIMIT
+    assert _states(scan)["alone"] is LinkState.NOT_LINKED
+
+
+def test_a_limit_reached_in_a_torrent_not_judged_is_still_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write(tmp_path / "downloads/film.mkv")
+    copy = _link(source, tmp_path / "downloads/unfinished/film.mkv")
+    real, clock = os.lstat, time.monotonic
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path) == str(copy.parent):
+            # The limit is reached while this torrent is being read.
+            monkeypatch.setattr(time, "monotonic", lambda: clock() + 3600)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+    scan = _scan(
+        _torrent("a", source), _torrent("b", copy.parent, progress=0.5)
+    )
+
+    assert not scan.complete
+    assert _why(scan, "a") is UnknownLinks.TIME_LIMIT
+    assert _why(scan, "b") is UnknownLinks.NOT_COMPLETE
+
+
+def test_no_internal_value_shows_a_path() -> None:
+    there = "/Unmistakable"
+    values = [
+        hardlinks._Place(there, there, (there,)),
+        hardlinks._Read(("main", "a"), at=there),
+        hardlinks._torrent("main", PathMap(), _torrent("a", there)),
+    ]
+
+    assert not any("Unmistakable" in repr(value) for value in values)
+
+
+def test_rereading_a_mount_which_hangs_does_not_pile_up_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    film = _write(tmp_path / "hung/film.mkv")
+    release, real = threading.Event(), os.lstat
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path) == str(film):
+            release.wait(30)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    before = set(threading.enumerate())
+    try:
+        scans = [_scan(_torrent("a", film), time_limit=0.05) for _ in range(5)]
+        readers = set(threading.enumerate()) - before
+    finally:
+        release.set()
+    for reader in readers:
+        reader.join(5)
+
+    assert len(readers) <= 2
+    assert not any(scan.complete for scan in scans)
+    # Reading starts again once the mount answers.
+    assert _scan(_torrent("a", film)).complete
+
+
+def test_a_defect_of_the_reading_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def lstat(path: Any, **options: Any) -> Any:
+        raise RuntimeError("defect")
+
+    monkeypatch.setattr(os, "lstat", lstat)
+
+    with pytest.raises(RuntimeError, match="defect"):
+        _scan(_torrent("a", tmp_path / "film.mkv"))
+
+
+def _snapshot(root: Path) -> list[tuple[str, int, int, int]]:
+    return sorted(
+        (str(path), found.st_size, found.st_mtime_ns, found.st_ctime_ns)
+        for path in root.rglob("*")
+        for found in [path.lstat()]
+    )
+
+
+def test_no_file_is_opened_and_nothing_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "downloads/film"
+    _write(folder / "movie.mkv")
+    _write(folder / "movie.nfo", 1)
+    torrents = [_proof(tmp_path), _torrent("film", folder, MOVIE + 1)]
+    before = _snapshot(tmp_path)
+
+    def refuse(*args: Any, **options: Any) -> Any:
+        raise AssertionError("a file was opened or changed")
+
+    with monkeypatch.context() as patched:
+        for module, name in (
+            (builtins, "open"),
+            (io, "open"),
+            *((os, name) for name in ("open", "remove", "unlink", "rename")),
+            *((os, name) for name in ("replace", "mkdir", "rmdir", "link")),
+            *((os, name) for name in ("symlink", "chmod", "utime")),
+            *((os, name) for name in ("truncate", "readlink")),
+        ):
+            patched.setattr(module, name, refuse)
+        scan = _scan(*torrents)
+        scan.freed_bytes([("main", "film")])
+
+    assert _states(scan)["film"] is LinkState.NOT_LINKED
+    assert _snapshot(tmp_path) == before
+
+
+def test_a_delete_gives_back_only_what_no_link_holds(tmp_path: Path) -> None:
+    proof = _proof(tmp_path)
+    folder = tmp_path / "downloads/film"
+    _link(_write(folder / "movie.mkv"), tmp_path / "library/movie.mkv")
+    _write(folder / "movie.nfo", 7)
+    alone = _write(tmp_path / "downloads/alone.mkv", 500)
+
+    scan = _scan(
+        proof,
+        _torrent("film", folder, MOVIE + 7),
+        _torrent("alone", alone, 500),
+    )
+
+    assert scan.freed_bytes([("main", "film")]) == 7
+    assert scan.freed_bytes([("main", "ALONE")]) == 500
+    assert scan.freed_bytes([("main", "film"), ("main", "alone")]) == 507
+    assert scan.freed_bytes([]) == 0
+    assert scan.freed_bytes([("main", "absent")]) is None
+
+
+def test_cross_seeds_give_data_back_once_and_only_together(
+    tmp_path: Path,
+) -> None:
+    first = _write(tmp_path / "a/film.mkv")
+    second = _link(first, tmp_path / "b/film.mkv")
+
+    scan = _scan(
+        _torrent("a", first), _torrent("b", second), _torrent("c", first)
+    )
+    a, b, c = (("main", name) for name in "abc")
+
+    assert scan.freed_bytes([a]) == 0
+    assert scan.freed_bytes([b]) == 0
+    assert scan.freed_bytes([a, b]) == MOVIE
+    assert scan.freed_bytes([a, b, c]) == MOVIE
+
+
+def test_what_a_folder_holds_beyond_its_torrent_is_not_counted_as_freed(
+    tmp_path: Path,
+) -> None:
+    proof = _proof(tmp_path)
+    folder = tmp_path / "downloads/film"
+    _write(folder / "movie.mkv")
+    _write(folder / "added by hand.mkv", 400)
+
+    scan = _scan(proof, _torrent("film", folder, MOVIE))
+
+    assert scan.freed_bytes([("main", "film")]) == MOVIE
+
+
+def test_nothing_is_said_of_bytes_freed_without_the_link_counts(
+    tmp_path: Path,
+) -> None:
+    alone = _write(tmp_path / "downloads/alone.mkv")
+
+    scan = _scan(_torrent("alone", alone))
+
+    assert scan.freed_bytes([("main", "alone")]) is None
+
+
+def test_no_result_holds_a_path(tmp_path: Path) -> None:
+    source = _write(tmp_path / "Unmistakable/film.mkv")
+    path_map = parse_path_map(f"/qb={tmp_path}", "QBIT_PATH_MAP")
+    library = LinkLibrary("main", [_torrent("a", source)], path_map)
+
+    scan = scan_hardlinks([library])
+
+    for shown in (repr(scan), repr(library), repr(path_map)):
+        assert "Unmistakable" not in shown
+        assert str(tmp_path) not in shown
+
+
+def test_the_map_reads_pairs_separated_by_commas() -> None:
+    assert parse_path_map("", "V") == PathMap()
+    assert parse_path_map("  ", "V") == PathMap()
+    assert parse_path_map("/a=/b , /c d=/e f,D:\\x=/y", "V").pairs == (
+        ("/a", "/b"),
+        ("/c d", "/e f"),
+        ("D:\\x", "/y"),
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/secret",
+        "/secret=",
+        "=/secret",
+        "secret=/b",
+        "/secret=b",
+        "/=/secret",
+        "/a=/b=/secret",
+        "/secret=/b,",
+        "/secret=/b,/secret/=/c",
+        "/a/../secret=/b",
+        "/secret=/b\x07",
+        "/a,secret=/b",
+    ],
+)
+def test_a_badly_written_map_is_refused_without_quoting_it(
+    value: str,
+) -> None:
+    with pytest.raises(InvalidInputError) as refused:
+        parse_path_map(value, "QBIT_HOME_PATH_MAP")
+
+    assert "QBIT_HOME_PATH_MAP" in str(refused.value)
+    assert "secret" not in str(refused.value)
+    assert refused.value.__cause__ is None
+
+
+def test_adding_a_pair_keeps_the_others_and_replaces_its_own() -> None:
+    value = add_path_pair("", "V", "/a", "/one")
+    value = add_path_pair(value, "V", "/b", "/two")
+
+    assert value == "/a=/one,/b=/two"
+    assert add_path_pair(value, "V", "/a/", "/three") == "/b=/two,/a/=/three"
+
+
+@pytest.mark.parametrize(
+    ("there", "here"),
+    [
+        ("/a,b", "/c"),
+        ("/a", "/c=d"),
+        ("/a", "relative"),
+        ("", "/c"),
+        ("/a", ""),
+    ],
+)
+def test_a_pair_the_setting_cannot_hold_is_refused(
+    there: str, here: str
+) -> None:
+    with pytest.raises(InvalidInputError):
+        add_path_pair("", "V", there, here)
+
+
+@pytest.mark.parametrize(
+    ("saved", "folder"),
+    [
+        ([], None),
+        (["", "relative"], None),
+        (["/downloads/films"], "/downloads/films"),
+        (["/downloads/films", "/downloads/series/"], "/downloads"),
+        (["/a/x", "/b/y", "/b/y"], "/b/y"),
+        (["D:\\dl\\a", "D:\\dl\\b"], "D:/dl"),
+    ],
+)
+def test_the_folder_qbittorrent_saves_in(
+    saved: list[str], folder: str | None
+) -> None:
+    torrents = [make_torrent(save_path=path) for path in saved]
+
+    assert qbittorrent_folder(torrents) == folder
+
+
+def test_a_folder_holds_a_known_torrent_when_one_is_found_in_it(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "here/films/film.mkv")
+    (tmp_path / "empty").mkdir()
+    torrents = [
+        _torrent("gone", "/downloads/films/gone.mkv"),
+        _torrent("film", "/downloads/films/film.mkv"),
+    ]
+
+    def holds(there: str, here: Path) -> bool:
+        return holds_known_torrent(torrents, there, str(here))
+
+    assert holds("/downloads", tmp_path / "here")
+    assert not holds("/downloads", tmp_path / "empty")
+    assert not holds("/downloads", tmp_path / "absent")
+    assert not holds("/other", tmp_path / "here")
+    with pytest.raises(InvalidInputError):
+        holds_known_torrent(torrents, "/downloads", "relative")
+
+
+def test_a_file_of_another_size_is_not_the_known_torrent(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "here/film.mkv", MOVIE + 1)
+    torrents = [_torrent("film", "/downloads/film.mkv")]
+
+    assert not holds_known_torrent(
+        torrents, "/downloads", str(tmp_path / "here")
+    )
+
+
+def test_ten_thousand_files_are_read_within_the_limit(tmp_path: Path) -> None:
+    torrents = []
+    for number in range(100):
+        folder = tmp_path / f"downloads/{number}"
+        folder.mkdir(parents=True)
+        for file in range(100):
+            (folder / f"{file}.bin").write_bytes(b"x")
+        torrents.append(_torrent(str(number), folder, 100))
+    _link(tmp_path / "downloads/0/0.bin", tmp_path / "library.bin")
+
+    scan = _scan(*torrents)
+
+    assert scan.complete
+    states = _states(scan)
+    assert states.pop("0") is LinkState.PARTLY
+    assert set(states.values()) == {LinkState.NOT_LINKED}
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["/a" * 10_000],
+        [f"/{number}" + "/a" * 1000 for number in range(100)],
+    ],
+    ids=["one deep path", "many deep paths"],
+)
+def test_the_memory_taken_by_deep_paths_grows_with_their_length(
+    paths: list[str],
+) -> None:
+    torrents = [_torrent(str(n), path) for n, path in enumerate(paths)]
+
+    tracemalloc.start()
+    try:
+        scan = _scan(*torrents)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 20 * 2**20
+    assert set(_states(scan).values()) == {LinkState.UNKNOWN}
+
+
+def test_the_folder_of_a_deep_path_is_told_at_once() -> None:
+    deep = "/a" * 30_000
+    torrents = [make_torrent(save_path=f"{deep}/{name}") for name in "xy"]
+
+    began = time.monotonic()
+    folder = qbittorrent_folder(torrents)
+
+    assert time.monotonic() - began < 2
+    assert folder == deep
+
+
+def test_the_time_limit_stops_what_comes_before_the_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, compared = unicodedata.normalize, []
+
+    def slow(form: Any, text: str) -> str:
+        if threading.current_thread().daemon:
+            compared.append(text)
+            time.sleep(0.02)
+        return real(form, text)
+
+    monkeypatch.setattr(unicodedata, "normalize", slow)
+    torrents = [_torrent(str(n), tmp_path / f"{n}.mkv") for n in range(200)]
+
+    scan = _scan(*torrents, time_limit=0.1)
+    time.sleep(0.5)
+
+    assert len(compared) < 15
+    assert not scan.complete
+    assert _why(scan, "0") is UnknownLinks.TIME_LIMIT
