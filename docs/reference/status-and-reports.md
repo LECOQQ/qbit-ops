@@ -64,6 +64,9 @@ selection ratio is total uploaded divided by total downloaded. A missing
 value is left out, not counted as `0`: a partial Wasted total reads
 `≥ 1.2 GiB (3 without a value)`.
 
+A long total reads in `1y` (365 days) and `1mo` (30 days). Filters do not
+take these two units.
+
 ## 📅 What was sent and received
 
 `report` reads a local history and contacts nothing. `--by` groups by

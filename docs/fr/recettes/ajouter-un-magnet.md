@@ -32,4 +32,5 @@ La commande attend votre `y` ; dans un script, ajoutez `--yes`. Le torrent
 démarre tout de suite : ajoutez `--stopped` pour le démarrer plus tard.
 
 Un lien `http` et un fichier `.torrent` s'ajoutent de la même façon. Toutes
-les options sont dans les [commandes](../../COMMANDS.md), en anglais.
+les options sont dans [Adding and importing](../../reference/adding-and-importing.md),
+en anglais.
