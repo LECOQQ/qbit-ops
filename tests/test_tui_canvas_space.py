@@ -1194,6 +1194,76 @@ def test_a_failure_met_after_its_read_was_forgotten_is_dropped() -> None:
     assert app.controller.state.freed.failure is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [False, True], ids=["given up", "failed"])
+async def test_a_late_answer_leaves_the_next_read_of_a_delete_alone(
+    cut: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    client = _rootless(3)
+    listing, turns = client.torrents_files, threading.Semaphore(0)
+    asked: list[str] = []
+
+    def listed(torrent_hash: str) -> list[dict[str, Any]]:
+        asked.append(torrent_hash)
+        first = len(asked) == 1
+        files = listing(torrent_hash)
+        turns.acquire(timeout=10)
+        if cut and first:
+            raise qbittorrentapi.APIConnectionError("cut")
+        return files
+
+    monkeypatch.setattr(client, "torrents_files", listed)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=0.05
+    )
+    apply = app._apply_freed
+    # The first answer, kept back until the next read is under way.
+    late: list[tuple[Any, ...]] = []
+    answered: list[tuple[Any, ...]] = []
+
+    def held(*answer: Any) -> None:
+        if late:
+            answered.append(answer)
+            apply(*answer)
+        else:
+            late.append(answer)
+
+    monkeypatch.setattr(app, "_apply_freed", held)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+
+        async def until(reached: Callable[[], bool]) -> None:
+            for _ in range(1500):
+                if reached():
+                    return
+                await pilot.pause(0.02)
+            raise AssertionError("never reached")
+
+        controller, state = app.controller, app.controller.state
+        await until(lambda: state.space.value is not None)
+        await pilot.press("4")
+        await until(lambda: len(asked) == 1)
+        await pilot.press("right")
+        app._read_freed()
+        turns.release()
+        await until(lambda: bool(late))
+        app._read_freed()
+        await until(lambda: len(asked) == 2)
+
+        apply(*late[0])
+
+        assert state.freed.failure is None
+        turns.release(100)
+        await until(lambda: bool(answered))
+        app._read_freed()
+
+        assert not app._under_way("freed", controller)
+        assert len(asked) == 4
+
+
 # -- a block that stands for several torrents ---------------------------------
 
 
