@@ -40,7 +40,7 @@ QBIT_SEEDBOX_API_KEY=...
 | --- | --- |
 | `QBIT_DEFAULT_INSTANCE`, else the first name listed | the one you name |
 
-- An unknown name exits `4` and lists the names. Nothing is sent.
+- An unknown name stops the command, which lists the names. Nothing is sent.
 - Without `--instance`, a shell that exports one of the five settings above
   without a prefix, while the default instance does not read it, exits `4`:
   unset it or pass `--instance`.
@@ -57,11 +57,9 @@ QBIT_SEEDBOX_API_KEY=...
 | `connection default NAME` | chooses the default |
 | `connection remove NAME` | removes one; the default goes last |
 
-`rename`, `default` and `remove` preview until you add `--no-dry-run`. Nothing
-is written when a line of the file cannot be read, when your shell exports
-`QBIT_INSTANCES` or `QBIT_DEFAULT_INSTANCE`, or when another line depends on a
-setting that would move. `connection list` and `doctor` name the settings your
-files set that are not used.
+`rename`, `default` and `remove` preview until you add `--no-dry-run`, and
+write nothing when they cannot do it safely: the message says why.
+`connection list` and `doctor` name the settings that are not used.
 
 ## 🧩 Several at once
 
@@ -82,11 +80,8 @@ Every other command refuses it, as do `status --watch`, the status bar formats,
 
 When you read:
 
-- `torrents list` and `search` give one list, with an instance column (an
-  `instance` field in JSON and CSV).
-- The other commands give one report per instance. In JSON they read
-  `{"instances": [{"instance", "read", "report"}]}`; JSONL gives one such line
-  each, and CSV adds an `instance` column.
+- `torrents list` and `search` give one list, with an instance column.
+- The other commands give one report per instance: in JSON, under `instances`.
 - An instance that does not answer is named, and the exit code is
   [not `0`](../ERRORS_AND_EXIT_CODES.md#-several-instances).
 

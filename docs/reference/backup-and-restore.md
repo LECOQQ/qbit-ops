@@ -38,8 +38,6 @@ torrents, [import them](adding-and-importing.md) first.
 - A value that the export does not record changes nothing.
 - A preview until `--no-dry-run`; a script adds `--yes`. A failed action
   makes the summary `INCOMPLETE`, with each failure listed.
-- When the file has RSS rules and qBittorrent's own cannot be read, nothing
-  is changed.
 
 ## ⚠️ RSS rules may start downloading
 
@@ -48,8 +46,7 @@ as it is written. The feeds, categories and folders a rule cites are not
 checked, and feeds are not restored: add them in qBittorrent.
 
 A rule with the same name but other settings is named in a warning and left
-out. Rules that cannot be read do not stop an export: the file then records
-`null` and a warning says why.
+out.
 
 ## 🔀 Compare two exports
 
@@ -63,8 +60,8 @@ out. Rules that cannot be read do not stop an export: the file then records
 
 - A value a file does not record is **unknown**, so the result cannot say the
   files are identical (`summary.identical` is `null`).
-- Exit code `0` for no difference, `2` for differences, `1` for a file that
-  cannot be read as an export, `4` without read permission.
+- [Exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands) say whether the
+  files differ.
 - Trackers show as `host[:port]`. An address with a scheme inside a name is
   hidden; a key on its own is not recognized. `--reveal-sensitive` shows
   everything, passkeys included.

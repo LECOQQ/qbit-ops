@@ -48,9 +48,7 @@ so.
   may not have been made. `undo` warns before restoring it.
 - A change that failed part way can be undone again to finish.
 - Changing the instance's address or user hides its earlier changes.
-- `--verbose` or `--format json` names each value to restore.
-- Exit code `0` for a preview or an undo, or nothing left to restore; `1` when
-  it cannot be undone or fails; `2` when there is no such change.
+- See [its exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands).
 
 ## 🗂️ The record
 

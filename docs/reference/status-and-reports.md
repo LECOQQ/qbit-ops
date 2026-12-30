@@ -26,11 +26,8 @@ The exit code is `0` healthy, `1` warning, `2` critical, `3` unavailable.
 
 - A figure that was not measured is `unavailable` (`null` in JSON), never
   `0`.
-- It shows the free space of each save path in use: two paths of one disk
-  are two lines. Before Web API `2.15.2`, only the default path; from it, 32
-  paths at most.
-- From 60 seconds, `--watch` reads less, and drops the wasted total and load
-  figures.
+- It shows the free space of each save path in use (before Web API `2.15.2`,
+  only the default path).
 
 ## 📟 A line for your status bar
 
@@ -107,7 +104,6 @@ a hash from 1 character, since it never picks what to change.
 
 ## 🏷️ Versions
 
-`qbit-ops --version` prints qbit-ops alone, without a connection.
-`qbit-ops version` adds Python, qBittorrent and Web API; an unreachable
-server shows them as `unavailable` and still exits `0`. To find out why, run
-`qbit-ops doctor`.
+`qbit-ops version` shows qbit-ops, Python, qBittorrent and Web API. An
+unreachable server shows as `unavailable`, with exit code `0`:
+`qbit-ops doctor` says why.

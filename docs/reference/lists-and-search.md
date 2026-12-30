@@ -80,30 +80,12 @@ qbit-ops torrents pause --hash 3f2a1b                # acts on it
 It takes the [filters](../FILTERS.md), except those that read trackers. It
 shows 20 results, `--limit` changes it.
 
-```bash
-qbit-ops torrents search inst --mode contains --limit 1 --format json
-```
-
-It prints, shortened here:
-
-```json
-{
-  "query": "inst",
-  "mode": "contains",
-  "summary": {"scanned": 12, "matched": 2, "returned": 1,
-              "limit": 1, "truncated": true},
-  "matches": [
-    {"hash": "00000005...", "name": "arch install", "match": "substring"}
-  ]
-}
-```
-
-`matched` counts every match, `returned` those in `matches`, and `truncated`
-says that `--limit` cut the list.
+With `--format json`, `summary` counts every match (`matched`) and those in
+`matches` (`returned`), and `truncated` says that `--limit` cut the list.
 
 - A query of at least 8 hexadecimal characters also matches the start of a
   hash.
-- It knows no synonyms: `Part II` is not `Part 2`, `1x02` is not `S01E02`.
+- It knows no synonyms: `Part II` is not `Part 2`.
 
 ## 🔃 Sorting and limiting the list
 

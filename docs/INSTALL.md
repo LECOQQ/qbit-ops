@@ -39,7 +39,7 @@ pipx install "qbit-ops[mcp]"
 
 ## 🐳 Docker
 
-For amd64 and arm64, with nothing installed on the host:
+For amd64 and arm64:
 
 ```bash
 docker run --rm -it \
@@ -88,8 +88,7 @@ qbit-ops status
 ```
 
 The script, Homebrew and the Docker commands above do not work as written on
-Windows. CI runs part of the tests there; these steps have not been tried on a
-real Windows machine.
+Windows. These steps have not been tried on a real Windows machine.
 
 **Protect your folder.** The settings file,
 `%USERPROFILE%\.config\qbit-ops\.env` (or under `XDG_CONFIG_HOME`), holds your
@@ -134,13 +133,11 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   `exec`.
 - `qbit-ops init` and the TUI form write the password you type, and say when
   the command still wins.
-- In a user file, `${NAME}` is replaced as in any value.
 
 On Windows, a backslash stays as written. Wrap a quoted path in single quotes:
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
 program without a drive is not used, and a `.cmd` or `.bat` file is not run
-with `& | < > ^ % ! "` in its path or arguments. This has not been tried on a
-Windows machine.
+with `& | < > ^ % ! "` in its path or arguments.
 
 ## ⌨️ Completion
 
@@ -153,8 +150,6 @@ values, and your categories, tags and tracker hosts.
 
 - Your names come from a cache in `~/.cache/qbit-ops/`, filled as you use the
   tool and readable by you only (except on Windows).
-- A name with a space or another unusual character is not offered: type it
-  between quotes.
 - **In PowerShell**, the installation also runs
   `Set-ExecutionPolicy Unrestricted -Scope CurrentUser`. Check that you want
   that first.
