@@ -153,6 +153,41 @@ def test_a_message_breaks_between_words(
 
 
 @pytest.mark.parametrize("say", sorted(_SAY))
+@pytest.mark.parametrize("width", [20, 40, 60])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "`qbit-ops --instance box undo --list`",
+        "'qbit-ops torrents list --all'",
+    ],
+    ids=["backticks", "apostrophes"],
+)
+def test_a_quoted_command_is_never_broken(
+    monkeypatch: pytest.MonkeyPatch, say: str, width: int, command: str
+) -> None:
+    message = f"Part of the change was applied. Run {command}, then try again."
+
+    shown = _said(monkeypatch, say, message, width=width)
+
+    # On one line, so that it can be copied as it is.
+    assert command in shown
+    assert " ".join(shown.split()) == f"{_SAY[say][1]} {message}"
+    for line in shown.splitlines():
+        alone = line.strip().rstrip(",") == command
+        assert cell_len(line.rstrip()) <= width or alone
+
+
+def test_an_apostrophe_inside_a_word_opens_no_quote(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    message = "You don't need it if the library's own copies aren't linked."
+
+    shown = _said(monkeypatch, "warning", message, width=20)
+
+    assert all(cell_len(line.rstrip()) <= 20 for line in shown.splitlines())
+
+
+@pytest.mark.parametrize("say", sorted(_SAY))
 def test_a_message_into_a_pipe_stays_on_one_line(
     monkeypatch: pytest.MonkeyPatch, say: str
 ) -> None:

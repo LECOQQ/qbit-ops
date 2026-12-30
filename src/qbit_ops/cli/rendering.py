@@ -11,6 +11,7 @@ command uniformly. Do not move Textual/TUI rendering into this module.
 import csv
 import io
 import json
+import re
 import sys
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -129,6 +130,13 @@ from qbit_core.shared.selection import (
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.cli.usage_errors import hide_magnets
 
+# What quotes or backticks hold, on one line; an apostrophe inside a word
+# ("don't") opens nothing.
+_QUOTED = re.compile(r"(?<!\w)'(?=\S)[^'\n]*(?<=\S)'(?!\w)|`[^`\n]+`")
+# Stands for a space where a line must not break: Rich breaks on every
+# Unicode space, the no-break one included.
+_HELD = "\ue000"
+
 
 class _SafeConsole(Console):
     """A Console whose output never carries a control character.
@@ -171,10 +179,16 @@ class _SafeConsole(Console):
 
     def _between_words(self, line: str | Text) -> Text:
         text = self.render_str(line) if isinstance(line, str) else line.copy()
+        # A quoted command is one word here, so it can be copied as it is.
+        text.plain = _QUOTED.sub(
+            lambda quoted: quoted[0].replace(" ", _HELD), text.plain
+        )
         # Set on the text, "ignore" still wraps, and never cuts a word; given
         # as an argument of `wrap` or `print`, it would not wrap at all.
         text.overflow = "ignore"
-        return Text("\n").join(text.wrap(self, self.width))
+        folded = Text("\n").join(text.wrap(self, self.width))
+        folded.plain = folded.plain.replace(_HELD, " ")
+        return folded
 
     def input(self, prompt: str | Text = "", **options: Any) -> str:
         """Ask like `Console.input`, a question folded between words.
