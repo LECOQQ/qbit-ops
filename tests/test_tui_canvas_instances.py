@@ -23,7 +23,7 @@ from textual.pilot import Pilot
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
-from qbit_core.errors import QbitAuthenticationError
+from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_ops import app_services, config, connecting
 from qbit_ops.changes_store import read_journal
 from qbit_ops.cli.app import app as cli_app
@@ -3670,6 +3670,61 @@ async def test_a_torrent_change_is_recorded_under_the_instance_it_is_sent_to(
         await _until(pilot, lambda: bool(read_journal()))
 
     assert [entry.name for entry in read_journal()] == ["nas"]
+
+
+# -- a connection made again ---------------------------------------------------
+
+
+@pytest.mark.parametrize("change", ["pause", "delete"])
+async def test_no_preview_is_taken_before_a_new_client_lists_the_library(
+    change: str, listed: None
+) -> None:
+    first, second = _to_change(change), _to_change(change)
+    clients = [first]
+    app = CanvasApp(
+        client_factory=lambda: clients[-1],
+        connect=lambda name: (lambda: second, HOST),
+        host=HOST,
+        refresh_interval=60.0,
+    )
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await pilot.press("2", "ctrl+a")
+        clients.append(second)
+        app.controller.apply_refresh_failure(QbitConnectionError("gone"))
+
+        await pilot.press("a", *_CONFIRMED[change])
+        await _until(
+            pilot,
+            lambda: (
+                "the connection changed" in _screen(app) or _can_send(app)
+            ),
+        )
+        assert "Not read: the connection changed" in _screen(app)
+        # Under a window that cannot delete, `enter` is its Cancel.
+        await pilot.press("enter")
+        assert _mutations(second) == []
+
+        # Once the new client has listed the library, it can be asked again.
+        if app.shell.stage.window is not None:
+            await pilot.press("escape")
+        app._refresh_library()
+        controller = app.controller
+        await _until(
+            pilot,
+            lambda: (
+                controller.listed_client_identity == controller.client_identity
+            ),
+        )
+        await pilot.press("a", *_CONFIRMED[change])
+        await _until(pilot, lambda: _can_send(app))
+
+        async def answered() -> None:
+            while not _mutations(second):
+                await pilot.press("enter")
+                await pilot.pause(0.05)
+
+        await asyncio.wait_for(answered(), 60)
 
 
 # -- after an internal error ---------------------------------------------------
