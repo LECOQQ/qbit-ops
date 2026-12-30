@@ -39,6 +39,12 @@ from qbit_core.features.connection_setup import (
     detect_masking_sources,
     read_env_file_to_replace,
     render_env_file,
+    render_env_line,
+)
+from qbit_core.features.hardlinks import (
+    PathMap,
+    add_path_pair,
+    parse_path_map,
 )
 from qbit_core.features.status import shown_host
 from qbit_core.instances import (
@@ -106,6 +112,8 @@ _SHOWN_NAMES = frozenset(
         "NETRC",
     }
 )
+# A quoted value, as it starts what follows the "=" of a line.
+_QUOTED = re.compile(r"""^\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""")
 # A line that says which instances there are, or starts as one.
 _LIST_LINE = re.compile(
     rf"\s*(?:export\s+)?'?(?:{INSTANCES_VARIABLE}|{DEFAULT_INSTANCE_VARIABLE})"
@@ -176,6 +184,8 @@ __all__ = [
     "instance_masking_sources",
     "describe_connection_config_source",
     "load_small_caps_titles_preference",
+    "load_path_map",
+    "save_path_pair",
     "shell_host_contradicts",
     "awaits_password_command",
     "with_password",
@@ -1179,7 +1189,8 @@ def _rewrite(text: str, keys: dict[str, str | None]) -> str:
 
 def _set_line(text: str, variable: str, value: str) -> str:
     """`text` with each `variable` line giving `value`, its comment kept, or
-    a new line at the end. `value` holds instance names only."""
+    a new line at the end."""
+    line = render_env_line(variable, value)
     parts = []
     found = False
     for binding in parse_stream(StringIO(text)):
@@ -1190,16 +1201,15 @@ def _set_line(text: str, variable: str, value: str) -> str:
         found = True
         # The blank lines, the indent and any `export` stay.
         before = written[: written.index(binding.key)].removesuffix("'")
-        comment = re.search(r"[ \t]+#[^\n]*", written.partition("=")[2])
-        parts.append(
-            f'{before}{variable}="{value}"'
-            f"{comment.group() if comment else ''}\n"
-        )
+        # A quoted value may hold " #" itself.
+        rest = _QUOTED.sub("", written.partition("=")[2], count=1)
+        comment = re.search(r"[ \t]+#[^\n]*", rest)
+        parts.append(f"{before}{line}{comment.group() if comment else ''}\n")
     new = "".join(parts)
     if not found:
         if new and not new.endswith("\n"):
             new += "\n"
-        new += f'{variable}="{value}"\n'
+        new += f"{line}\n"
     return new
 
 
@@ -1308,9 +1318,9 @@ def plan_instance_rename(old: str, new: str) -> InstanceEdit:
         raise ConfigError(f"There is already an instance {new!r}.")
     names = tuple(new if name == old else name for name in file.names)
     _check_together(names, new)
-    source = instance_variables(old, file.values).every
-    target = instance_variables(new, {INSTANCES_VARIABLE: new}).every
-    taken = (*target, *instance_variables(new, file.values).every)
+    source = instance_variables(old, file.values).settings
+    target = instance_variables(new, {INSTANCES_VARIABLE: new}).settings
+    taken = (*target, *instance_variables(new, file.values).settings)
     if new == DEFAULT_INSTANCE_NAME:
         taken += tuple(f"QBIT_DEFAULT_{v[len('QBIT_'):]}" for v in target)
     held = [variable for variable in taken if variable in file.values]
@@ -1359,7 +1369,7 @@ def plan_instance_removal(name: str) -> InstanceEdit:
         )
     removed: dict[str, str | None] = {
         variable: None
-        for variable in instance_variables(name, file.values).every
+        for variable in instance_variables(name, file.values).settings
         if variable in file.values
     }
     declared = declared_instances(file.values)
@@ -1375,7 +1385,10 @@ def plan_instance_removal(name: str) -> InstanceEdit:
     # With no list left, the lines without a prefix are read once more.
     back = [
         variable
-        for variable in _CONNECTION_NAMES
+        for variable in (
+            *_CONNECTION_NAMES,
+            instance_variables(DEFAULT_INSTANCE_NAME, {}).path_map,
+        )
         if declared
         and not others
         and variable in file.values
@@ -1413,6 +1426,33 @@ def plan_default_instance(name: str) -> InstanceEdit:
         text=_set_line(file.text, DEFAULT_INSTANCE_VARIABLE, name),
         newline=file.newline,
     )
+
+
+@_one_pass()
+def save_path_pair(name: str | None, there: str, here: str) -> Path:
+    """Write, in the settings file, that qBittorrent's folder `there` is
+    `here` for the instance `name`, the selected one for `None`; its other
+    folders and every other line stay. Return the file written.
+
+    `ConfigError` when the file cannot take it, `InvalidInputError` for a
+    path the setting cannot hold; nothing is then written."""
+    file = _editable()
+    name = name or _selected or file.default
+    _require_listed(name, file.names)
+    variable = instance_variables(name, _listing(file.values)).path_map
+    if variable in os.environ and _set_by_the_shell(variable):
+        raise ConfigError(
+            f"{variable} is exported by this shell, which wins over "
+            f"{file.path}: change it there, or unset it."
+        )
+    value = add_path_pair(
+        file.values.get(variable) or "", variable, there, here
+    )
+    return InstanceEdit(
+        file.path,
+        text=_set_line(file.text, variable, value),
+        newline=file.newline,
+    ).apply()
 
 
 def _instance(host: str) -> tuple[str, ...]:
@@ -1462,6 +1502,29 @@ def load_small_caps_titles_preference() -> bool:
     """
     value = _load_env_files().get(SMALL_CAPS_TITLES_VARIABLE, "")
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@_one_pass()
+def load_path_map(name: str | None = None) -> PathMap:
+    """Where the folders of qBittorrent are here, for the instance `name`,
+    the selected one for `None`; `ConfigError` for a value badly written.
+
+    Read as the connection is, never from the `.env` of the current folder.
+    """
+    if _trusted_is_pipe():
+        # A pipe gave its content to the connection: only the shell is left.
+        read = name or _selected or DEFAULT_INSTANCE_NAME
+        variable = instance_variables(read, {}).path_map
+        value = _exported(variable)
+    else:
+        with reading_instance(name) if name else nullcontext():
+            resolution = _resolve()
+            variable = resolution.names.path_map
+            value = _connection_values(resolution).get(variable, "")
+    try:
+        return parse_path_map(value, variable)
+    except InvalidInputError as error:
+        raise ConfigError(str(error)) from None
 
 
 @dataclass(frozen=True)
@@ -1631,7 +1694,7 @@ def _resolve(tried: str = "", *, renamed: bool = False) -> _Resolution:
     def of_another_instance(variable: str) -> bool:
         """A connection setting the instance read does not take."""
         key = _environment_name(variable)
-        return key not in names.every and (
+        return key not in names.settings and (
             key in _CONNECTION_NAMES or (several and is_instance_variable(key))
         )
 
@@ -1756,10 +1819,10 @@ def _connection_values(resolution: _Resolution) -> dict[str, str]:
             raise ConfigError(f"A variable name in {origin} cannot be set.")
         if "\0" in value:
             # An unknown name may be part of a secret split over two lines.
-            known = name in _SHOWN_NAMES or name in resolution.names.every
+            known = name in _SHOWN_NAMES or name in resolution.names.settings
             shown = name if known else "A variable"
             raise ConfigError(f"{shown} in {origin} holds a NUL byte.")
-    kept = (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE)
+    kept = (*resolution.names.settings, SMALL_CAPS_TITLES_VARIABLE)
     values = {
         name: os.environ[name] for name in kept if _set_by_the_shell(name)
     }
@@ -1780,7 +1843,7 @@ def _beside_the_connection(
     given: dict[str, tuple[str, str]] = {}
     for name, value in resolution.added.items():
         key = _environment_name(name)
-        if key not in (*resolution.names.every, SMALL_CAPS_TITLES_VARIABLE):
+        if key not in (*resolution.names.settings, SMALL_CAPS_TITLES_VARIABLE):
             given.setdefault(key, (name, value))
     return given
 
@@ -1972,7 +2035,7 @@ def describe_ignored_lines() -> tuple[IgnoredLine, ...]:
     of_listed = {
         variable
         for name in declared_instances(listing) or (DEFAULT_INSTANCE_NAME,)
-        for variable in instance_variables(name, listing).every
+        for variable in instance_variables(name, listing).settings
     }
     superseded = _superseded_credentials(resolution)
     found: dict[tuple[str, Path], str] = {}
@@ -2056,7 +2119,7 @@ def _why_ignored(
         return None
     # Before the origin: with one instance, a file also exports the settings
     # of an instance nobody reads.
-    if name not in names.every and (
+    if name not in names.settings and (
         name in _CONNECTION_NAMES or is_instance_variable(name)
     ):
         if name in of_listed and not in_project:
@@ -2430,7 +2493,7 @@ def take_ignored_connection_warning() -> str | None:
         parts: list[str] = []
         host = HOST_VARIABLE
         for env_file, left_out, instance in _left_out:
-            shown = _SHOWN_NAMES | set(instance.every)
+            shown = _SHOWN_NAMES | set(instance.settings)
             listed = ", ".join(n for n in left_out if n in shown)
             others = sum(n not in shown for n in left_out)
             if others:
