@@ -31,6 +31,7 @@ from typer.testing import CliRunner
 
 import qbit_ops.app_services
 import qbit_ops.cli.error_boundary
+from qbit_core.features import hardlinks
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, QbitConfig
 from tests.support import make_config
 
@@ -132,6 +133,15 @@ def _isolate_user_directories(_isolate_qbit_configuration: Path) -> Any:
     with pytest.MonkeyPatch.context() as monkeypatch:
         _redirect_user_directories(monkeypatch, home)
         yield
+
+
+@pytest.fixture(autouse=True)
+def _forget_readers_left_behind() -> None:
+    """A test may end while a reader of links is still inside a call. Such
+    readers are counted for the whole process: with two of them, the next
+    test reads no file at all.
+    """
+    hardlinks._given_up.clear()
 
 
 @pytest.fixture
