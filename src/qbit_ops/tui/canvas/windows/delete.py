@@ -43,7 +43,6 @@ from qbit_ops.tui.canvas.windows.change import (
     missed,
     named,
     not_recorded,
-    ranked,
     stepped,
     troubles,
 )
@@ -281,29 +280,20 @@ def _summed(reports: Sequence[DeleteFilesReport]) -> DeleteFilesReport:
 def _said_of(
     shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
 ) -> Iterable[
-    tuple[
-        str,
-        Sequence[BulkTorrentActionPlan],
-        Said | None,
-        DeleteFilesReport | None,
-    ]
+    tuple[str, Sequence[BulkTorrentActionPlan], DeleteFilesReport | None]
 ]:
-    """What the preview says of each instance: what its lines start with,
-    its plan, the line of one not read, and what deleting its files would
-    keep."""
+    """What the preview says of each instance read: what its lines start
+    with, its plan, and what deleting its files would keep."""
     if shown is None:
         return
     if not isinstance(shown, Parts):
-        yield "", shown.plans, None, shown.with_files.files
+        yield "", shown.plans, shown.with_files.files
         return
     for part in shown.parts:
-        name = spelled(part.member.name)
-        start = f"On {name}: "
         fresh = part.fresh
-        if fresh is None:
-            yield start, (), missed(name, part.unread), None
-        else:
-            yield start, fresh.plans, None, fresh.with_files.files
+        if fresh is not None:
+            start = f"On {spelled(part.member.name)}: "
+            yield start, fresh.plans, fresh.with_files.files
 
 
 def _previews(
@@ -399,13 +389,21 @@ class DeleteWindow(Window):
 
     # -- what the window says ------------------------------------------------
 
-    def _going(self) -> Target:
-        """The torrents a confirmation can delete: an instance which was not
-        read keeps its own, as its line says."""
+    def _unread(self) -> dict[str, str]:
+        """Why each instance not read was not, by its name."""
         shown = self.change.shown
         if not isinstance(shown, Parts):
+            return {}
+        return {
+            part.member.name: part.unread for part in shown.parts if part.unread
+        }
+
+    def _going(self) -> Target:
+        """The torrents a confirmation can delete: an instance which was not
+        read keeps its own, as its row says."""
+        lost = self._unread()
+        if not lost:
             return self.target
-        lost = {part.member.name for part in shown.parts if part.unread}
         owned = zip(self.target.owners, self.target.keys, strict=True)
         return self.target.without(
             [key for owner, key in owned if owner.name in lost]
@@ -457,9 +455,7 @@ class DeleteWindow(Window):
         if change.sending:
             said.append(Ranked(Rank.STANDS, "Sending…", palette.soft))
         shown = change.shown
-        for start, plans, lost, report in _said_of(shown):
-            if lost:
-                said.extend(ranked([lost], palette, self.width - 10))
+        for start, plans, report in _said_of(shown):
             for plan in plans:
                 if not plan.changes:
                     nothing = f"{start}Nothing to delete."
@@ -500,19 +496,22 @@ class DeleteWindow(Window):
         y += 1
         offered = self.choices()
         notes, ink_of_rest = self.lines(), palette.soft
-        # No card while nothing is to be lost anywhere.
-        listing = bool(going.torrents) and (
-            len(torrents) > 1 or bool(self.target.owners)
+        # No card while nothing is to be lost anywhere, unless one instance
+        # was not read: its row says so.
+        listing = bool(self._unread()) or (
+            bool(going.torrents)
+            and (len(torrents) > 1 or bool(self.target.owners))
         )
         # A short window where the whole question does not fit draws no box
         # around the names, no rule between the choices and no blank line
-        # before the way out.
+        # before the way out. So does a taller one whose card lists an
+        # instance not read.
         short = narrow.short(frame.height)
         told = bool(self.change.report)
         # What the notes keep of a short window: a row for each thing
         # which may be to count.
         kept = 5
-        if short:
+        if short or self._unread():
             said_lines = len(
                 by_rank(notes, width - 10, 4, kept, ink_of_rest, told=told)
             )
@@ -561,33 +560,39 @@ class DeleteWindow(Window):
         names: Sequence[str],
         named: int = _NAMES,
         room: int | None = None,
-    ) -> list[tuple[str, str]]:
+    ) -> list[tuple[str, str, bool]]:
         """What goes: the first `named` torrents by their name and size or,
-        with every instance on screen, what each instance loses. In `room`
-        lines, the instances left out are counted."""
-        if going.owners:
+        with every instance on screen, what each instance loses, or why one
+        was not read, which warns. In `room` lines, the instances left out
+        are counted, and those of them not read."""
+        if self.target.owners:
+            unread = self._unread()
             losses = [
                 (
                     f"On {spelled(member.name)}",
-                    f"{plural(len(torrents), 'torrent')}, "
+                    unread.get(member.name)
+                    or f"{plural(len(torrents), 'torrent')}, "
                     f"{format_bytes(sum(one.size for one in torrents))}",
+                    member.name in unread,
                 )
-                for member, torrents in going.shares()
+                for member, torrents in self.target.shares()
             ]
             # Two lines take no less than a first one and the count.
             if room is None or len(losses) <= max(room, 2):
                 return losses
             kept = max(1, room - 1)
             more = f"and {counted(len(losses) - kept)} more instances"
-            return [*losses[:kept], (more, "")]
+            lost = sum(warns for _, _, warns in losses[kept:])
+            said = f"{counted(lost)} not read" if lost else ""
+            return [*losses[:kept], (more, said, bool(lost))]
         listed = going.torrents[:named]
         rows = [
-            (name, format_bytes(torrent.size))
+            (name, format_bytes(torrent.size), False)
             for name, torrent in zip(names[:named], listed, strict=True)
         ]
         more = len(going.torrents) - len(listed)
         if more > 0:
-            rows.append((f"and {counted(more)} more", ""))
+            rows.append((f"and {counted(more)} more", "", False))
         return rows
 
     def _draw_rows(
@@ -596,17 +601,17 @@ class DeleteWindow(Window):
         x: int,
         y: int,
         width: int,
-        rows: Sequence[tuple[str, str]],
+        rows: Sequence[tuple[str, str, bool]],
         boxed: bool = True,
     ) -> int:
         if boxed:
             draw_box(frame, x, y, width, len(rows), frame.palette.line)
-        for row, (label, value) in enumerate(rows, start=y + boxed):
+        for row, (label, value, warns) in enumerate(rows, start=y + boxed):
             name = clipped(label, width - len(value) - 8)
             frame.write(x + 3, row, name, frame.palette.soft)
             if self.target.owners:
                 # A count and a size: one value, in one ink.
-                ink = frame.palette.text
+                ink = frame.palette.warning if warns else frame.palette.text
                 frame.write_right(x + width - 3, row, value, ink)
             else:
                 figure(frame, x + width - 3, row, value, frame.palette.text)

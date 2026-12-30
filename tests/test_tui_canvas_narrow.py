@@ -2167,8 +2167,11 @@ def test_a_small_delete_sent_in_part_can_still_be_confirmed(
     assert "enter Confirm" in said
     assert "Failed on 2 instances." in said
     assert "2 of them not shown here." in said
-    assert "On box-1: no answer, nothing changes." in said
-    assert "Files kept on 2 instances." in said
+    # The card has no row left for the instance not read: it counts it.
+    assert re.search(r" 1 not read ", said)
+    # Each instance keeping files has its line, or one counts both.
+    assert ("Files kept on 2 instances." in said) is broken
+    assert said.count(": Files kept for 1") == (0 if broken else 2)
     assert ("Not recorded on 4 instances." in said) is broken
 
 
@@ -2231,8 +2234,43 @@ def test_a_cut_confirmation_counts_the_failed_and_the_unread(
     if kind == "category":
         assert "3 instances could not be read" in said
     else:
-        # A line each: they fit, and none needs counting.
-        assert said.count(": no answer, nothing changes.") == 3
+        # A delete counts them on the last row of its card.
+        assert re.search(r"and \d+ more instances +3 not read ", said)
+
+
+def test_a_small_delete_counts_the_instances_not_read_it_cannot_name() -> None:
+    both = _boxes(10, refusing=())
+    for n in (7, 8, 9):
+        both.clients[f"box-{n}"].torrents_info = _cut_off
+
+    _through(both, _ALL, _SENDS["delete"][0])
+
+    said = screen(both.shell, 80, 24)
+    assert _whole(both.shell, 80, 24)
+    assert re.search(r"and \d+ more instances +3 not read", said)
+    assert "no answer" not in said
+    assert "enter Confirm" in said
+
+
+@pytest.mark.parametrize("unread", [10, 18])
+def test_a_taller_delete_of_instances_not_read_can_still_be_confirmed(
+    unread: int,
+) -> None:
+    both = _boxes(20, refusing=())
+    for n in range(20 - unread, 20):
+        both.clients[f"box-{n}"].torrents_info = _cut_off
+
+    _through(both, _ALL, _SENDS["delete"][0])
+    screen(both.shell, 120, 36)
+    wait(both.shell, 1)
+
+    said = screen(both.shell, 120, 36)
+    assert _whole(both.shell, 120, 36)
+    assert "enter Confirm" in said
+    # Each one not read is said on its row, or counted.
+    listed = len(re.findall(r"On box-\d+ +no answer ", said))
+    counted = re.search(r" (\d+) not read ", said)
+    assert listed + (int(counted[1]) if counted else 0) == unread
 
 
 @pytest.mark.parametrize("room", [-3, 0, 1])
