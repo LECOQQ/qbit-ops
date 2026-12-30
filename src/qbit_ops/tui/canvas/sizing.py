@@ -95,6 +95,20 @@ class Sizing:
         work = partial(_size, controller, asked.hashes, kept, wanted)
         self.stage.read(work, done)
 
+    def kept(
+        self, parts: Mapping[str, tuple[str, ...]]
+    ) -> set[tuple[str, str]]:
+        """The instance and lowercase hash of each torrent whose files stay,
+        of those `report` answers for."""
+        return {
+            (name, shared.hash.lower())
+            for name, hashes in parts.items()
+            if (known := self._sized.get(name)) is not None
+            and known.hashes == hashes
+            and known.report is not None
+            for shared in known.report.shared
+        }
+
     def report(
         self, parts: Mapping[str, tuple[str, ...]]
     ) -> tuple[DeleteFilesReport | None, bool]:

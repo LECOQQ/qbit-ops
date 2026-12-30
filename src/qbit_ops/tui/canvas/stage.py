@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
+from qbit_core.features.hardlinks import HardlinkScan
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_ops.tui.canvas.chrome import Hint, Zone
@@ -39,6 +40,11 @@ def run_now[T](
     else:
         done(result, None)
     return True
+
+
+def never_reads(work: Callable[[], object], done: Callable[..., None]) -> bool:
+    """No file is looked at unless the application says how."""
+    return False
 
 
 def hold_nothing(
@@ -99,6 +105,9 @@ class Stage:
     read: Callable[..., bool] = run_now
     """Like `run`, for what a page reads for itself: apart, so that a
     window is never kept waiting by it."""
+    scan: Callable[..., bool] = never_reads
+    """Like `read`, for the links of the torrents, which may take long. By
+    default no file is looked at."""
     copy: Callable[[str], bool] = lambda text: False
     """Put text on the clipboard. `True` when that is confirmed."""
     refresh: Callable[[], None] = lambda: None
@@ -141,6 +150,10 @@ class Stage:
     connected with sends nothing more."""
     connected: Callable[..., None] = lambda typed, saved, version: None
     """`connected(typed, saved, version)`: an instance was added or edited."""
+    links: HardlinkScan | None = None
+    """What was last read of the links of the torrents."""
+    read_links: Callable[[], None] = lambda: None
+    """Read them again."""
     _said: Notice = Notice("", 0.0, good=True)
 
     @property

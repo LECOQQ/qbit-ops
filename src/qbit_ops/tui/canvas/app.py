@@ -205,6 +205,7 @@ class CanvasApp(SafeTraceApp):
             keep_theme=self._keep_theme,
             run=self._run_work,
             read=self._run_read,
+            scan=self._run_scan,
             copy=self._copy,
             refresh=self._refresh_library,
             leaving=lambda: self._leaving,
@@ -530,8 +531,11 @@ class CanvasApp(SafeTraceApp):
             self.canvas.paint()
             return
         # Whoever asked for some work waits for its end, whatever happened
-        # to the connection since.
-        if name != "work" and generation != controller.connection_generation:
+        # to the connection since. What the disk says is of no connection.
+        if (
+            name not in ("work", "links")
+            and generation != controller.connection_generation
+        ):
             return
         apply = {
             "refresh": self._apply_refresh,
@@ -542,6 +546,7 @@ class CanvasApp(SafeTraceApp):
             "estimate": self._apply_estimate,
             "work": self._end_work,
             "detail": self._end_read,
+            "links": self._end_read,
         }.get(name)
         try:
             if apply is None:
@@ -588,14 +593,30 @@ class CanvasApp(SafeTraceApp):
     ) -> bool:
         """What a page asks for, one at a time. An answer of a connection
         since left is dropped, as the other reads are."""
+        return self._run_apart("detail", work, done)
 
+    def _run_scan(
+        self,
+        work: Callable[[], Any],
+        done: Callable[[Any, Exception | None], None],
+    ) -> bool:
+        """A read of the disk, one at a time, apart from the reads of the
+        server: it may take long, and keeps none of them waiting."""
+        return self._run_apart("links", work, done)
+
+    def _run_apart(
+        self,
+        name: str,
+        work: Callable[[], Any],
+        done: Callable[[Any, Exception | None], None],
+    ) -> bool:
         def read() -> tuple[Any, Any, Exception | None]:
             try:
                 return done, work(), None
             except Exception as error:
                 return done, None, error
 
-        return self._start("detail", read, self.controller)
+        return self._start(name, read, self.controller)
 
     def _end_read(
         self, controller: TuiController, result: Any, error: Exception | None
