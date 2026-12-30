@@ -2453,7 +2453,7 @@ def _beside(
 #: One failure for each reason said of an instance not read.
 _REASONS = {
     "access refused": Forbidden403Error("Forbidden"),
-    "sign-in refused": LoginFailed("Fails."),
+    "login refused": LoginFailed("Fails."),
     "no answer": APIConnectionError("cut"),
     "could not be read": InternalServerError500Error("It broke."),
 }
@@ -2551,8 +2551,43 @@ def test_why_an_instance_was_not_read_is_said_on_one_line(
 
     (row,) = [row for row in rows if "nothing changes" in row]
     # A long name is cut, never why.
-    name = r"seed[\w-]*…" if away == _FAR else away
+    name = r"se[\w-]*…" if away == _FAR else away
     assert re.search(rf"On {name}: {why}, nothing changes\.", row), row
+
+
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (120, 36)])
+@pytest.mark.parametrize(
+    "window",
+    [
+        "pause",
+        "resume",
+        "reannounce",
+        "category",
+        "tags",
+        "lists",
+        "limits",
+        "undo",
+        "replace",
+        "remove",
+    ],
+)
+def test_a_long_name_leaves_the_margin_of_its_window(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    window: str,
+    size: tuple[int, int],
+) -> None:
+    both = _asked_of_one_failing(
+        monkeypatch, tmp_path, window, "could not be read", _FAR
+    )
+
+    rows = screen(both.shell, *size)
+
+    ((left, right),) = re.findall(
+        r"│( +)On se[\w-]*…: could not be read, nothing changes\.( *)│",
+        rows,
+    )
+    assert len(right) >= len(left), (left, right)
 
 
 @pytest.mark.parametrize("away", ["attic", _FAR], ids=["ordinary", "long"])

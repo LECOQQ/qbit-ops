@@ -4153,9 +4153,9 @@ def _gateway() -> qbittorrentapi.HTTP5XXError:
     [
         (qbittorrentapi.Forbidden403Error("no"), "access refused"),
         (qbittorrentapi.Unauthorized401Error("no"), "access refused"),
-        (qbittorrentapi.LoginFailed("no"), "sign-in refused"),
-        (QbitAuthenticationError("no"), "sign-in refused"),
-        (QbitBannedError("no"), "sign-in refused"),
+        (qbittorrentapi.LoginFailed("no"), "login refused"),
+        (QbitAuthenticationError("no"), "login refused"),
+        (QbitBannedError("no"), "login refused"),
         (_unanswered(requests.exceptions.ConnectTimeout()), "no answer"),
         (_unanswered(requests.exceptions.ReadTimeout()), "no answer"),
         (_unanswered(requests.ConnectionError()), "no answer"),

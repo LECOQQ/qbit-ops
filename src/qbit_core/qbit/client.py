@@ -1053,7 +1053,7 @@ def failure_motif(error: Exception) -> str:
     """Why a read failed, in a few words, from the type of the error."""
     # Both of the library's are connection errors too: asked first.
     if isinstance(error, (QbitAuthenticationError, qbittorrentapi.LoginFailed)):
-        return "sign-in refused"
+        return "login refused"
     if is_request_refused(error):
         return "access refused"
     if (
