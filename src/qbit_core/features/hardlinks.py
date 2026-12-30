@@ -947,11 +947,14 @@ def reread_links(
     scan: HardlinkScan,
     chosen: Iterable[TorrentKey],
     *,
+    removed: Iterable[TorrentKey] = (),
     time_limit: float = REREAD_TIME_LIMIT_SECONDS,
 ) -> HardlinkScan | None:
     """`scan` with the links of the files of `chosen` read again, by one
     `lstat` each and no folder listed. `None` when one of `chosen` was not
-    read, or a file of one cannot be read or is no longer the one read.
+    read, or a file of one cannot be read or is no longer the one read. A
+    file which one of `removed` names too may be gone, deleted with it: it
+    stays as read.
 
     Blocks for `time_limit` seconds at most: call it off the thread which
     draws.
@@ -964,6 +967,12 @@ def reread_links(
             return None
         reads[key] = read
     fresh: dict[TorrentKey, _Read] = {}
+    deleted = {
+        file.path
+        for name, torrent_hash in removed
+        if (read := scan._reads.get((name, torrent_hash.lower()))) is not None
+        for file in read.files
+    }
 
     def look(walk: _Walk) -> None:
         # The torrents of one folder name the same files: each is read once.
@@ -973,14 +982,20 @@ def reread_links(
             for file in read.files:
                 if file.path not in links:
                     walk.check_time()
-                    found = os.lstat(file.path)
-                    if not (
-                        stat.S_ISREG(found.st_mode)
-                        and (found.st_dev, found.st_ino) == file.inode
-                        and found.st_size == file.size
-                    ):
-                        return
-                    links[file.path] = found.st_nlink
+                    try:
+                        found = os.lstat(file.path)
+                    except FileNotFoundError:
+                        if file.path not in deleted:
+                            raise
+                        links[file.path] = file.links
+                    else:
+                        if not (
+                            stat.S_ISREG(found.st_mode)
+                            and (found.st_dev, found.st_ino) == file.inode
+                            and found.st_size == file.size
+                        ):
+                            return
+                        links[file.path] = found.st_nlink
                 files.append(replace(file, links=links[file.path]))
             fresh[key] = replace(read, files=tuple(files))
 
