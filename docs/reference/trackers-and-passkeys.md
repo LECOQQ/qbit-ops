@@ -13,7 +13,9 @@ qbit-ops trackers replace-passkey --no-dry-run     # then applies
 ```
 
 A change to a tracker is a preview until `--no-dry-run`, then asks you to
-confirm. [Filters](../FILTERS.md) narrow which torrents it looks at.
+confirm. [Filters](../FILTERS.md) narrow which torrents it looks at. **With no
+filter or `--hashes-from`, it covers every torrent that has the tracker or key
+you name.**
 
 ## 🛰️ What each tracker carries
 
@@ -112,5 +114,5 @@ subdomain would appear in it.**
 - The old key is replaced only where it stands alone, with its exact case.
   Written otherwise, it stays, and the summary counts it as
   `old key written otherwise`.
-- After a failure or Ctrl-C, run the same command with the same keys to
-  finish.
+- After a failure or Ctrl-C (exit `130`), run the same command with the same
+  keys to finish.

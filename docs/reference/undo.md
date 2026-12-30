@@ -15,7 +15,7 @@ qbit-ops undo 3f9c1a2b            # preview a change by its ID
 ![Four steps in a row: filter, preview, apply, undo. Nothing changes during the first two. Undo puts back category, tags, limits and pause. It cannot put back a deletion, an addition or a new passkey.](../assets/change-flow.svg)
 
 A change is a preview until `--no-dry-run`, and a riskier one then asks you to
-confirm. Undo puts most changes back, but not all: the table below says which.
+confirm.
 
 Every change applied by the CLI, the TUI or the MCP server is recorded.
 Changes made with another client are not, and neither is a reannounce.
@@ -46,9 +46,10 @@ so.
   preview, it restores nothing.
 - A change that did not finish (killed, or with no answer from qBittorrent)
   may not have been made. `undo` warns before restoring it.
-- A change that failed part way can be undone again to finish.
-- Changing the instance's address or user hides its earlier changes.
-- See [its exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands).
+- When an undo fails part way, run it again to finish. A change is undone once.
+- After you change the instance's address or user, `undo` refuses its earlier
+  changes.
+- [Exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands).
 
 ## 🗂️ The record
 

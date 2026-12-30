@@ -12,9 +12,9 @@ qbit-ops torrents tag add cross-seed --category sonarr
 qbit-ops torrents throttle --all --down 500KB                  # limit downloads
 ```
 
-These changes are low risk: a preview until `--no-dry-run`, then applied
-without a question. All take [Filters](../FILTERS.md), `--hash` or `--all`,
-and skip a torrent that already has the value.
+Low risk: a preview until `--no-dry-run`, then applied without a question. All
+take [Filters](../FILTERS.md), `--hash` or `--all`, and skip a torrent that
+already has the value.
 
 ## 🏷️ Categories and tags
 
@@ -45,11 +45,8 @@ qbit-ops torrents throttle --category cross-seed --up 1MB/s --no-dry-run
 qbit-ops torrents throttle --all --down unlimited --up unlimited --no-dry-run
 ```
 
-| Option | Value |
-| --- | --- |
-| `--down`, `--up` | A rate with a unit, such as `500KB` or `1MiB/s`, or `unlimited` |
-
-- A unit is required, and `0` is refused.
+- `--down` and `--up` take a rate with a unit, such as `500KB` or `1MiB/s`, or
+  `unlimited`. `0` is refused.
 - Each direction is separate: `--down` leaves the upload limit as it was.
 - `unlimited` removes a limit. It does not bring back an earlier one, so a
   torrent with its own limit loses it under a limit on the whole library.

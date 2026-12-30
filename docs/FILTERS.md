@@ -16,8 +16,7 @@ and `-max` filters and the durations take one value, and `--private` and
 
 ## 🪜 One filter at a time
 
-Start with `torrents list` and add one filter after another. On a library of
-12 torrents:
+On a library of 12 torrents:
 
 ```bash
 qbit-ops torrents list                                        # 12 torrents
@@ -31,8 +30,6 @@ qbit-ops torrents list --category linux --inactive-for 90d \
 
 ![Twelve torrents in all. --category linux keeps 7 of them. Adding --inactive-for 90d leaves 5, then --ratio-min 2 leaves 3, and --exclude-tag keep leaves 2.](assets/filters-flow.svg)
 
-Each new filter narrows what the ones before it kept.
-
 Then give the same filters to the command that acts:
 
 ```bash
@@ -40,9 +37,9 @@ qbit-ops torrents delete --category linux --inactive-for 90d \
   --ratio-min 2 --exclude-tag keep                            # preview: 2
 ```
 
-This is a preview, and the files would be kept: `--with-data` deletes them
-too. Nothing is written until you add `--no-dry-run`, which selects again:
-your library may have changed since the preview.
+This preview keeps the files: `--with-data` deletes them too. Nothing is
+written until you add `--no-dry-run`, which selects again: your library may
+have changed since the preview.
 
 ## 🧰 Every filter
 
@@ -132,8 +129,9 @@ that is one request per torrent: narrow with a category or a state first.
 
 - A torrent with no value for a filter is left out. With no tracker, it has
   no seeder count and no health: `--seeds-max` never selects it as rare.
-- A torrent that never finished matches no completion filter. One that never
-  moved data is inactive since you added it.
+- A torrent that never finished matches neither `--completed`,
+  `--completed-before` nor `--completed-within`. One that never moved data is
+  inactive since you added it.
 - `--exclude-tracker` keeps a torrent with no tracker: it does not announce
   there.
 - On an older qBittorrent, `--private`, `--public` and `--wasted-min` match
@@ -150,8 +148,8 @@ that is one request per torrent: narrow with a category or a state first.
 | `trackers status` | as `trackers list`, and no `--tracker-health` |
 | `trackers add-if-present`, `remove`, `replace`, `replace-passkey` | no tracker filter: `--tracker` or `--source` names the tracker you change |
 
-To name one torrent, a list you picked or everything, or to search by name,
-see [Lists and search](reference/lists-and-search.md).
+One hash, a list, everything or a search by name:
+[Lists and search](reference/lists-and-search.md).
 
 ## 🔬 In detail
 
@@ -174,7 +172,8 @@ see [Lists and search](reference/lists-and-search.md).
 - A tracker that is down, a refused passkey, an unknown message or a tracker
   not contacted yet keeps it out.
 - With `--tracker`, only that tracker is judged: the torrent may work on
-  another one, and `delete` removes it all the same.
+  another one, and `delete` removes it all the same. Leave `--tracker` out to
+  select only what no tracker registers.
 
 ### Tracker health
 

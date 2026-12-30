@@ -9,8 +9,7 @@ description: "Let an AI agent look at your qBittorrent library, and change it on
 uv tool install "qbit-ops[mcp]"      # or: pipx install "qbit-ops[mcp]"
 ```
 
-Then point your MCP client at `qbit-ops-mcp`. For Claude Desktop, in its
-config file:
+Point your MCP client at `qbit-ops-mcp`. In Claude Desktop's config file:
 
 ```json
 {
@@ -49,10 +48,9 @@ It only reads, unless you start it with
 
 With `--allow-changes`, two more: `preview_action` and `apply_action`.
 
-Answers are bounded by the server: a request for five thousand torrents gives
-one page, and `next_offset` says where to go on. `aggregate_peers` returns no
-peer address, and counts as [`peers`](reference/status-and-reports.md#-peers)
-does.
+Answers are bounded: one page, and `next_offset` says where to go on.
+`aggregate_peers` returns no peer address, and counts as
+[`peers`](reference/status-and-reports.md#-peers) does.
 
 ## 🔎 Selecting
 
@@ -64,8 +62,8 @@ and each one given must match:
 - `older_than` (added longer ago), `seeded_for`;
 - `stalled` and `unregistered`, which restrict only when `true`.
 
-They mean what the [CLI filters](FILTERS.md) of the same name mean, with sizes
-and durations written the same way (`"20GB"`, `"30d"`). The CLI has more.
+They mean what the [CLI filters](FILTERS.md) of the same name mean, written the
+same way.
 
 - `tracker` and `unregistered` read the trackers of each torrent: on a large
   library, add another filter.
@@ -76,7 +74,6 @@ and durations written the same way (`"20GB"`, `"30d"`). The CLI has more.
 
 ## 🔑 A new passkey, a tracker that moved
 
-Tell the agent that your passkey changed, or that a tracker moved.
 `prepare_tracker_change` counts the torrents concerned and gives the command to
 **run in your own terminal**. It previews, `--no-dry-run` applies it, and you
 type the new passkey at a hidden prompt.

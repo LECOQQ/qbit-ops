@@ -12,8 +12,6 @@ qbit-ops report --since 2026-01-01 --by tracker
 qbit-ops peers --by client
 ```
 
-All of them only read.
-
 ## 🩺 Status
 
 | Option | Effect |
@@ -61,14 +59,14 @@ selection ratio is total uploaded divided by total downloaded. A missing
 value is left out, not counted as `0`: a partial Wasted total reads
 `≥ 1.2 GiB (3 without a value)`.
 
-A long total reads in `1y` (365 days) and `1mo` (30 days). Filters do not
-take these two units.
+A long total reads in `1y` (365 days) and `1mo` (30 days).
 
 ## 📅 What was sent and received
 
 `report` reads a local history and contacts nothing. `--by` groups by
-`category`, `tag`, `tracker` or `torrent`; `--since` and `--calendar` pick
-the days; the tracker, category and tag filters narrow it.
+`category`, `tag`, `tracker` or `torrent`; `--since` sets the first day;
+`--calendar` gives one line per day instead, without `--by`. The tracker,
+category and tag filters narrow it.
 
 - `qbit-ops tui --canvas`, the preview of the next interface, records the
   history while it is open; `qbit-ops tui` does not yet.
@@ -100,7 +98,7 @@ qbit-ops tui --interval 10
 `--interval` sets how often it refreshes. `--small-caps-titles` (or
 `QBIT_OPS_SMALL_CAPS_TITLES`) draws titles in small capitals, which needs a
 font that has them: `qbit-ops doctor` tells you. The live `/` search matches
-a hash from 1 character, since it never picks what to change.
+a hash from 1 character.
 
 ## 🏷️ Versions
 

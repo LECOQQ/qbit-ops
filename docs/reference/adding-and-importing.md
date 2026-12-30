@@ -12,7 +12,8 @@ qbit-ops torrents import archive.zip --category movies --no-dry-run
 ```
 
 Both only preview until `--no-dry-run`, then ask you to confirm; a script
-adds `--yes`. A torrent already in qBittorrent is not sent again.
+adds `--yes`. A magnet or a file already in qBittorrent is not sent again; a
+URL cannot be compared before qBittorrent downloads it.
 
 | | `torrents add` | `torrents import` |
 | --- | --- | --- |
@@ -33,8 +34,9 @@ it. Write `magnet:?`, `urn:btih:` and `urn:btmh:` in lower case.
 - The result says `added`, `sent` (a URL not yet downloaded), `pending` or
   `failed`.
 - The preview shows a magnet by its name and hash, and a URL by its host.
-  A key written as a short subdomain can still show. **What you type stays in
-  your shell history.**
+  A subdomain is masked only from 16 characters with a digit in it: **a
+  shorter key, or an all-letter one, shows.** What you type stays in your shell
+  history.
 
 ## 📥 Import `.torrent` files
 

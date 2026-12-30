@@ -83,7 +83,7 @@ qbit-ops
 | `explain torrent`, `explain tracker` | say why, with evidence; read only | `--help` |
 | `backup` | export, compare and restore | [Backup and restore](reference/backup-and-restore.md) |
 | `undo` | put a change back | [Undo](reference/undo.md) |
-| `tui` | the terminal interface | [Connect](reference/connect.md#-in-the-tui) |
+| `tui` | the terminal interface | [Connect](reference/connect.md#the-tui) |
 
 ## 🔌 Getting connected
 
@@ -108,7 +108,9 @@ qbit-ops doctor    # checks what is set
 | `--hashes-from FILE` | a list of hashes |
 | `--all` | every torrent |
 
-A change never runs without one: no selector never means all.
+A `torrents` change needs one. **A `trackers` change without one covers every
+torrent with the tracker or key you name**, and `backup restore` every torrent
+of the export that is here.
 
 ### A list of hashes: `--hashes-from`
 
@@ -158,8 +160,9 @@ qbit-ops torrents list --format csv > torrents.csv
 
 `status` also has `bar`, `waybar` and `xbar`
 ([status bar](reference/status-and-reports.md#-a-line-for-your-status-bar)).
-`torrents list` also has `lines`, for `--hashes-from`. `init` and `tui` print
-no report.
+`torrents list` also has `lines`, for `--hashes-from`.
+
+<a id="rss-auto-download-rules"></a>
 
 ## 📦 Restoring from a `backup export`
 
@@ -170,5 +173,5 @@ qbit-ops backup restore export.json
 
 **The file holds your passkeys: keep it like a password.** A restore also adds
 your RSS rules, and an enabled rule
-[may start downloading](reference/backup-and-restore.md#-rss-rules-may-start-downloading).
+[may start downloading](reference/backup-and-restore.md#rss-may-download).
 See [Backup and restore](reference/backup-and-restore.md).

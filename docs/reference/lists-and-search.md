@@ -5,7 +5,7 @@ description: "Act on one torrent, a list of hashes or everything, find a torrent
 
 # Lists and search
 
-[Filters](../FILTERS.md) describe torrents. You can also name them yourself.
+[Filters](../FILTERS.md) describe torrents. You can also name them.
 
 ## 👉 One torrent, or everything
 
@@ -15,9 +15,10 @@ description: "Act on one torrent, a list of hashes or everything, find a torrent
 | `--all` | every torrent; you must type it |
 | `--hashes-from FILE` | the torrents listed in a file, `-` for standard input |
 
-None of the three combines with a filter, or with the others. A command that
-changes something refuses to run without a filter or one of them. Not every
-command has all three: see its `--help`.
+None of the three combines with a filter, or with the others. A `torrents`
+change refuses to run without a filter or one of them. **A `trackers` change
+does not: with none, it covers every torrent that has the tracker or key you
+name.** Not every command has all three: see its `--help`.
 
 ```bash
 qbit-ops torrents pause --hash 3f2a1b
@@ -26,8 +27,8 @@ qbit-ops torrents reannounce --all
 
 ## 📋 A list of hashes: `--hashes-from`
 
-Pick torrents by hand, with [fzf](https://github.com/junegunn/fzf) or any tool
-that filters lines.
+Pick torrents by hand, with [fzf](https://github.com/junegunn/fzf) or any line
+filter.
 
 ```bash
 qbit-ops torrents list --format lines | fzf --multi \
@@ -40,10 +41,8 @@ qbit-ops torrents pause --hashes-from picked.txt --no-dry-run    # apply a file
 progress, size and name. A line break or a control character in a name is
 shown, never written as such, so a name cannot add a hash to your list.
 
-`--hashes-from` works with `torrents pause`, `resume`, `start`, `reannounce`,
-`delete`, `throttle`, `category set`, `category clear`, `tag add` and
-`tag remove`, and with `trackers add-if-present`, `remove`, `replace` and
-`replace-passkey`.
+`--hashes-from` works with every `torrents` change but `add` and `import`, and
+with the four `trackers` changes.
 
 - Only the first word of each line counts: a hash or a unique prefix. Blank
   lines and repeated lines are ignored.
@@ -77,11 +76,10 @@ qbit-ops torrents pause --hash 3f2a1b                # acts on it
 | `tokens` | the words in any order, or their beginnings |
 | `fuzzy` (default) | typos |
 
-It takes the [filters](../FILTERS.md), except those that read trackers. It
-shows 20 results, `--limit` changes it.
+It shows 20 results (`--limit`) and takes the [filters](../FILTERS.md) but
+those that read trackers.
 
-With `--format json`, `summary` counts every match (`matched`) and those in
-`matches` (`returned`), and `truncated` says that `--limit` cut the list.
+With `--format json`, `summary.truncated` says that `--limit` cut the list.
 
 - A query of at least 8 hexadecimal characters also matches the start of a
   hash.
@@ -103,6 +101,9 @@ last.
 `--sort freed` adds a `Frees` column: what `torrents delete --with-data` would
 free for each torrent alone. Hardlinks are not detected. See
 [Deleting and space](deleting-and-space.md).
+
+**Without a tracker report, the `Seeds` column counts the seeders seen among
+peers, often `0`: it does not say a torrent is rare.**
 
 `--sort` works with the table only. With `--format json`, `jsonl`, `csv` or
 `lines`, sort on your side.

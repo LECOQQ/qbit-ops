@@ -64,7 +64,7 @@ write nothing when they cannot do it safely: the message says why.
 ## 🧩 Several at once
 
 `--instance all`, or `--instance home,seedbox`, runs one command over each
-instance in turn. A torrent is then an instance and a hash.
+instance in turn.
 
 ```bash
 qbit-ops torrents pause --category linux --instance home,seedbox   # preview
@@ -73,7 +73,7 @@ qbit-ops torrents pause --category linux --instance home,seedbox   # preview
 | Kind | Commands |
 | --- | --- |
 | Read | `torrents list`, `search`, `categories`, `stats`, `status`, `trackers list`, `trackers status`, `report`, `peers` |
-| Change | `torrents pause`, `resume`, `start`, `reannounce`, `delete`, `category set`, `category clear`, `tag add`, `tag remove`, `throttle`, `trackers add-if-present`, `remove`, `replace`, `replace-passkey` |
+| Change | every `torrents` change but `add` and `import`, and the four `trackers` changes |
 
 Every other command refuses it, as do `status --watch`, the status bar formats,
 `--format lines` and `--hashes-from`.
