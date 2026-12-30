@@ -144,9 +144,16 @@ def _tracker_rows(
     plural = "s" if len(detail.trackers) > 1 else ""
     shown = detail.trackers[:_TRACKERS]
     worst = _worst(detail.trackers)
-    # A failing tracker past the third takes the third line.
+    # A failing tracker past the third takes the last healthy line, or else
+    # the third one, where a "!" never takes the place of a "×".
     if worst and worst["health"] in _SIGNS and worst not in shown:
-        shown = [*shown[:-1], worst]
+        spare = [
+            n for n, one in enumerate(shown) if one["health"] not in _SIGNS
+        ]
+        third, cited = shown[-1]["health"], worst["health"]
+        if spare or third != "critical" or cited == "critical":
+            shown = list(shown)
+            shown[spare[-1] if spare else -1] = worst
     for number, tracker in enumerate(shown):
         health = tracker["health"]
         said = spelled(tracker["tracker"])
