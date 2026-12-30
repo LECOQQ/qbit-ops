@@ -20,8 +20,9 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 ## Reference
 
 - [Install](https://lecoqq.github.io/qbit-ops/INSTALL/): uv, pipx, Homebrew, Docker, and the connection to qBittorrent.
+- [Filters](https://lecoqq.github.io/qbit-ops/FILTERS/): every filter, how they combine, and the units.
 - [Commands](https://lecoqq.github.io/qbit-ops/COMMANDS/): what each command does, with examples.
-- [Selecting torrents](https://lecoqq.github.io/qbit-ops/reference/selecting-torrents/): filters, a hash or a list of hashes, and search by name.
+- [Lists and search](https://lecoqq.github.io/qbit-ops/reference/lists-and-search/): one torrent, a list of hashes, search by name and sorting.
 - [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/): what a script can rely on.
 - [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/): the versions tested.
 - [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): access for an AI agent, read-only by default, experimental.
