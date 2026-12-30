@@ -1254,10 +1254,10 @@ def _on_disks(*free: int) -> Shell:
     ("free", "said"),
     [
         ((2150 * GIB, 61 * GIB), "/data 2.1 TiB  /ssd 61 GiB"),
-        ((2150 * GIB, 3481 * GIB), "/data 2 TiB  /ssd 3 TiB"),
+        ((2150 * GIB, 3481 * GIB), "/data 2.1 TiB  +1 more"),
         ((1000 * GIB, 1000 * GIB), "/data 1000 GiB  +1 more"),
     ],
-    ids=["little to lose", "every decimal", "a disk too many"],
+    ids=["little to lose", "no decimal under 10", "a disk too many"],
 )
 def test_the_disks_of_a_small_overview_lose_decimals_before_a_disk(
     free: tuple[int, ...], said: str
