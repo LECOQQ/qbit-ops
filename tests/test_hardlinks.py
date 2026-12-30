@@ -212,13 +212,45 @@ def test_one_entry_reached_through_a_linked_folder_counts_once(
     assert set(_states(scan).values()) == {LinkState.LINKED}
 
 
-def test_names_differing_by_case_are_taken_for_one(tmp_path: Path) -> None:
-    lower = _write(tmp_path / "downloads/film.mkv")
-    upper = _link(lower, tmp_path / "downloads/FILM.mkv")
+def test_two_spellings_of_one_entry_are_one_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A mount which ignores case answers to both, and lists one."""
+    source = _write(tmp_path / "downloads/film.mkv")
+    _link(source, tmp_path / "library/film.mkv")
+    real = os.lstat
+    monkeypatch.setattr(
+        os,
+        "lstat",
+        lambda path, **options: real(
+            str(path).replace("FILM", "film"), **options
+        ),
+    )
 
-    scan = _scan(_torrent("a", lower), _torrent("b", upper))
+    scan = _scan(
+        _torrent("a", source), _torrent("b", source.with_name("FILM.mkv"))
+    )
 
     assert set(_states(scan).values()) == {LinkState.LINKED}
+
+
+@pytest.mark.parametrize("one_folder", [True, False])
+def test_two_names_a_folder_lists_are_two_links_though_they_differ_by_case(
+    tmp_path: Path, one_folder: bool
+) -> None:
+    folder = tmp_path / "downloads/release"
+    upper = _write(folder / "File.bin", 4000)
+    lower = _link(upper, folder / "file.bin")
+    torrents = (
+        [_torrent("a", folder, 8000)]
+        if one_folder
+        else [_torrent("a", upper, 4000), _torrent("b", lower, 4000)]
+    )
+    scan = _scan(*torrents, _proof(tmp_path))
+    removed = [("main", "a"), ("main", "b")][: len(torrents)]
+
+    assert scan.freed_bytes(removed) == 4000
+    assert not scan.only_a_floor(removed)
 
 
 def _answer(
