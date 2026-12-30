@@ -1,6 +1,7 @@
 ---
 title: "Manage several qBittorrent instances from one command line"
 description: "Describe several qBittorrent instances in one file, pick one with --instance, or run one command over all of them."
+translation: fr/reference/plusieurs-instances/
 ---
 
 # Several instances

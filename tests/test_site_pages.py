@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from check_readme_translation import REFERENCE_PAGES
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -64,7 +65,13 @@ def test_a_page_and_its_translation_name_each_other() -> None:
     pairs = {page: other for page in PAGES if (other := _translation(page))}
     written = {
         path.relative_to(DOCS).as_posix()
-        for pattern in ("index.md", "recipes/*.md", "fr/**/*.md")
+        for pattern in (
+            "index.md",
+            "recipes/*.md",
+            "reference/*.md",
+            "fr/**/*.md",
+            *REFERENCE_PAGES,
+        )
         for path in DOCS.glob(pattern)
     }
 

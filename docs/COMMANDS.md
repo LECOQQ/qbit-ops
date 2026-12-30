@@ -1,6 +1,7 @@
 ---
 title: "qBittorrent from the command line: every command"
 description: "List, search, tag, throttle, import and delete qBittorrent torrents from a terminal: every qbit-ops command, how changes are previewed, and the output formats."
+translation: fr/commandes/
 ---
 
 # Commands

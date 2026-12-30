@@ -1,6 +1,7 @@
 ---
 title: "Delete torrents and free disk space"
 description: "Delete torrents with or without their files, keep files that another torrent uses, and see how much disk space a delete frees."
+translation: fr/reference/suppression-et-espace/
 ---
 
 # Deleting and space

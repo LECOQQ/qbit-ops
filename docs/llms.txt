@@ -39,4 +39,4 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 ## Optional
 
 - [Source code](https://github.com/LECOQQ/qbit-ops): releases, issues and contributing guide.
-- [Accueil en français](https://lecoqq.github.io/qbit-ops/fr/): the home page and the recipes in French.
+- [Accueil en français](https://lecoqq.github.io/qbit-ops/fr/): the home page, the recipes and the reference in French.

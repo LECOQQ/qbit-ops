@@ -1,6 +1,7 @@
 ---
 title: "Back up, compare and restore qBittorrent settings"
 description: "Export categories, tags, trackers and RSS download rules, compare two exports and restore them onto torrents already in qBittorrent."
+translation: fr/reference/sauvegarde-et-restauration/
 ---
 
 # Backup and restore

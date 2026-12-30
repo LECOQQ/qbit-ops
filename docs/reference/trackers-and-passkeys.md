@@ -1,6 +1,7 @@
 ---
 title: "Trackers and passkeys: list, change, rotate"
 description: "See what each tracker carries and which one is in trouble, add, remove or replace a tracker on many torrents, and rotate a private tracker passkey."
+translation: fr/reference/trackers-et-passkeys/
 ---
 
 # Trackers and passkeys

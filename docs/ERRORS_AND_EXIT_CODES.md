@@ -1,6 +1,7 @@
 ---
 title: "Exit codes and error messages, for scripts"
 description: "What each qbit-ops exit code means, what goes to stderr, and the structured output to read from a script or a scheduled job."
+translation: fr/erreurs-et-codes-de-sortie/
 ---
 
 # Errors and exit codes

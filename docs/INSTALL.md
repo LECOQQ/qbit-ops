@@ -1,6 +1,7 @@
 ---
 title: "Install qbit-ops with uv, pipx, Homebrew or Docker"
 description: "Every way to install qbit-ops, the CLI and TUI for qBittorrent: Homebrew, uv, pipx, Docker, the install script or Windows, then completion and upgrades."
+translation: fr/installer/
 ---
 
 # Install

@@ -1,7 +1,7 @@
 {#-
   The language switch, in text: a flag names a country, not a language.
-  A page names its other version in `translation`. The reference is in
-  English only, so FR opens the French home page from there.
+  A page names its other version in `translation`. From a page in English
+  only, FR opens the French home page.
 -#}
 {% set french = page and page.meta and page.meta.lang == "fr" %}
 {% set other = (page and page.meta and page.meta.translation) or "fr/" %}

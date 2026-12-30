@@ -1,6 +1,7 @@
 ---
 title: "Set categories, tags and speed limits in bulk"
 description: "Change the category, tags or speed limits of many torrents at once, and see which files a category change would move."
+translation: fr/reference/categories-tags-et-limites/
 ---
 
 # Categories, tags and limits
