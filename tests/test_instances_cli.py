@@ -1354,3 +1354,83 @@ def test_help_says_which_commands_take_several_instances(
 
     assert ("all" in re.findall(r"\w+", option.help)) is several
     assert ("comma" in option.help) is several
+
+
+def _a_file_per_instance(
+    servers: _Servers, root: Path, *, linked: str
+) -> dict[str, str]:
+    """On each instance, a torrent whose file only the path map finds, with a
+    link outside for `linked` alone, and a linked one which shows that the
+    disk counts links. The path map settings, one per name."""
+    settings = {}
+    for name, server in (("main", servers.main), ("box", servers.box)):
+        folder = root / name
+        folder.mkdir()
+        server.torrents = []
+        for index, title in enumerate((name, f"witness-{name}")):
+            here = folder / f"{title}.mkv"
+            here.write_bytes(b"x" * 1000)
+            if title != name or name == linked:
+                os.link(here, root / f"outside-{title}.mkv")
+            server.torrents.append(
+                make_torrent(
+                    hash=_SHARED[:-1] + str(index),
+                    name=f"on-{title}",
+                    content_path=f"/srv/{name}/{title}.mkv",
+                    save_path=f"/srv/{name}",
+                    size=1000,
+                    completed=1000,
+                    state="uploading",
+                )
+            )
+        settings[name] = (
+            f"QBIT_{name.upper()}_PATH_MAP=/srv/{name}={folder}\n"
+        )
+    return settings
+
+
+def test_each_instance_is_read_with_its_own_path_map(
+    runner: CliRunner, servers: _Servers, user_file: Path, tmp_path: Path
+) -> None:
+    settings = _a_file_per_instance(servers, tmp_path, linked="main")
+    user_file.write_text(_TWO + "".join(settings.values()))
+
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--not-hardlinked", "--instance", "all"]
+        + ["--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    matched = json.loads(result.stdout)["torrents"]
+    assert [(one["instance"], one["name"]) for one in matched] == [
+        ("box", "on-box")
+    ]
+
+
+@pytest.mark.parametrize(
+    "command", [["torrents", "list"], ["torrents", "delete", "--with-data"]]
+)
+def test_an_instance_whose_files_are_not_found_is_named(
+    runner: CliRunner,
+    servers: _Servers,
+    user_file: Path,
+    tmp_path: Path,
+    command: list[str],
+) -> None:
+    settings = _a_file_per_instance(servers, tmp_path, linked="")
+    user_file.write_text(_TWO + settings["box"])
+    options = ["--not-hardlinked", "--instance", "all"]
+    if "delete" in command:
+        options += ["--no-dry-run", "--yes"]
+
+    result = runner.invoke(app, [*command, *options])
+
+    assert result.exit_code == ExitCode.ERROR, result.output
+    assert "main:" in result.stderr
+    assert "QBIT_MAIN_PATH_MAP" in result.stderr
+    assert str(tmp_path) not in result.stderr
+    # The other instance is served as usual.
+    gone = [([_SHARED[:-1] + "0"], True)] if "delete" in command else []
+    assert servers.main.deleted_hashes == []
+    assert servers.box.deleted_hashes == gone
