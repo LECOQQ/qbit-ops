@@ -1,6 +1,6 @@
 ---
 title: "Comprendre pourquoi des torrents qBittorrent sont bloqués"
-description: "« Bloqué » n'est pas toujours une panne : distinguez un tracker mort, un souci de réseau, des fichiers disparus ou un torrent que personne ne partage."
+description: "« Bloqué » n'est pas toujours une panne : distinguez un tracker mort, un souci de réseau, des fichiers disparus ou un torrent que personne ne partage."
 lang: fr
 translation: recipes/stalled-torrents/
 ---

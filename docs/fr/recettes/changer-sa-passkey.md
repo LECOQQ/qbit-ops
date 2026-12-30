@@ -1,6 +1,6 @@
 ---
 title: "Changer sa passkey sur tous ses torrents qBittorrent"
-description: "Votre passkey a fuité, ou le tracker l'a réinitialisée : remplacez-la d'un coup dans l'URL d'annonce de chaque torrent, avec un aperçu d'abord."
+description: "Votre passkey a fuité, ou le tracker l'a réinitialisée : remplacez-la d'un coup dans l'URL d'annonce de chaque torrent, avec un aperçu d'abord."
 lang: fr
 translation: recipes/change-passkey/
 ---

@@ -1,6 +1,6 @@
 ---
 title: "Suivre un tracker qui a déménagé, dans qBittorrent"
-description: "Le tracker a une nouvelle adresse : remplacez l'ancienne URL sur chaque torrent, ajoutez la nouvelle à côté, ou retirez un tracker mort, avec un aperçu d'abord."
+description: "Le tracker a une nouvelle adresse : remplacez l'ancienne URL sur chaque torrent, ajoutez la nouvelle à côté, ou retirez un tracker mort, avec un aperçu d'abord."
 lang: fr
 translation: recipes/tracker-moved/
 ---
@@ -104,11 +104,11 @@ la seconde une minute plus tard.
 
 ## 🧯 Si la commande refuse
 
-- **« distinct identities matched by this source »** : l'ancien hôte
+- **« distinct identities matched by this source »** : l'ancien hôte
   apparaît avec plusieurs URL, souvent une ancienne passkey à côté de
   l'actuelle. Choisissez-en une avec `--source-index`, ou réduisez la
   sélection avec un filtre comme `--category sonarr`.
-- **« requires confirmation »**, dans un script : ajoutez `--yes`. Une
+- **« requires confirmation »**, dans un script : ajoutez `--yes`. Une
   `{passkey}` se lit alors sur l'entrée standard avec `--passkey-stdin`,
   comme dans [Changer sa passkey](changer-sa-passkey.md#-depuis-un-script).
 

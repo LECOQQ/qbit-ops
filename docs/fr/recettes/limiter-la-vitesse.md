@@ -1,6 +1,6 @@
 ---
 title: "Limiter la vitesse d'une catégorie ou d'un tracker dans qBittorrent"
-description: "Ralentissez une catégorie, un tracker ou un tag plutôt que tout le client : posez une limite sur chaque torrent concerné, et levez-la plus tard."
+description: "Ralentissez une catégorie, un tracker ou un tag plutôt que tout le client : posez une limite sur chaque torrent concerné, et levez-la plus tard."
 lang: fr
 translation: recipes/limit-speed/
 ---

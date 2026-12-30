@@ -1,6 +1,6 @@
 ---
 title: "Piloter qBittorrent depuis Raycast, Alfred, rofi ou PowerToys Run"
-description: "Un court script par lanceur : lisez l'état, cherchez vos torrents, mettez-les en pause ou relancez-les, avec un aperçu avant tout changement."
+description: "Un court script par lanceur : lisez l'état, cherchez vos torrents, mettez-les en pause ou relancez-les, avec un aperçu avant tout changement."
 lang: fr
 translation: recipes/launchers/
 ---

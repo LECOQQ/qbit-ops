@@ -1,6 +1,6 @@
 ---
 title: "CLI et TUI pour changer trackers et passkeys en masse dans qBittorrent"
-description: "Un outil de terminal pour votre seedbox ou votre serveur : changez passkeys, trackers et catégories sur tous vos torrents qBittorrent, avec un aperçu d'abord."
+description: "Un outil de terminal pour votre seedbox ou votre serveur : changez passkeys, trackers et catégories sur tous vos torrents qBittorrent, avec un aperçu d'abord."
 lang: fr
 template: home.html
 translation: .
