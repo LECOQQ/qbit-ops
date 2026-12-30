@@ -250,8 +250,9 @@ class HardlinkScan:
         not told. The figure is claimed when it counts every file that could
         go, or when files are found, in such folders, which may stay and leave
         just that figure to go: no more then goes for sure. It is not
-        otherwise, nor when only some of such a folder is linked elsewhere, or
-        the figure is nothing although a file may go.
+        otherwise, nor when only some of such a folder is linked elsewhere,
+        the figure is nothing although a file may go, or one folder read is
+        inside another.
         """
         removed = self._removed(deleted)
         if removed is None:
@@ -281,6 +282,10 @@ class HardlinkScan:
         for members in roots.values():
             names = frozenset(file.entry for file in members[0].files)
             folders.setdefault(names, []).extend(members)
+        # A name read in two folders is one folder inside another: which of
+        # their torrents its file is of is not told.
+        if sum(map(len, folders)) > len(frozenset[int]().union(*folders)):
+            return True
         stay: dict[tuple[int, int], int] = {}
         for members in folders.values():
             stay.update(_may_stay(members, entries))

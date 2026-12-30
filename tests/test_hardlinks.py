@@ -1542,6 +1542,25 @@ def test_no_figure_is_claimed_for_torrents_of_one_folder_and_one_size(
     assert scan.only_a_floor([("main", "a"), ("main", "b")])
 
 
+def test_no_figure_is_claimed_for_a_folder_and_one_inside_it(
+    tmp_path: Path,
+) -> None:
+    """The folder inside is read through a second path: by the same one, the
+    folder around it is not read."""
+    folder = tmp_path / "downloads/pack"
+    _write(folder / "own.mkv", 5000)
+    _write(folder / "sub/inner.mkv", 4000)
+    (tmp_path / "alias").symlink_to(tmp_path / "downloads")
+    scan = _scan(
+        _torrent("a", folder, 5000),
+        _torrent("b", tmp_path / "alias/pack/sub", 4000),
+        _proof(tmp_path),
+    )
+
+    # All 9000 go.
+    assert scan.only_a_floor([("main", "a"), ("main", "b")])
+
+
 @pytest.mark.parametrize("folders", [("one", "one"), ("one", "two")])
 def test_a_small_file_beside_two_torrents_of_one_film_costs_no_figure(
     tmp_path: Path, folders: tuple[str, str]
