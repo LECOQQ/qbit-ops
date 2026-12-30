@@ -82,8 +82,14 @@ class NotHardlinked:
         back for a link elsewhere, and whether the last call read them all."""
         if self._scan is None:
             return report, False
-        freed = self._scan.freed_bytes(("", value.lower()) for value in going)
-        if freed is None or report.freed_bytes is None:
+        keys = [("", value.lower()) for value in going]
+        freed = self._scan.freed_bytes(keys)
+        # A figure which may fall short of what goes proves nothing.
+        if (
+            freed is None
+            or report.freed_bytes is None
+            or self._scan.only_a_floor(keys)
+        ):
             return report, False
         if freed < report.freed_bytes:
             # A floor cannot say how much of the difference the links keep.
@@ -91,9 +97,7 @@ class NotHardlinked:
                 report,
                 freed_bytes=freed,
                 hardlinked_bytes=(
-                    0
-                    if report.freed_is_minimum
-                    else report.freed_bytes - freed
+                    0 if report.freed_is_minimum else report.freed_bytes - freed
                 ),
             )
         return report, True

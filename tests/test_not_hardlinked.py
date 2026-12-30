@@ -209,6 +209,36 @@ def test_what_hardlinks_keep_is_not_said_counted_once(
     assert document["counted_once_bytes"] == 0
 
 
+def test_a_figure_which_may_fall_short_is_not_taken(tmp_path: Path) -> None:
+    """A folder holding more than its torrent, part of it kept by a link:
+    what the delete frees is then not proven by the links."""
+    folder = tmp_path / "downloads/pack"
+    one = _write(folder / "one.mkv")
+    _write(folder / "two.mkv")
+    _write(folder / "added-by-hand.mkv")
+    other = tmp_path / "downloads/cross/one.mkv"
+    _link(one, other)
+    client = FakeQbitClient(
+        torrents=[
+            _torrent("pack", folder, size=2 * SIZE, completed=2 * SIZE),
+            _torrent("other", other),
+        ]
+    )
+    filters = TorrentFilter(
+        name_regex="^pack$",
+        not_hardlinked=NotHardlinked(load_path_map, lambda *_: None),
+    )
+
+    plan = plan_bulk_torrent_action(
+        client, "delete", filters=filters, delete_files=True
+    )
+
+    assert [change.name for change in plan.changes] == ["pack"]
+    assert not plan.links_counted
+    assert plan.files is not None
+    assert plan.files.hardlinked_bytes == 0
+
+
 def test_without_the_filter_no_file_is_looked_at(
     tmp_path: Path,
     runner: CliRunner,
