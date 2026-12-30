@@ -50,7 +50,7 @@ qbit-ops trackers list --verbose --format json
 
 ## 🩺 Which tracker is in trouble
 
-`trackers status` shows the health of each tracker, and health decides its
+`trackers status` shows each tracker's health, which decides the
 [exit code](../ERRORS_AND_EXIT_CODES.md). In `json`, each tracker also has its
 torrents by state, its unregistered torrents (`Unreg` in the table), its
 current rates, and `answering`: `false` when no announce got a reply.

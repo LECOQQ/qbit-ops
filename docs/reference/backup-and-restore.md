@@ -52,7 +52,7 @@ out.
 
 ## 🔀 Compare two exports
 
-`backup diff BASELINE TARGET` works offline, on two export files.
+`backup diff BASELINE TARGET` works offline.
 
 | Compared | Not compared |
 | --- | --- |

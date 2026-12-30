@@ -47,8 +47,8 @@ so.
 - A change that did not finish (killed, or with no answer from qBittorrent)
   may not have been made. `undo` warns before restoring it.
 - When an undo fails part way, run it again to finish. A change is undone once.
-- After you change the instance's address or user, `undo` refuses its earlier
-  changes.
+- After you change the instance's address, `user@` included, `undo` refuses its
+  earlier changes.
 - [Exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands).
 
 ## 🗂️ The record

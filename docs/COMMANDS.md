@@ -79,7 +79,7 @@ qbit-ops
 | `torrents delete` | remove torrents and free space | [Deleting](reference/deleting-and-space.md) |
 | `torrents category`, `tag`, `throttle` | sort and limit them | [Categories, tags and limits](reference/categories-tags-limits.md) |
 | `torrents add`, `import` | add torrents | [Adding and importing](reference/adding-and-importing.md) |
-| `trackers` | list, change and rotate trackers | [Trackers and passkeys](reference/trackers-and-passkeys.md) |
+| `trackers` | list and change trackers, rotate passkeys | [Trackers and passkeys](reference/trackers-and-passkeys.md) |
 | `explain torrent`, `explain tracker` | say why, with evidence; read only | `--help` |
 | `backup` | export, compare and restore | [Backup and restore](reference/backup-and-restore.md) |
 | `undo` | put a change back | [Undo](reference/undo.md) |
@@ -108,9 +108,9 @@ qbit-ops doctor    # checks what is set
 | `--hashes-from FILE` | a list of hashes |
 | `--all` | every torrent |
 
-A `torrents` change needs one. **A `trackers` change without one covers every
-torrent with the tracker or key you name**, and `backup restore` every torrent
-of the export that is here.
+A `torrents` change needs one, except `add` and `import`. **A `trackers` change
+without one covers every torrent with the tracker or key you name**, and
+`backup restore` every torrent of the export that is here.
 
 ### A list of hashes: `--hashes-from`
 
@@ -174,4 +174,3 @@ qbit-ops backup restore export.json
 **The file holds your passkeys: keep it like a password.** A restore also adds
 your RSS rules, and an enabled rule
 [may start downloading](reference/backup-and-restore.md#rss-may-download).
-See [Backup and restore](reference/backup-and-restore.md).

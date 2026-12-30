@@ -21,8 +21,7 @@ Point your MCP client at `qbit-ops-mcp`. In Claude Desktop's config file:
 }
 ```
 
-It reads the same settings as the CLI: if `qbit-ops status` works, this works.
-It only reads, unless you start it with
+It reads the same settings as the CLI. It only reads, unless you start it with
 [`--allow-changes`](#-changes-off-by-default).
 
 > **Experimental.** Its tools may change from one release to the next.

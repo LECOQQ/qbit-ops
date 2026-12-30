@@ -78,7 +78,8 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - `qbit-ops init` and the TUI form write the password you type, and say when
   the command still wins.
 
-On Windows, a backslash stays as written. Wrap a quoted path in single quotes:
+On Windows, a backslash stays as written. Quote a path with spaces, and wrap the
+whole value in single quotes:
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. A
 program without a drive is not used, and a `.cmd` or `.bat` file is not run
 with `& | < > ^ % ! "` in its path or arguments. This has not been tried on a
