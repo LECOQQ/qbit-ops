@@ -471,6 +471,27 @@ def test_a_refresh_asked_on_the_command_line_comes_first(
     assert [each["refresh_interval"] for each in opened] == [seconds]
 
 
+def test_the_command_opens_on_the_kept_theme_and_keeps_the_next_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    save_tui_preferences(TuiPreferences(theme="nord", refresh_seconds=10))
+    opened: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
+
+    result = CliRunner().invoke(app, ["tui"])
+
+    assert result.exit_code == 0, result.output
+    (settings,) = opened
+    assert settings["theme"] == "nord"
+    assert settings["keep_theme"]("dracula")
+    assert load_tui_preferences() == TuiPreferences(
+        theme="dracula", refresh_seconds=10
+    )
+
+
 async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
     for _ in range(300):
         if reached():
