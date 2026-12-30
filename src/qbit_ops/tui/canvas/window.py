@@ -229,7 +229,8 @@ class Value(NamedTuple):
         frame.write(x, y, self.label, frame.palette.soft)
         room = width - len(self.label) - 2
         text, ink = clipped(self.text, room), self.ink or frame.palette.text
-        if text[:1].isdigit() and len(text) < 12:
+        number = text.removeprefix("≥ ")
+        if number[:1].isdigit() and len(number) < 12:
             figure(frame, x + width, y, text, ink)
         else:
             frame.write_right(x + width, y, text, ink)

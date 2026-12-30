@@ -560,6 +560,38 @@ def test_the_totals_of_statistics_are_short_of_an_instance_not_read(
     assert re.search(r"Downloaded +≥ 931\.3 GiB", said)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (144, 44)])
+@pytest.mark.parametrize(
+    ("keys", "name", "said"),
+    [
+        (("o", "o"), "Free Space", "≥ 931.3 GiB"),
+        (("i",), "Uploaded", "≥ 2.7 TiB"),
+    ],
+)
+def test_the_unit_of_a_sum_short_of_an_instance_steps_back(
+    keys: tuple[str, ...], name: str, said: str, size: tuple[int, int]
+) -> None:
+    both = _partly_known() if name == "Free Space" else _Together()
+    if name == "Uploaded":
+        both.controllers["attic"].state.instance_stats = None
+
+    both.press(*keys)
+    frame = both.shell.draw(*size)
+    row, line = next(
+        (row, line)
+        for row, line in enumerate(frame.text().splitlines())
+        if re.search(f"{name} +{said}", line)
+    )
+    at = line.index(said)
+    sign, number, unit = (
+        frame.rows[row][at + said.index(part)].ink
+        for part in ("≥", said.split()[1], said.split()[2])
+    )
+
+    assert sign == number != unit
+    assert unit == frame.palette.faint
+
+
 def _partly_known() -> _Together:
     """`attic` gives neither its free space, a size nor what it wasted."""
     return _Together(
