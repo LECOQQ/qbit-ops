@@ -12,6 +12,11 @@ qbit-ops undo --no-dry-run        # put it back, after a confirmation
 qbit-ops undo 3f9c1a2b            # preview a change by its ID
 ```
 
+![Four steps in a row: filter, preview, apply, undo. Nothing changes during the first two. Undo puts back category, tags, limits, trackers and pause. It cannot put back a deletion or a new passkey.](../assets/change-flow.svg)
+
+A change is a preview until `--no-dry-run`, and a riskier one then asks you to
+confirm. Undo puts most changes back, but not all: the table below says which.
+
 Every change applied by the CLI, the TUI or the MCP server is recorded.
 Changes made with another client are not, and neither is a reannounce.
 

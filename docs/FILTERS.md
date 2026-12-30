@@ -29,6 +29,10 @@ qbit-ops torrents list --category linux --inactive-for 90d \
   --ratio-min 2 --exclude-tag keep                            # 2
 ```
 
+![Twelve torrents in all. --category linux keeps 7 of them. Adding --inactive-for 90d leaves 5, then --ratio-min 2 leaves 3, and --exclude-tag keep leaves 2.](assets/filters-flow.svg)
+
+Each new filter narrows what the ones before it kept.
+
 Then give the same filters to the command that acts:
 
 ```bash
