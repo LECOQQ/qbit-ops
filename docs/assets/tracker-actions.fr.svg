@@ -1,62 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 424" width="420" height="495" role="img" aria-labelledby="title desc">
-  <title id="title">Remplacer, ajouter à côté ou retirer un tracker : ce que garde chaque torrent</title>
-  <desc id="desc">Un torrent a old.example et other.example. trackers replace laisse new.example et other.example. trackers add-if-present laisse old.example, new.example et other.example. trackers remove laisse other.example. Les trois commencent par un aperçu.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 334" width="460" height="427" role="img" aria-labelledby="title desc">
+  <title id="title">Ce que font les trois commandes de tracker</title>
+  <desc id="desc">Avant, un torrent a deux trackers : « vieux » et « autre ». replace retire « vieux » et ajoute « neuf ». add-if-present ajoute « neuf » et garde « vieux ». remove retire « vieux ». « autre » reste dans les trois cas.</desc>
   <style>
     .bg { fill: #f9f5ee; stroke: #dcd5ca; }
-    .box { fill: #f0eae1; stroke: #dcd5ca; }
-    .chip { fill: #f9f5ee; stroke: #dcd5ca; }
-    .old { fill: none; stroke: #635951; stroke-dasharray: 3 3; }
-    .new { fill: #f9f5ee; stroke: #27713d; stroke-width: 1.5; }
-    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; }
-    .title { font-size: 15px; font-weight: 600; }
-    .note { font-size: 13px; fill: #635951; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11.5px; }
-    .cmd { font-size: 13px; font-weight: 600; }
-    .soft { fill: #635951; }
-    .ok { fill: #27713d; font-weight: 600; }
+    .box { fill: #f0eae1; stroke: #cfc6b9; }
+    .pick { fill: #f0eae1; stroke: #a04a04; stroke-width: 2; }
+    .keep { fill: #f0eae1; stroke: #27713d; stroke-width: 2; }
+    .gone { fill: none; stroke: #8a7f75; stroke-width: 1.5; stroke-dasharray: 4 4; }
+    .ln { fill: none; stroke: #635951; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .lk { stroke: #27713d; }
+    .lg { stroke: #a39a90; stroke-dasharray: 3 5; }
+    .ic { fill: none; stroke: #27221d; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .ig { stroke: #8a7f75; }
+    .fo { fill: #a04a04; }
+    .fv { fill: #27713d; }
+    text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #27221d; font-size: 15px; font-weight: 600; }
+    .s { font-size: 13px; font-weight: 400; fill: #635951; }
+    .m { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 13px; }
+    .x { fill: #8a7f75; text-decoration: line-through; }
+    .lo { stroke: #a04a04; }
+    .sg { fill: none; stroke: #f9f5ee; stroke-width: 2; stroke-linecap: round; }
     @media (prefers-color-scheme: dark) {
       .bg { fill: #1b1815; stroke: #3b3530; }
-      .box { fill: #25211d; stroke: #3b3530; }
-      .chip { fill: #1b1815; stroke: #3b3530; }
-      .old { stroke: #b2aba3; }
-      .new { fill: #1b1815; stroke: #79d28d; }
+      .box { fill: #25211d; stroke: #4a433d; }
+      .pick { fill: #25211d; stroke: #faa24b; }
+      .keep { fill: #25211d; stroke: #79d28d; }
+      .gone { stroke: #8b8279; }
+      .ln { stroke: #b2aba3; }
+      .lk { stroke: #79d28d; }
+      .lg { stroke: #6d655e; }
+      .ic { stroke: #f0ece5; }
+      .ig { stroke: #8b8279; }
+      .fo { fill: #faa24b; }
+      .fv { fill: #79d28d; }
       text { fill: #f0ece5; }
-      .note, .soft { fill: #b2aba3; }
-      .ok { fill: #79d28d; }
+      .s { fill: #b2aba3; }
+      .x { fill: #8b8279; }
+      .lo { stroke: #faa24b; }
+      .sg { stroke: #1b1815; }
     }
   </style>
-  <rect class="bg" x=".5" y=".5" width="359" height="423" rx="14"/>
+  <rect x="0.5" y="0.5" width="359" height="333" rx="14" class="bg"/>
 
-  <text class="title" x="16" y="27">Un torrent resté à l'ancienne adresse</text>
-  <rect class="old" x="16.5" y="39.5" width="92" height="24" rx="6"/>
-  <text class="mono soft" x="62" y="56" text-anchor="middle">old.example</text>
-  <rect class="chip" x="114.5" y="39.5" width="106" height="24" rx="6"/>
-  <text class="mono" x="167" y="56" text-anchor="middle">other.example</text>
-  <text class="note" x="16" y="92">Trois commandes, trois destins&#160;:</text>
+  <rect x="10" y="10" width="166" height="153" rx="10" class="box"/>
+  <text x="24" y="35" class="s">Avant</text>
+  <path d="M43 100q8 0 8 8v22q0 8 8 8" class="ln"/>
+  <rect x="61" y="123" width="102" height="30" rx="15" class="bg"/>
+  <path d="M80 139v9m-4 0h8M76 134a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M72 131a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M80 137.5v.1" class="ic"/>
+  <text x="97" y="143" class="s">autre</text>
+  <path d="M43 100q8 0 8 -8v-22q0 -8 8 -8" class="ln lo"/>
+  <rect x="61" y="47" width="102" height="30" rx="15" class="pick"/>
+  <path d="M80 63v9m-4 0h8M76 58a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M72 55a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M80 61.5v.1" class="ic"/>
+  <text x="97" y="67">vieux</text>
+  <path d="M18 110v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
 
-  <rect class="box" x="16.5" y="104.5" width="327" height="86" rx="10"/>
-  <text class="mono cmd" x="28" y="126">trackers replace</text>
-  <text class="note" x="28" y="145">la nouvelle prend la place de l'ancienne</text>
-  <rect class="new" x="28.5" y="154.5" width="92" height="24" rx="6"/>
-  <text class="mono ok" x="74" y="171" text-anchor="middle">new.example</text>
-  <rect class="chip" x="126.5" y="154.5" width="106" height="24" rx="6"/>
-  <text class="mono" x="179" y="171" text-anchor="middle">other.example</text>
+  <rect x="184" y="10" width="166" height="153" rx="10" class="box"/>
+  <text x="198" y="35" class="m">replace</text>
+  <path d="M217 100q8 0 8 8v22q0 8 8 8" class="ln"/>
+  <rect x="235" y="123" width="102" height="30" rx="15" class="bg"/>
+  <path d="M254 139v9m-4 0h8M250 134a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M246 131a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M254 137.5v.1" class="ic"/>
+  <text x="271" y="143" class="s">autre</text>
+  <path d="M217 100q8 0 8 -8v-22q0 -8 8 -8" class="ln lg"/>
+  <rect x="235" y="47" width="102" height="30" rx="15" class="gone"/>
+  <path d="M254 63v9m-4 0h8M250 58a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M246 55a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M254 61.5v.1" class="ic ig"/>
+  <text x="271" y="67" class="x">vieux</text>
+  <circle cx="336" cy="62" r="9" class="fo"/>
+  <path d="M332.5 58.5l7 7m0-7-7 7" class="sg"/>
+  <path d="M217 100h16" class="ln lk"/>
+  <rect x="235" y="85" width="102" height="30" rx="15" class="keep"/>
+  <path d="M254 101v9m-4 0h8M250 96a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M246 93a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M254 99.5v.1" class="ic"/>
+  <text x="271" y="105">neuf</text>
+  <circle cx="336" cy="100" r="9" class="fv"/>
+  <path d="M332 100h8m-4-4v8" class="sg"/>
+  <path d="M192 110v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
 
-  <rect class="box" x="16.5" y="200.5" width="327" height="86" rx="10"/>
-  <text class="mono cmd" x="28" y="222">trackers add-if-present</text>
-  <text class="note" x="28" y="241">la nouvelle s'installe à ses côtés</text>
-  <rect class="old" x="28.5" y="250.5" width="92" height="24" rx="6"/>
-  <text class="mono soft" x="74" y="267" text-anchor="middle">old.example</text>
-  <rect class="new" x="126.5" y="250.5" width="92" height="24" rx="6"/>
-  <text class="mono ok" x="172" y="267" text-anchor="middle">new.example</text>
-  <rect class="chip" x="224.5" y="250.5" width="106" height="24" rx="6"/>
-  <text class="mono" x="277" y="267" text-anchor="middle">other.example</text>
+  <rect x="10" y="171" width="166" height="153" rx="10" class="box"/>
+  <text x="24" y="196" class="m">add-if-present</text>
+  <path d="M43 261q8 0 8 8v22q0 8 8 8" class="ln"/>
+  <rect x="61" y="284" width="102" height="30" rx="15" class="bg"/>
+  <path d="M80 300v9m-4 0h8M76 295a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M72 292a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M80 298.5v.1" class="ic"/>
+  <text x="97" y="304" class="s">autre</text>
+  <path d="M43 261q8 0 8 -8v-22q0 -8 8 -8" class="ln lo"/>
+  <rect x="61" y="208" width="102" height="30" rx="15" class="pick"/>
+  <path d="M80 224v9m-4 0h8M76 219a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M72 216a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M80 222.5v.1" class="ic"/>
+  <text x="97" y="228">vieux</text>
+  <path d="M43 261h16" class="ln lk"/>
+  <rect x="61" y="246" width="102" height="30" rx="15" class="keep"/>
+  <path d="M80 262v9m-4 0h8M76 257a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M72 254a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M80 260.5v.1" class="ic"/>
+  <text x="97" y="266">neuf</text>
+  <circle cx="162" cy="261" r="9" class="fv"/>
+  <path d="M158 261h8m-4-4v8" class="sg"/>
+  <path d="M18 271v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
 
-  <rect class="box" x="16.5" y="296.5" width="327" height="86" rx="10"/>
-  <text class="mono cmd" x="28" y="318">trackers remove</text>
-  <text class="note" x="28" y="337">l'ancienne s'en va, sans successeur</text>
-  <rect class="chip" x="28.5" y="346.5" width="106" height="24" rx="6"/>
-  <text class="mono" x="81" y="363" text-anchor="middle">other.example</text>
-
-  <text class="note" x="16" y="405">L'aperçu vient d'abord&#160;; --no-dry-run agit.</text>
+  <rect x="184" y="171" width="166" height="153" rx="10" class="box"/>
+  <text x="198" y="196" class="m">remove</text>
+  <path d="M217 261q8 0 8 8v22q0 8 8 8" class="ln"/>
+  <rect x="235" y="284" width="102" height="30" rx="15" class="bg"/>
+  <path d="M254 300v9m-4 0h8M250 295a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M246 292a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M254 298.5v.1" class="ic"/>
+  <text x="271" y="304" class="s">autre</text>
+  <path d="M217 261q8 0 8 -8v-22q0 -8 8 -8" class="ln lg"/>
+  <rect x="235" y="208" width="102" height="30" rx="15" class="gone"/>
+  <path d="M254 224v9m-4 0h8M250 219a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M246 216a11 11 0 0 0 0 14m16-14a11 11 0 0 1 0 14M254 222.5v.1" class="ic ig"/>
+  <text x="271" y="228" class="x">vieux</text>
+  <circle cx="336" cy="223" r="9" class="fo"/>
+  <path d="M332.5 219.5l7 7m0-7-7 7" class="sg"/>
+  <path d="M192 271v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
 </svg>
