@@ -13,12 +13,16 @@ One tool for qBittorrent, two ways in: a **TUI** to watch your library live,
 and a **command line** to script it. Both show exactly what a change to your
 torrents will touch before it touches anything.
 
+<div class="qo-start" markdown>
+
 ```bash
 brew install LECOQQ/qbit-ops/qbit-ops      # Homebrew
 uv tool install "qbit-ops[tui]"            # anywhere with Python 3.12+
 ```
 
 [Install and connect](INSTALL.md){ .md-button }
+
+</div>
 
 <figure class="qo-hero">
   <video class="qo-video" autoplay muted loop playsinline controls preload="metadata" width="1920" height="1290" poster="assets/tui-globe-poster.webp" aria-label="The Overview page of the TUI: a globe turns, the countries of your peers lit, with the upload and download rates and what needs attention.">
@@ -85,8 +89,6 @@ A year of seeding, day by day, and what happened on each.
 Several qBittorrents, one screen. Switch with the letter o.
 
 ///
-
-It opens from 80 columns by 24 lines.
 
 ## Seven themes, one key
 

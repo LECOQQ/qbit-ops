@@ -153,6 +153,7 @@ toggle.name = "Switch to light mode"
 # are all here.
 [project.markdown_extensions]
 attr_list = {}
+md_in_html = {}
 "pymdownx.highlight" = { pygments_lang_class = true }
 "pymdownx.superfences" = {}
 # Tabs whose content is not indented: GitHub shows it, one after the other.
