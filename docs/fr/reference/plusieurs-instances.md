@@ -103,7 +103,8 @@ Quand vous changez quelque chose :
   nommant celles où le changement a été appliqué. Rien n'est retenté.
 - Une erreur de configuration sur une instance, quelle qu'elle soit, arrête tout
   avant le moindre changement.
-- Deux noms avec la même adresse et la même identification sont refusés.
+- Deux noms à la même adresse sont refusés s'ils ont la même identification ou
+  la même clé d'API, ou si l'un utilise une clé et l'autre une identification.
   `localhost` et `127.0.0.1` ne sont pas reconnus comme la même machine : n'en
   donnez qu'un.
 

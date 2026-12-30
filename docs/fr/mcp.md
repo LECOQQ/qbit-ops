@@ -24,8 +24,8 @@ configuration de Claude Desktop :
 }
 ```
 
-Le serveur lit les mêmes réglages que la CLI : si `qbit-ops status` fonctionne,
-il fonctionne aussi. Il ne fait que lire, sauf si vous le démarrez avec
+Le serveur lit les mêmes réglages que la CLI. Il ne fait que lire, sauf si vous
+le démarrez avec
 [`--allow-changes`](#-les-changements-désactivés-par-défaut).
 
 > **Expérimental.** Ses outils peuvent changer d'une version à l'autre.

@@ -19,7 +19,8 @@ désigner.
 | `--hashes-from FILE` | les torrents listés dans un fichier, `-` pour l'entrée standard |
 
 Aucune des trois ne se combine avec un filtre, ni avec les deux autres. Un
-changement `torrents` refuse de s'exécuter sans filtre ni l'une d'elles. **Un
+changement `torrents` refuse de s'exécuter sans filtre ni l'une d'elles, sauf
+`add` et `import`. **Un
 changement `trackers`, lui, ne refuse pas : sans rien de tout cela, il touche
 tous les torrents qui ont le tracker ou la clé que vous nommez.** Toutes les
 commandes n'ont pas les trois : voyez leur `--help`.
@@ -86,8 +87,9 @@ qbit-ops torrents pause --hash 3f2a1b                # agit dessus
 Il affiche 20 résultats (`--limit`) et accepte les [filtres](../filtres.md),
 sauf ceux qui lisent les trackers.
 
-Avec `--format json`, `summary.truncated` signale que `--limit` a coupé la
-liste.
+En `json`, `summary.matched` compte toutes les correspondances,
+`summary.returned` celles qui sont listées, et `summary.truncated` signale que
+`--limit` a coupé la liste.
 
 - Une recherche d'au moins 8 caractères hexadécimaux correspond aussi au début
   d'un hash.

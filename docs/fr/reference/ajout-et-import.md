@@ -32,8 +32,8 @@ Un magnet ou une URL est transmis à qBittorrent tel quel : qbit-ops ne le
 télécharge jamais. Écrivez `magnet:?`, `urn:btih:` et `urn:btmh:` en
 minuscules.
 
-- Chaque source est d'abord vérifiée. Une seule source ou option incorrecte
-  arrête toute la commande, et rien n'est ajouté.
+- Les sources sont vérifiées d'abord : avec une seule source ou option
+  incorrecte, rien n'est ajouté.
 - `--save-path` désactive la gestion automatique des torrents
   (*Automatic Torrent Management*) pour ces torrents.
 - Le résultat dit `added`, `sent` (une URL pas encore téléchargée), `pending`

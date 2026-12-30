@@ -28,9 +28,9 @@ L'aperçu nomme les torrents et finit par la place libérée, par exemple
 
 Une suppression ne peut pas être annulée. La confirmation dit si les données
 sont gardées ou supprimées, et les dix premiers torrents sont nommés avant et
-après (`--verbose` donne le tableau entier, avec les hashes). `delete` demande
-un [filtre](../filtres.md), `--hash`, `--hashes-from` ou `--all` : sans aucun
-d'eux, la commande refuse. **Avec `--tracker`, `--unregistered` juge
+après (`--verbose` donne le tableau entier, avec les hashes). `delete` exige
+un [filtre](../filtres.md), `--hash`, `--hashes-from` ou `--all`.
+**Avec `--tracker`, `--unregistered` juge
 [ce tracker seul](../filtres.md#torrents-non-enregistrés).**
 
 ## 🔗 Les fichiers partagés sont gardés
@@ -56,10 +56,10 @@ Dès que qbit-ops ne peut pas être sûr, il garde les fichiers :
 Les chemins sont comparés sans tenir compte de la casse ni de la façon dont ils
 sont écrits, et deux chemins dont l'un contient l'autre comptent aussi. La
 bibliothèque est relue avant la suppression, et cette relecture ne peut que
-garder davantage. Les torrents qui gardent leurs fichiers sont retirés en premier : si la suppression
-échoue ensuite, l'erreur dit ce qui a été retiré et ce qui n'est pas confirmé
-(en `json` : `status` `incomplete`, `removed_hashes`, `unconfirmed_hashes`).
-Listez de nouveau vos torrents avant de réessayer.
+garder davantage. Les torrents qui gardent leurs fichiers sont retirés en
+premier : si la suppression échoue ensuite, l'erreur dit ce qui a été retiré et
+ce qui n'est pas confirmé (en `json` : `status` `incomplete`, `removed_hashes`,
+`unconfirmed_hashes`). Listez de nouveau vos torrents avant de réessayer.
 
 **Les liens durs, les liens symboliques et deux points de montage d'un même
 dossier ne sont pas détectés.** Une fois un torrent retiré, qbit-ops ne peut
