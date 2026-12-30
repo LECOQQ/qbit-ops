@@ -22,4 +22,8 @@
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
   {% endif %}
+  {#- Sends an old link to a section that moved: only the pages that had one. -#}
+  {% if page and page.url in ["COMMANDS/", "INSTALL/", "MCP/"] %}
+    <script defer src="{{ 'javascripts/moved-anchors.js' | url }}"></script>
+  {% endif %}
 {% endblock %}
