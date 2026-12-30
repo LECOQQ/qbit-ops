@@ -61,7 +61,7 @@ class NotHardlinked:
             for torrent in scan.torrents.values()
         ):
             raise NoFileFoundError(
-                "No file of this qBittorrent was found on this machine."
+                "No file of this qBittorrent was found here."
             )
         unread = 0
         kept = set[str]()

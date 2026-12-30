@@ -231,8 +231,8 @@ def fail_no_file_found(error: NoFileFoundError, after: str = "") -> NoReturn:
     """Report that no file of the library is on this machine, as a
     configuration error. The message shows no path."""
     said = ConfigError(
-        f"{error} Set {path_map_variable()} to say where its folders are "
-        f"here.{after}"
+        f"{error} Set {path_map_variable()} to say where its folders are."
+        f"{after}"
     )
     fail(
         describe_config_error(said),
