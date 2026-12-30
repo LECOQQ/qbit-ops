@@ -143,7 +143,10 @@ def _tracker_rows(
     inks = {"critical": palette.error, "warning": palette.warning}
     plural = "s" if len(detail.trackers) > 1 else ""
     shown = detail.trackers[:_TRACKERS]
-    worst = _worst(shown)
+    worst = _worst(detail.trackers)
+    # A failing tracker past the third takes the third line.
+    if worst and worst["health"] in _SIGNS and worst not in shown:
+        shown = [*shown[:-1], worst]
     for number, tracker in enumerate(shown):
         health = tracker["health"]
         said = spelled(tracker["tracker"])

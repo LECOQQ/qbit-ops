@@ -1796,6 +1796,34 @@ def test_short_of_rows_the_detail_quotes_the_worst_answer(
     assert "Limits" in said and "share its files" in said
 
 
+def test_the_detail_quotes_a_failing_tracker_past_the_third() -> None:
+    client = library_client(torrents=[torrent(1)])
+    client.trackers_by_hash = {
+        torrent(1)["hash"]: [
+            {
+                "url": f"https://{name}.example.org/announce",
+                "status": status,
+                "msg": msg,
+            }
+            for name, status, msg in (
+                ("first", 2, ""),
+                ("second", 2, ""),
+                ("third", 2, ""),
+                ("fourth", 4, "Torrent not registered"),
+            )
+        ]
+    }
+    shell = shell_on(client)
+    shell.press_key("2")
+    shell.press_key("enter")
+
+    said = screen(shell, 120, 36)
+
+    assert "× fourth.example.org" in said
+    assert "“Torrent not registered”" in said
+    assert "and 1 more" in said
+
+
 def test_the_detail_opens_beside_the_list(client: FakeQbitClient) -> None:
     shell = _opened(client)
 
