@@ -1051,7 +1051,8 @@ class DeleteOutcome:
 
     #: The preview as read again.
     fresh: FreshDeletePlans
-    #: It says something else than what was shown: nothing was sent.
+    #: It, or the links of its files, says something else than what was
+    #: shown: nothing was sent.
     differs: bool = False
     #: The plan as applied, `None` while nothing is known to be.
     applied: BulkTorrentActionPlan | None = None
@@ -2645,9 +2646,11 @@ class TuiController:
         shown: FreshDeletePlans,
         choice: DeleteChoice,
         still_wanted: Callable[[], bool] = lambda: True,
+        links_hold: Callable[[], bool] = lambda: True,
     ) -> DeleteOutcome | None:
         """Delete what `shown` says for `choice`, if a new read still says
-        it. Blocking, worker threads only; `None` as `apply_action_plans`.
+        it and `links_hold`, asked last, says the same of the links of its
+        files. Blocking, worker threads only; `None` as `apply_action_plans`.
 
         The one path of the TUI that sends a delete.
         """
@@ -2667,6 +2670,8 @@ class TuiController:
         plan = fresh.plan_for(choice)
         if plan is None or not plan.changes:
             return None
+        if not links_hold():
+            return DeleteOutcome(fresh, differs=True)
         applied: list[BulkTorrentActionPlan] = []
         try:
             with self._remote_operation() as client:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import threading
 import time
@@ -21,6 +22,7 @@ from qbit_core.features.hardlinks import (
 from qbit_core.shared.parsers import format_bytes
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import run_now
+from qbit_ops.tui.canvas.windows import delete
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_library import library_client, screen, torrent, wait
 from tests.test_tui_canvas_actions import _asked_to_delete, _keys, _notes
@@ -241,6 +243,13 @@ def _on_two_instances(
         "home": [_torrent(1, _file(tmp_path / "home", 3000, linked=True))],
         "attic": [_torrent(1, _file(tmp_path / "attic", 2000))],
     }
+    return *_on_both(listed), listed
+
+
+def _on_both(
+    listed: dict[str, list[dict[str, Any]]],
+) -> tuple[_Together, DeleteWindow]:
+    """Delete and Files under the cursor, for everything listed."""
     both = _Together(
         **{name: library_client(torrents=held) for name, held in listed.items()}
     )
@@ -250,7 +259,7 @@ def _on_two_instances(
     _read_through(both)
     window = both.shell.stage.window
     assert isinstance(window, DeleteWindow)
-    return both, window, listed
+    return both, window
 
 
 def test_the_message_of_all_together_gives_the_same_figure(
@@ -525,3 +534,167 @@ def test_the_links_read_are_forgotten_once_files_are_deleted(
 
     assert shell.stage.window is None
     assert (shell.stage.links is None) is forgotten
+
+
+# -- the links are read once more as it is confirmed --------------------------
+
+
+@pytest.mark.parametrize(
+    ("chosen", "erased", "linked", "before", "after"),
+    [
+        ((_KEPT,), "kept.elsewhere", None, None, _KEPT_SIZE),
+        ((_PLAIN,), None, "plain", _PLAIN_SIZE, None),
+        (
+            (_KEPT, _PLAIN),
+            "kept.elsewhere",
+            None,
+            _PLAIN_SIZE,
+            _KEPT_SIZE + _PLAIN_SIZE,
+        ),
+    ],
+    ids=["a link gone", "a link made", "one of two changes"],
+)
+def test_a_figure_which_moved_since_it_was_shown_is_confirmed_again(
+    tmp_path: Path,
+    chosen: tuple[int, ...],
+    erased: str | None,
+    linked: str | None,
+    before: int | None,
+    after: int | None,
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, *chosen)
+    _known(shell, _scan(one=torrents))
+    _says(shell, window, before)
+    if erased:
+        os.remove(tmp_path / erased)
+    if linked:
+        os.link(tmp_path / linked, tmp_path / f"{linked}.added")
+    # What the confirmation read is shown as it is, without another read.
+    shell.stage.recount = _Scan(held=True)
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    assert shell.stage.window is window
+    assert [line.warns for line in window.change.report] == [True]
+    assert _UNREAD not in screen(shell)
+    _says(shell, window, after)
+    # Nothing is left chosen: it is confirmed anew.
+    assert window.cursor is None
+
+    _keys(shell, "down", "down", "enter")
+
+    sent = [(sorted(hashes), files) for hashes, files in client.deleted_hashes]
+    held = [torrents[number - 1]["hash"] for number in chosen]
+    assert sent == [(sorted(held), True)]
+
+
+@pytest.mark.parametrize("why", ["a file gone", "a read which fails"])
+def test_links_not_read_at_the_confirmation_are_said_and_the_next_sends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, why: str
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, _KEPT)
+    _known(shell, _scan(one=torrents))
+    _says(shell, window, None)
+    if why == "a file gone":
+        os.remove(tmp_path / "kept")
+    else:
+        # Every other read fails: one which works may be followed by one
+        # which does not.
+        reads = itertools.count()
+        read = delete.reread_links
+        monkeypatch.setattr(
+            delete,
+            "reread_links",
+            lambda *args: read(*args) if next(reads) % 2 else None,
+        )
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    assert shell.stage.window is window
+    assert _UNREAD in screen(shell)
+    _says(shell, window, _KEPT_SIZE)
+
+    # The page reads the files anew: this question counts no link any more.
+    _known(shell, _scan(one=torrents))
+    assert _UNREAD in screen(shell)
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == [([torrents[0]["hash"]], True)]
+
+
+def test_torrents_alone_are_deleted_whatever_the_links_became(
+    tmp_path: Path,
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    client = library_client(torrents=torrents)
+    shell, _ = _asked_to_delete(client, _KEPT)
+    _known(shell, _scan(one=torrents))
+    os.remove(tmp_path / "kept.elsewhere")
+
+    _keys(shell, "down", "enter")
+
+    assert client.deleted_hashes == [([torrents[0]["hash"]], False)]
+
+
+def test_all_together_confirms_again_a_figure_which_moved(
+    tmp_path: Path,
+) -> None:
+    both, window, listed = _on_two_instances(tmp_path)
+    both.shell.stage.links = _scan(**listed)
+    _read_through(both)
+    _says(both.shell, window, 2000)
+    os.remove(tmp_path / "home.elsewhere")
+
+    both.press("enter")
+    wait(both.shell, 0.5)
+
+    assert [c.deleted_hashes for c in both.clients.values()] == [[], []]
+    assert both.shell.stage.window is window
+    _read_through(both)
+    _says(both.shell, window, 5000)
+
+    both.press("down", "down")
+    _read_through(both)
+    both.press("enter")
+    wait(both.shell, 0.5)
+
+    assert [len(c.deleted_hashes) for c in both.clients.values()] == [1, 1]
+
+
+def test_all_together_reads_once_before_any_instance_is_sent(
+    tmp_path: Path,
+) -> None:
+    """Two instances hold one file under two names: what the first removes
+    changes the links of the second."""
+    os.link(_file(tmp_path / "home", 3000), tmp_path / "attic")
+    listed = {
+        name: [_torrent(1, tmp_path / name)] for name in ("home", "attic")
+    }
+    both, window = _on_both(listed)
+    both.shell.stage.links = _scan(**listed)
+    _read_through(both)
+    _says(both.shell, window, 3000)
+    for name, client in both.clients.items():
+
+        def removes(
+            *args: Any,
+            path: Path = tmp_path / name,
+            send: Any = client.torrents_delete,
+            **kwargs: Any,
+        ) -> Any:
+            os.remove(path)
+            return send(*args, **kwargs)
+
+        client.torrents_delete = removes  # type: ignore[method-assign]
+
+    both.press("enter")
+    wait(both.shell, 0.5)
+
+    assert [len(c.deleted_hashes) for c in both.clients.values()] == [1, 1]

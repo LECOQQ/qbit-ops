@@ -73,13 +73,41 @@ def _listed(total: int, room: int) -> int:
     return max(1, room - 1)
 
 
+class _LinkCheck:
+    """The links read once more as a delete is confirmed: once, before the
+    first instance is sent anything, for what one removes changes the links
+    of the next."""
+
+    def __init__(
+        self,
+        read: Callable[[], HardlinkScan | None],
+        stands: Callable[[HardlinkScan], bool],
+    ) -> None:
+        self._read, self._stands = read, stands
+        #: `None` until asked.
+        self.passed: bool | None = None
+        self.found: HardlinkScan | None = None
+
+    def __call__(self) -> bool:
+        if self.passed is None:
+            self.found = self._read()
+            self.passed = self.found is not None and self._stands(self.found)
+        return self.passed
+
+
 class _Unlinking:
     """A delete of files makes what was read of the links untrue: it is
     dropped as the delete leaves, and read again once the delete is over."""
 
     _stage: Stage
     _choice: DeleteChoice
+    _asking: DeleteWindow
     _unlinking = False
+    #: What holds the delete to the figure shown, when links lowered it.
+    _check: _LinkCheck | None = None
+
+    def _links_hold(self) -> bool:
+        return self._check is None or self._check()
 
     def _leaving(self) -> None:
         self._unlinking = self._choice != "torrents"
@@ -87,9 +115,18 @@ class _Unlinking:
             self._stage.forget_links()
 
     def _files_gone(self) -> None:
-        if self._unlinking:
-            self._unlinking = False
-            self._stage.read_links()
+        if not self._unlinking:
+            return
+        self._unlinking = False
+        check = self._check
+        if check is not None and check.passed is False:
+            # The check stopped it: nothing was sent.
+            if check.found is not None:
+                self._stage.keep_links(check.found)
+                self._asking.show_reread(check.found)
+                return
+            self._asking.lose_links()
+        self._stage.read_links()
 
 
 class Deletion(_Unlinking, Sending[str, FreshDeletePlans, DeleteOutcome]):
@@ -121,6 +158,7 @@ class Deletion(_Unlinking, Sending[str, FreshDeletePlans, DeleteOutcome]):
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
             self._choice, self._counted = choice, self._asking._links()
+            self._check = self._asking._link_check(choice)
             self.confirm()
             # The request could not start: nothing left.
             if not self.sending:
@@ -144,7 +182,9 @@ class Deletion(_Unlinking, Sending[str, FreshDeletePlans, DeleteOutcome]):
         self, shown: FreshDeletePlans, asked: tuple[str, ...]
     ) -> Callable[[], DeleteOutcome | None]:
         controller, choice = self._stage.controller, self._choice
-        return lambda: controller.apply_delete_plan(shown, choice, self._wanted)
+        return lambda: controller.apply_delete_plan(
+            shown, choice, self._wanted, self._links_hold
+        )
 
     def _sent(self, outcome: DeleteOutcome, instance: str) -> None:
         sent_to = f" on {instance}" if self.lost and instance else ""
@@ -194,6 +234,7 @@ class GroupedDeletion(
     def send(self, choice: DeleteChoice) -> None:
         if not self.sending:
             self._choice, self._counted = choice, self._asking._links()
+            self._check = self._asking._link_check(choice)
             self.confirm()
             if not self.sending:
                 self._files_gone()
@@ -227,7 +268,9 @@ class GroupedDeletion(
         # Where nothing is shared, deleting the files deletes all of them.
         if choice == "shared" and part.fresh.shared_too is None:
             choice = "files"
-        return controller.apply_delete_plan(part.fresh, choice, self._wanted)
+        return controller.apply_delete_plan(
+            part.fresh, choice, self._wanted, self._links_hold
+        )
 
     def _sent(
         self,
@@ -420,6 +463,29 @@ def _gone(
             yield instance, change.hash.lower()
 
 
+def _report(
+    shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
+    shared: bool,
+) -> DeleteFilesReport:
+    """What deleting the files of `shown` removes and keeps, over its
+    instances; with `shared`, shared files go too."""
+    reports = []
+    for one in _previews(shown):
+        plan = (one.shared_too if shared else None) or one.with_files
+        if plan.files:
+            reports.append(plan.files)
+    return _summed(reports)
+
+
+def _only_a_floor(
+    scan: HardlinkScan,
+    shown: FreshDeletePlans | Parts[str, FreshDeletePlans] | None,
+) -> bool:
+    return any(
+        scan.only_a_floor(_removed(shown, shared)) for shared in (False, True)
+    )
+
+
 def _past(
     report: DeleteFilesReport,
     scan: HardlinkScan | None,
@@ -510,6 +576,9 @@ class DeleteWindow(Window):
         self._asked_links: tuple[HardlinkScan, tuple[str, ...]] | None = None
         self._reread: HardlinkScan | None = None
         self._answered = False
+        #: Set once they could not be read as a delete was confirmed: the
+        #: figures then count no link, and the next confirmation sends.
+        self._links_failed = False
         #: What was last judged to hold only a floor, and the verdict.
         self._judged: tuple[object, ...] = (None, None)
         self._floor = False
@@ -551,7 +620,7 @@ class DeleteWindow(Window):
     def _covering(self) -> HardlinkScan | None:
         """What was read of the links, once every torrent chosen is in it."""
         scan = self.stage.links
-        if scan is None:
+        if scan is None or self._links_failed:
             return None
         for name in self.target.keys:
             instance, torrent_hash = together.split(name)
@@ -574,6 +643,18 @@ class DeleteWindow(Window):
         scan = self._covering()
         if scan is None or self._asked_of(scan):
             return
+        asked = scan, self.target.keys
+        self._asked_links, self._reread, self._answered = asked, None, False
+        if not self.stage.recount(
+            self._rereader(scan), partial(self._take_links, asked)
+        ):
+            self._asked_links = None
+
+    def _rereader(
+        self, scan: HardlinkScan
+    ) -> Callable[[], HardlinkScan | None]:
+        """What reads the links of the torrents chosen again, off the thread
+        which draws."""
         members = (
             [member for member, _ in self.target.shares()]
             if self.target.owners
@@ -582,14 +663,37 @@ class DeleteWindow(Window):
         listed = {
             member.name: member.controller.listed_torrents for member in members
         }
-        asked = scan, self.target.keys
-        self._asked_links, self._reread, self._answered = asked, None, False
         chosen = [together.split(name) for name in self.target.keys]
-        if not self.stage.recount(
-            partial(reread_links, scan.since_moved(listed), chosen),
-            partial(self._take_links, asked),
-        ):
-            self._asked_links = None
+        return partial(reread_links, scan.since_moved(listed), chosen)
+
+    def _link_check(self, choice: DeleteChoice) -> _LinkCheck | None:
+        """What holds `choice` to the figure shown, when the links read
+        lowered it or could have: `None` when no link is counted."""
+        counted, shown = self._links(), self.change.shown
+        if choice == "torrents" or counted is None:
+            return None
+        shared = choice == "shared"
+        report = _report(shown, shared)
+        gone = list(_removed(shown, shared))
+        announced = _past(report, counted, gone).freed_bytes
+
+        def stands(found: HardlinkScan) -> bool:
+            return (
+                not _only_a_floor(found, shown)
+                and _past(report, found, gone).freed_bytes == announced
+            )
+
+        return _LinkCheck(self._rereader(counted), stands)
+
+    def show_reread(self, scan: HardlinkScan) -> None:
+        """Show what a delete which sent nothing has just read, without
+        reading it again."""
+        self._asked_links = scan, self.target.keys
+        self._reread, self._answered = scan, True
+
+    def lose_links(self) -> None:
+        """Count no link for this question any more."""
+        self._links_failed = True
 
     def _take_links(
         self,
@@ -620,10 +724,7 @@ class DeleteWindow(Window):
         judged = fresh, shown
         if not all(map(is_, judged, self._judged)):
             self._judged = judged
-            self._floor = any(
-                fresh.only_a_floor(_removed(shown, shared))
-                for shared in (False, True)
-            )
+            self._floor = _only_a_floor(fresh, shown)
         return None if self._floor else fresh
 
     def _past_links(
@@ -642,19 +743,11 @@ class DeleteWindow(Window):
         offered: list[tuple[DeleteChoice, str, str]] = [
             ("torrents", f"Delete {kind} Only", "The files stay on disk")
         ]
-        report = _summed(
-            [one.with_files.files for one in read if one.with_files.files]
-        )
+        report = _report(self.change.shown, False)
         files = _frees_keeping(self._past_links(report))
         offered.append(("files", f"Delete {kind} and Files", files))
         if any(one.shared_too for one in read):
-            everything = _summed(
-                [
-                    plan.files
-                    for one in read
-                    if (plan := one.shared_too or one.with_files).files
-                ]
-            )
+            everything = _report(self.change.shown, True)
             offered.append(
                 (
                     "shared",
