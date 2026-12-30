@@ -167,9 +167,9 @@ AIM_WORKER_GROUP = "qbit-aim"
 PREFERENCES_WORKER_GROUP = "qbit-preferences"
 
 # Trailing debounce for search-as-you-type: `set_search` costs ~120 ms
-# at 5,000 torrents on the UI thread (see `scripts/profile_tui_table.py`),
-# long enough to stall the keystroke just typed. 150 ms coalesces a
-# typed word into one recompute instead of one per character.
+# at 5,000 torrents on the UI thread, long enough to stall the keystroke
+# just typed. 150 ms coalesces a typed word into one recompute instead of
+# one per character.
 SEARCH_DEBOUNCE_SECONDS = 0.15
 
 
@@ -813,7 +813,6 @@ class QbitOpsTuiApp(SafeTraceApp):
         independently, so a resize or a search keystroke only pays for
         what actually changed -- an unwatched torrent is never
         reformatted, and an unchanged cell is never re-written.
-        Re-measure with `scripts/profile_tui_table.py`.
         """
         table = self.query_one("#torrents", DataTable)
         state = self.controller.state

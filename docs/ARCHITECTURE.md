@@ -196,9 +196,6 @@ qbit-ops' orange rather than Textual's blue. `formatting.py` reads
 those colours; it defines none. Changing the brand colour is one edit
 in `theme.py`.
 
-`scripts/tui_wireframe.py --inventory` measures the result -- see
-[Development](DEVELOPMENT.md).
-
 ### 🌍 The TUI
 
 `qbit-ops tui` opens `qbit_ops/tui/canvas/`, an interface drawn cell by
