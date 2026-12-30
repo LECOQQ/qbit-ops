@@ -296,7 +296,7 @@ vulns: ## qa: Scan the lockfiles for known vulnerabilities with osv-scanner (nee
 sast: ## qa: Scan the code with Semgrep CE (SAST_ENGINE=opengrep for Opengrep; SAST_STRICT=1 fails on findings; needs uv and the network once)
 	@scripts/sast.sh
 
-check-translation: ## qa: Verify README.fr.md names the README.md it translates
+check-translation: ## qa: Verify the French files name the English versions they translate
 	@python3 scripts/check_readme_translation.py
 
 # Zensical runs on its own, like Copier above: nothing in src/ or in the tests
