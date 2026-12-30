@@ -1090,6 +1090,24 @@ def test_a_category_to_create_is_listed_only_when_there_is_one(
     assert _value(both.shell, "Categories Filled In") != ""
 
 
+def test_a_restore_writes_nothing_more_after_an_internal_error(
+    home_folder: Path,
+) -> None:
+    both = _restoring(_backup_file(home_folder))
+    client = both.clients["attic"]
+    create = client.torrents_create_category
+
+    def stopped(**kwargs: Any) -> Any:
+        both.controllers["attic"].state.connection = ConnectionState.HALTED
+        return create(**kwargs)
+
+    client.torrents_create_category = stopped  # type: ignore[method-assign]
+
+    both.shell.press_key("enter")
+
+    assert _writes(client) == ["torrents_create_category"]
+
+
 @pytest.mark.parametrize("way", ["a failure", "a stop"])
 def test_a_category_created_is_not_nothing_changed(
     home_folder: Path, way: str

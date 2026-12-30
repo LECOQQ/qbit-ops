@@ -3667,3 +3667,70 @@ async def test_a_torrent_change_is_recorded_under_the_instance_it_is_sent_to(
         await _until(pilot, lambda: bool(read_journal()))
 
     assert [entry.name for entry in read_journal()] == ["nas"]
+
+
+# -- after an internal error ---------------------------------------------------
+
+#: The start of the refusal: a window wraps the rest.
+_STOPPED = "The TUI stopped"
+
+
+def _defect(result: object) -> None:
+    raise RuntimeError("a defect")
+
+
+async def test_an_internal_error_on_one_instance_stops_what_others_send(
+    listed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, nas = library_client(), _other_library()
+    app = _app(home, nas, refresh_interval=0.05)
+    async with app.run_test(size=SIZE) as pilot:
+        await _ready(app, pilot)
+        await _switch_to_nas(app, pilot)
+        await pilot.press("2")
+        await _until(pilot, lambda: "example-8.iso" in _screen(app))
+        await pilot.press("o", "up", "enter")
+        assert app.instance == "home"
+        monkeypatch.setattr(app.controller, "apply_refresh_success", _defect)
+        await _until(pilot, lambda: "Restart qbit-ops." in _screen(app))
+        await _switch_to_nas(app, pilot)
+        await _about_to_send(app, pilot, "pause")
+        nas.calls.clear()
+
+        async def answered() -> None:
+            # `enter` is ignored until the window has been read.
+            while not (_STOPPED in _screen(app) or _mutations(nas)):
+                await pilot.press("enter")
+                await pilot.pause(0.05)
+
+        await asyncio.wait_for(answered(), 60)
+
+        assert _mutations(nas) == []
+
+
+async def test_no_connection_is_tried_after_an_internal_error(
+    target: Path, server: _FakeQbit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
+    _saved_home(target, _address(server))
+    app = _saving_app([], _other_library())
+    monkeypatch.setattr(app.controller, "apply_refresh_success", _defect)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: app.instances.value is not None)
+        await _until(pilot, lambda: "Restart qbit-ops." in _screen(app))
+        await pilot.press("2", "o", "+")
+        app.canvas.post_message(events.Paste(_address(server)))
+        await pilot.press("down", "a", "t", "t", "i", "c")
+        await pilot.press("down", "down", "down")
+        app.canvas.post_message(events.Paste(PASSWORD))
+        await pilot.pause()
+
+        await pilot.press("enter")
+
+        await _until(
+            pilot,
+            lambda: _STOPPED in _screen(app) or app.instance == "attic",
+        )
+        assert _STOPPED in _screen(app)
+    assert _LOGIN not in server.requests
+    assert "attic" not in target.read_text()
