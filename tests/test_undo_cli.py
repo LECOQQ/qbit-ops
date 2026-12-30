@@ -790,6 +790,26 @@ def test_an_entry_which_cannot_be_read_back_is_not_marked(
     assert entry_of(journal).undone_at is None
 
 
+def test_an_entry_none_of_whose_values_is_read_back_is_not_marked(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changes_store, "MAX_ENTRY_BYTES", 500)
+    configure_qbit_backend(
+        client=live(*(torrent(f"{n:040d}") for n in range(20)))
+    )
+    run(runner, "torrents", "pause", "--all", *APPLY[:1])
+    applied = entry_of(journal)
+    assert applied.state == "applied" and applied.record is not None
+    assert not applied.record.torrents
+
+    runner.invoke(app, ["undo", *APPLY[:1]])
+
+    assert entry_of(journal).undone_at is None
+
+
 THIRD_TRACKER = "https://third.example.com/announce"
 MUTATORS = {
     "torrents_pause",
