@@ -132,18 +132,23 @@ class _Columns:
             ratio_end=width - 2,
         )
 
-    def lending_to_names(self, trackers: Sequence[Tracker]) -> _Columns:
+    def lending_to_names(
+        self, trackers: Sequence[Tracker], *, arrowed: bool
+    ) -> _Columns:
         """State starts further right while a name lacks cells it leaves
-        free. No other column moves."""
+        free. No other column moves. `arrowed` says that an arrow stands
+        before the Torrents title, which then starts two cells sooner."""
         counts = max(
             width_of(counted(one.figures.torrent_count)) for one in trackers
         )
-        # What is said stops two cells short of the counts, and the State
-        # title one cell short of the Torrents one, sorting arrows included.
-        room = self.torrents_end - counts - 2 - self.state
-        titled = self.torrents_end - len("↓ Torrents") - 1 - _STATE_TITLE
-        lent = _lent_to_names(trackers, self.state - 5, room)
-        return replace(self, state=self.state + min(lent, titled - self.state))
+        title = self.torrents_end - len("Torrents") - (2 if arrowed else 0)
+        # What is said goes one cell under that title at most, and stops two
+        # cells short of the counts.
+        end = min(title + 1, self.torrents_end - counts - 2)
+        lent = _lent_to_names(trackers, self.state - 5, end - self.state)
+        # The State title stops one cell short of the Torrents one.
+        titled = title - 1 - _STATE_TITLE - self.state
+        return replace(self, state=self.state + min(lent, titled))
 
 
 class _Scale:
@@ -423,7 +428,10 @@ class TrackersPage(Page):
             return []
         if self._small:
             return self._draw_small(frame)
-        columns = _Columns.of(frame.width).lending_to_names(self._all)
+        arrowed = self.order.field == "torrents"
+        columns = _Columns.of(frame.width).lending_to_names(
+            self._all, arrowed=arrowed
+        )
         listing = self._listing
         rows = max(1, min(len(self._all), frame.height - 27))
         step = 2 if 2 * len(self._all) <= frame.height - 32 else 1

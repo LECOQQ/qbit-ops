@@ -2303,13 +2303,21 @@ def test_short_tracker_names_leave_the_state_where_it_was(
     assert lines[4].index("State") == state
 
 
-@pytest.mark.parametrize(("width", "height"), [(120, 36), (160, 45)])
+_TOO_LONG = f"https://{'very-long-tracker-name-' * 3}.example/announce"
+
+
 @pytest.mark.parametrize(
-    ("answer", "torrents", "said"),
+    ("width", "height", "answer", "torrents", "said"),
     [
-        (_WORKING, 1, "Working  +1 "),
-        (_REFUSED, 2, "2 unregistered  +2 "),
-        (_REFUSED, 500, "500 unregistered  +500 "),
+        (width, height, answer, torrents, said)
+        for width, height in [(80, 24), (120, 36), (160, 45)]
+        for answer, torrents, said in [
+            (_WORKING, 1, "Working"),
+            (_REFUSED, 2, "2 unregistered"),
+            (_REFUSED, 500, "500 unregistered"),
+        ]
+        # The small State column cuts the longest words whatever the name.
+        if width > 80 or torrents < 500
     ],
 )
 def test_a_name_longer_than_the_room_leaves_state_and_counts_whole(
@@ -2319,12 +2327,43 @@ def test_a_name_longer_than_the_room_leaves_state_and_counts_whole(
     torrents: int,
     said: str,
 ) -> None:
-    host = f"{'very-long-tracker-name-' * 3}.example"
-    url = f"https://{host}/announce"
-    shell = shell_with(client_of(((url, answer),) * torrents))
+    shell = shell_with(client_of(((_TOO_LONG, answer),) * torrents))
 
     lines = screen(shell, width, height).splitlines()
 
     assert re.search(r"Name +State ↓ +Torrents", lines[4])
     row = next(line for line in lines if "very-long" in line)
-    assert re.search(f"…  .*{said}", row)
+    assert re.search(f"…  .*{said}  +{torrents} ", row)
+    # One cell under the Torrents title at most.
+    assert row.index(said) + len(said) <= lines[4].index("Torrents") + 1
+
+
+@pytest.mark.parametrize(("width", "height"), [(80, 24), (120, 36), (160, 45)])
+def test_the_arrow_of_a_sort_by_torrents_counts_as_its_title(
+    width: int, height: int
+) -> None:
+    shell = shell_with(client_of(((_TOO_LONG, _REFUSED),) * 2))
+    screen(shell, width, height)
+    shell.press_key("right")
+
+    lines = screen(shell, width, height).splitlines()
+
+    title = re.search(r"↓ Torrents|Torrents ↓", lines[4])
+    assert title is not None
+    row = next(line for line in lines if "very-long" in line)
+    said = "2 unregistered"
+    assert re.search(f"…  .*{said}  +2 ", row)
+    assert row.index(said) + len(said) <= title.start() + 1
+
+
+def test_ten_thousand_torrents_keep_two_cells_after_the_state() -> None:
+    # A count of six cells, on a server that lists trackers with torrents.
+    library = ((_TOO_LONG, _REFUSED),) * 2 + ((_TOO_LONG, _WORKING),) * 9_998
+    client = client_of(
+        library, include_trackers_supported=True, api_version="2.11.4"
+    )
+
+    lines = screen(shell_with(client), 120, 36).splitlines()
+
+    row = next(line for line in lines if "very-long" in line)
+    assert re.search(r"2 unregistered  +10\s000 ", row)
