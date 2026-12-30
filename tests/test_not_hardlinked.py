@@ -1,0 +1,199 @@
+"""`--not-hardlinked`: which torrents a command takes, on real files.
+
+The risk is deleting the last copy of a file, so anything not read in
+full never matches.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from qbit_core.features import link_filter
+from qbit_core.features.link_filter import NotHardlinked
+from qbit_core.features.torrents import (
+    apply_bulk_torrent_action,
+    plan_bulk_torrent_action,
+)
+from qbit_core.shared.selection import TorrentFilter
+from qbit_ops.cli.app import app
+from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.config import load_path_map
+from tests.support import FakeQbitClient, make_torrent
+
+SIZE = 1000
+
+
+def _write(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * SIZE)
+    return path
+
+
+def _link(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.link(source, target)
+
+
+def _torrent(name: str, content: Path, **extra: Any) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "hash": name.encode().hex().ljust(40, "0"),
+        "name": name,
+        "content_path": str(content),
+        "save_path": str(content.parent),
+        "size": SIZE,
+        "completed": SIZE,
+        "progress": 1,
+        "state": "uploading",
+    }
+    values.update(extra)
+    return make_torrent(**values)
+
+
+def _library(root: Path) -> list[dict[str, Any]]:
+    """One torrent per case. `paired` and `twin` only link each other."""
+    downloads = root / "downloads"
+    alone = _write(downloads / "alone.mkv")
+    linked = _write(downloads / "linked.mkv")
+    _link(linked, root / "library/linked.mkv")
+    paired = _write(downloads / "paired.mkv")
+    _link(paired, downloads / "cross/paired.mkv")
+    partly = downloads / "partly"
+    _write(partly / "one.mkv")
+    two = _write(partly / "two.mkv")
+    _link(two, root / "library/two.mkv")
+    return [
+        _torrent("alone", alone),
+        _torrent("linked", linked),
+        _torrent("paired", paired, category="kept"),
+        _torrent("twin", downloads / "cross/paired.mkv"),
+        _torrent("partly", partly, size=2 * SIZE, completed=2 * SIZE),
+        _torrent("gone", downloads / "gone.mkv"),
+    ]
+
+
+def _names(stdout: str, key: str = "torrents") -> list[str]:
+    return [torrent["name"] for torrent in json.loads(stdout)[key]]
+
+
+def test_list_matches_only_what_has_no_link_outside(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    result = runner.invoke(
+        app, ["torrents", "list", "--not-hardlinked", "--format", "json"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    assert _names(result.stdout) == ["alone", "paired", "twin"]
+    document = json.loads(result.stdout)
+    assert {t["hardlinked"] for t in document["torrents"]} == {"no"}
+    assert "1 of 6 torrents" in result.stderr
+
+
+def test_links_are_judged_against_the_whole_library(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    result = runner.invoke(
+        app,
+        ["torrents", "list", "--not-hardlinked", "--category", "kept"]
+        + ["--format", "json"],
+    )
+
+    assert _names(result.stdout) == ["paired"]
+    # The count is over what the other filters keep.
+    assert "could not be checked" not in result.stderr
+
+
+def test_search_narrows_on_it(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    result = runner.invoke(
+        app,
+        ["torrents", "search", "l", "--not-hardlinked", "--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.stderr
+    assert "linked" not in _names(result.stdout, "matches")
+    assert "alone" in _names(result.stdout, "matches")
+
+
+def test_no_file_found_is_a_configuration_error_without_paths(
+    tmp_path: Path, runner: CliRunner, configure_qbit_backend
+) -> None:
+    absent = tmp_path / "elsewhere"
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[_torrent("alone", absent / "alone.mkv")]
+        )
+    )
+
+    result = runner.invoke(app, ["torrents", "list", "--not-hardlinked"])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    assert result.stdout == ""
+    assert "QBIT_PATH_MAP" in result.stderr
+    assert str(tmp_path) not in result.stderr
+
+
+def test_a_link_made_after_the_preview_keeps_the_torrent(
+    tmp_path: Path,
+) -> None:
+    client = FakeQbitClient(torrents=_library(tmp_path))
+    filters = TorrentFilter(
+        not_hardlinked=NotHardlinked(load_path_map, lambda *_: None)
+    )
+    plan = plan_bulk_torrent_action(
+        client, "delete", filters=filters, delete_files=True
+    )
+    assert [change.name for change in plan.changes] == [
+        "alone",
+        "paired",
+        "twin",
+    ]
+    assert plan.links_counted
+
+    _link(tmp_path / "downloads/alone.mkv", tmp_path / "library/alone.mkv")
+    applied = apply_bulk_torrent_action(client, plan)
+
+    assert [change.name for change in applied.left_out_by_links] == ["alone"]
+    sent = [
+        value
+        for name, _args, kwargs in client.calls
+        if name == "torrents_delete"
+        for value in kwargs["torrent_hashes"]
+    ]
+    assert sent == [change.hash for change in applied.changes]
+    assert [change.name for change in applied.changes] == ["paired", "twin"]
+
+
+def test_without_the_filter_no_file_is_looked_at(
+    tmp_path: Path,
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_qbit_backend(client=FakeQbitClient(torrents=_library(tmp_path)))
+
+    def _refuse(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("the disk was read")
+
+    monkeypatch.setattr(link_filter, "scan_hardlinks", _refuse)
+
+    for argv in (
+        ["torrents", "list"],
+        ["torrents", "stats"],
+        ["torrents", "delete", "--all", "--with-data", "--dry-run"],
+    ):
+        result = runner.invoke(app, argv)
+        assert result.exit_code == ExitCode.SUCCESS, (argv, result.stderr)

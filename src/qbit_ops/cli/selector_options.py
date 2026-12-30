@@ -33,7 +33,7 @@ from qbit_core.shared.selection import (
     TorrentFilter,
     parse_selector_ranges,
 )
-from qbit_ops.cli import error_boundary
+from qbit_ops.cli import error_boundary, link_filter
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
@@ -445,6 +445,16 @@ UnregisteredOption = Annotated[
         ),
     ),
 ]
+NotHardlinkedOption = Annotated[
+    bool,
+    typer.Option(
+        "--not-hardlinked",
+        help=(
+            "Only torrents whose files have no hardlink outside the library, "
+            "read on this machine."
+        ),
+    ),
+]
 
 # --- privacy ----------------------------------------------------------------
 
@@ -624,6 +634,7 @@ def build_filter_from_options(
     no_tracker: bool = False,
     tracker_health: list[str] = [],  # noqa: B006
     unregistered: bool = False,
+    not_hardlinked: bool = False,
     completed: bool = False,
     incomplete: bool = False,
     active: bool = False,
@@ -681,6 +692,9 @@ def build_filter_from_options(
             has_trackers=False if no_tracker else None,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=(
+                link_filter.not_hardlinked() if not_hardlinked else None
+            ),
             completed=completed,
             incomplete=incomplete,
             active=active,

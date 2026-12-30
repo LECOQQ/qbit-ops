@@ -1,0 +1,90 @@
+"""Select the torrents whose files have no hardlink outside the library."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import replace
+from typing import Any
+
+from qbit_core.errors import QbitCoreError
+from qbit_core.features.hardlinks import (
+    HardlinkScan,
+    LinkLibrary,
+    LinkState,
+    PathMap,
+    TorrentKey,
+    UnknownLinks,
+    scan_hardlinks,
+)
+from qbit_core.features.shared_files import DeleteFilesReport
+
+__all__ = ["NoFileFoundError", "NotHardlinked", "is_not_hardlinked"]
+
+
+class NoFileFoundError(QbitCoreError, RuntimeError):
+    """Not one file of the library was found where qBittorrent and the path
+    map put them."""
+
+
+def is_not_hardlinked(scan: HardlinkScan, key: TorrentKey) -> bool:
+    """Whether the files of `key` were read and no big one has a link outside
+    the libraries read. A torrent not read never is."""
+    found = scan.torrents.get(key)
+    return found is not None and found.state is LinkState.NOT_LINKED
+
+
+class NotHardlinked:
+    """The `not hardlinked` criterion of one command. Each call reads the disk
+    again and judges against the whole library it is given."""
+
+    def __init__(
+        self,
+        path_map: Callable[[], PathMap],
+        tell: Callable[[HardlinkScan, int, int], None],
+    ) -> None:
+        self._path_map = path_map
+        self._tell = tell
+        self._scan: HardlinkScan | None = None
+
+    def __call__(
+        self, library: Sequence[Any], candidates: Sequence[str]
+    ) -> Collection[str]:
+        """The `candidates` which are not hardlinked. `tell` is given the
+        scan, how many of them were not read, and how many there are.
+
+        Raises `NoFileFoundError` when the paths are found for no torrent.
+        """
+        scan = scan_hardlinks([LinkLibrary("", library, self._path_map())])
+        self._scan = scan
+        if not scan.found("") and any(
+            torrent.unknown_because is UnknownLinks.NOT_FOUND
+            for torrent in scan.torrents.values()
+        ):
+            raise NoFileFoundError(
+                "No file of this qBittorrent was found on this machine."
+            )
+        unread = 0
+        kept = set[str]()
+        for torrent_hash in candidates:
+            key = ("", torrent_hash.lower())
+            found = scan.torrents.get(key)
+            if found is None or found.state is LinkState.UNKNOWN:
+                unread += 1
+            elif is_not_hardlinked(scan, key):
+                kept.add(torrent_hash)
+        self._tell(scan, unread, len(candidates))
+        return kept
+
+    def count_links(
+        self, report: DeleteFilesReport, going: Sequence[str]
+    ) -> tuple[DeleteFilesReport, bool]:
+        """`report` without what deleting the files of `going` would not give
+        back for a link elsewhere, and whether the last call read them all."""
+        if self._scan is None:
+            return report, False
+        freed = self._scan.freed_bytes(("", value.lower()) for value in going)
+        if freed is None or report.freed_bytes is None:
+            return report, False
+        if freed < report.freed_bytes:
+            report = replace(report, freed_bytes=freed)
+        return report, True

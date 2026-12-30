@@ -203,6 +203,10 @@ def record_and_apply(
         # A removal judges shared files again as it applies, and an import
         # says only then how its torrents went in.
         record = with_outcome(entry.record, applied)
+        if entry.record.torrents and not record.torrents:
+            # Every torrent left the selection: nothing was changed.
+            _drop_entry(entry, warn)
+            return True
         closed = replace(entry, state="applied", record=record)
         kept = _close_entry(closed, warn)
     if kept is not None:

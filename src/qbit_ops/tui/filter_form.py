@@ -6,7 +6,7 @@ that must be able to disagree -- a plain dataclass of strings compared
 against another is what makes that comparison possible without
 touching a single widget.
 
-Every one of `TorrentFilter`'s 30 fields is reachable here except the
+Every one of `TorrentFilter`'s 31 fields is reachable here except the
 ones in `CLI_ONLY_TORRENT_FILTER_FIELDS` below (see `PANE_FIELDS`;
 `tests/test_tui_filter_form.py` derives the fields from
 `dataclasses.fields(TorrentFilter)`, so a field added there cannot be
@@ -366,8 +366,10 @@ PANE_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 # `TorrentFilter` fields no pane exposes: `TRACKER_DATA_FILTER_FIELDS`, which
-# the Trackers pane declares CLI-only, and `wasted`.
+# the Trackers pane declares CLI-only, `wasted`, and `not_hardlinked`, which
+# reads the disk and belongs to the Space page.
 CLI_ONLY_TORRENT_FILTER_FIELDS: tuple[str, ...] = (
+    "not_hardlinked",
     "trackers",
     "trackers_excluded",
     "tracker_health",

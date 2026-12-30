@@ -36,6 +36,7 @@ from qbit_ops.cli.selector_options import (
     NameContainsOption,
     NameRegexOption,
     NewerThanOption,
+    NotHardlinkedOption,
     NoTrackerOption,
     OlderThanOption,
     PrivateOption,
@@ -100,6 +101,7 @@ def show_peers(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -159,6 +161,7 @@ def show_peers(
         no_tracker=no_tracker,
         tracker_health=tracker_health,
         unregistered=unregistered,
+        not_hardlinked=not_hardlinked,
         private=private,
         ratio_min=ratio_min,
         ratio_max=ratio_max,

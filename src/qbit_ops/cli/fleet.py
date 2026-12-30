@@ -192,7 +192,12 @@ def gather[Answer](
 
 def _for_every_instance() -> bool:
     error = error_boundary.last_app_error
-    return error is not None and error.category in _FOR_EVERY_INSTANCE
+    return (
+        error is not None
+        and error.category in _FOR_EVERY_INSTANCE
+        # A configuration error, but of this instance's paths only.
+        and error.code != error_boundary.NO_FILE_FOUND
+    )
 
 
 def report_each[Answer](

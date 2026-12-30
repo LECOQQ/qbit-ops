@@ -451,6 +451,13 @@ class TorrentFilter:
     tracker_health: tuple[str, ...] = ()
     unregistered: bool = False
 
+    # --- files on this disk
+    # Given the whole library and the hashes the other criteria keep, the
+    # ones with no hardlink outside it: core holds no disk reader here.
+    not_hardlinked: (
+        Callable[[Sequence[Any], Sequence[str]], Collection[str]] | None
+    ) = None
+
     @property
     def is_empty(self) -> bool:
         """Return whether this filter would select every torrent.
@@ -839,6 +846,8 @@ def select_from_items(
         return _select_by_hash(torrents, request)
 
     effective = EMPTY_TORRENT_FILTER if request.select_all else request.filters
+    links = effective.not_hardlinked
+    effective = replace(effective, not_hardlinked=None)
     if snapshots is None:
         matched = [
             build_torrent_snapshot(torrent)
@@ -851,6 +860,11 @@ def select_from_items(
             for torrent, snapshot in zip(torrents, snapshots, strict=True)
             if matches_cheap_filters(torrent, effective)
         ]
+    if links is not None:
+        # The whole listing: a torrent the other criteria leave out still
+        # counts as holding a link.
+        kept = set(links(torrents, [snapshot.hash for snapshot in matched]))
+        matched = [snapshot for snapshot in matched if snapshot.hash in kept]
 
     return Selection(
         scanned=len(torrents),
@@ -937,7 +951,12 @@ def matches_cheap_filters(torrent: Any, filters: TorrentFilter) -> bool:
     Ignores every `INSPECTION_ONLY_FILTER_FIELDS` criterion and the
     tracker report a seeder bound needs: callers that set one must
     narrow the result after the INSPECT stage.
+
+    Raises `ValueError` for `not_hardlinked`, which only the whole library
+    answers: ignoring it would widen the selection.
     """
+    if filters.not_hardlinked is not None:
+        raise ValueError("not_hardlinked is judged over a whole library")
     return (
         _matches_organisation(torrent, filters)
         and _matches_name(torrent, filters)
@@ -1222,7 +1241,7 @@ def torrent_filter_to_dict(filters: TorrentFilter) -> dict[str, Any]:
     instants, because a relative `90d` is user intent that belongs to
     the layer holding the request, not to the resolved filter.
     """
-    return {
+    document: dict[str, Any] = {
         "categories": list(filters.categories),
         "categories_excluded": list(filters.categories_excluded),
         "tags": {
@@ -1259,6 +1278,10 @@ def torrent_filter_to_dict(filters: TorrentFilter) -> dict[str, Any]:
         "tracker_health": list(filters.tracker_health),
         "unregistered": filters.unregistered,
     }
+    # Only when asked: the documents of other selections do not change.
+    if filters.not_hardlinked is not None:
+        document["not_hardlinked"] = True
+    return document
 
 
 def _range_to_dict(bounds: Range[Any]) -> dict[str, Any]:
@@ -1329,6 +1352,8 @@ def describe_torrent_filter(filters: TorrentFilter) -> str:
     _append_values(parts, "tracker-health", filters.tracker_health)
     if filters.unregistered:
         parts.append("unregistered")
+    if filters.not_hardlinked is not None:
+        parts.append("not-hardlinked")
     if filters.has_trackers is not None:
         parts.append("has-tracker" if filters.has_trackers else "no-tracker")
 

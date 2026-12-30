@@ -50,7 +50,10 @@ def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
     all_fields = {f.name for f in dataclasses.fields(TorrentFilter)}
     cli_only = set(CLI_ONLY_TORRENT_FILTER_FIELDS)
     assert cli_only < all_fields
-    assert cli_only == set(TRACKER_DATA_FILTER_FIELDS) | {"wasted"}
+    assert cli_only == set(TRACKER_DATA_FILTER_FIELDS) | {
+        "wasted",
+        "not_hardlinked",
+    }
 
     exposed_via_draft = {
         "categories",
@@ -83,6 +86,7 @@ def test_every_torrent_filter_field_is_classified_exactly_once() -> None:
         "tracker_health",  # named, not exposed
         "unregistered",  # named, not exposed
         "wasted",  # named, not exposed
+        "not_hardlinked",  # named, not exposed: the Space page's switch
     }
     assert exposed_via_draft == all_fields
     assert all_fields - cli_only == exposed_via_draft - cli_only

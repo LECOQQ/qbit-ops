@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from qbit_core.errors import ErrorCategory
+from qbit_core.features.link_filter import NoFileFoundError
 from qbit_core.features.shared_files import estimate_freed_bytes
 from qbit_core.features.stats import (
     TorrentStatsReport,
@@ -92,6 +93,7 @@ from qbit_ops.cli.selector_options import (
     NameContainsOption,
     NameRegexOption,
     NewerThanOption,
+    NotHardlinkedOption,
     NoTrackerOption,
     OlderThanOption,
     PauseAllOption,
@@ -207,6 +209,7 @@ def _build_selection_request(
     no_tracker: bool,
     tracker_health: list[str],
     unregistered: bool,
+    not_hardlinked: bool,
     private: bool | None,
     ratio_min: str | None,
     ratio_max: str | None,
@@ -261,6 +264,7 @@ def _build_selection_request(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -409,6 +413,8 @@ def _run_bulk_torrent_action(
             if machine_readable:
                 _print_partial_delete(error)
             error_boundary.fail(cli_message(error))
+        except NoFileFoundError as error:
+            error_boundary.fail_no_file_found(error, " Nothing was deleted.")
         except RuntimeError as error:
             error_boundary.fail(cli_message(error))
         return plan
@@ -540,6 +546,7 @@ def list_qbit_torrents(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -633,6 +640,7 @@ def list_qbit_torrents(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             tracker=tracker,
             completed=completed,
             incomplete=incomplete,
@@ -780,6 +788,7 @@ def show_torrent_stats(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -844,6 +853,7 @@ def show_torrent_stats(
         no_tracker=no_tracker,
         tracker_health=tracker_health,
         unregistered=unregistered,
+        not_hardlinked=not_hardlinked,
         private=private,
         ratio_min=ratio_min,
         ratio_max=ratio_max,
@@ -1018,6 +1028,7 @@ def inspect_qbit_torrent(
     exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
     no_tracker: NoTrackerOption = False,
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -1082,6 +1093,7 @@ def inspect_qbit_torrent(
             exclude_tracker=exclude_tracker,
             no_tracker=no_tracker,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             completed=completed,
             incomplete=incomplete,
             active=active,
@@ -1237,6 +1249,7 @@ def search_qbit_torrents(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
@@ -1312,6 +1325,7 @@ def search_qbit_torrents(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             completed=completed,
             incomplete=incomplete,
             active=active,
@@ -1429,6 +1443,7 @@ def pause(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1487,6 +1502,7 @@ def pause(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1551,6 +1567,7 @@ def resume(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1609,6 +1626,7 @@ def resume(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1673,6 +1691,7 @@ def start(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1731,6 +1750,7 @@ def start(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1795,6 +1815,7 @@ def reannounce(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -1853,6 +1874,7 @@ def reannounce(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -1918,6 +1940,7 @@ def delete(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2009,6 +2032,7 @@ def delete(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2088,6 +2112,7 @@ def category_set(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2152,6 +2177,7 @@ def category_set(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2219,6 +2245,7 @@ def category_clear(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2278,6 +2305,7 @@ def category_clear(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2347,6 +2375,7 @@ def tag_add(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2412,6 +2441,7 @@ def tag_add(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2482,6 +2512,7 @@ def tag_remove(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2548,6 +2579,7 @@ def tag_remove(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
@@ -2615,6 +2647,7 @@ def throttle(
     no_tracker: NoTrackerOption = False,
     tracker_health: TrackerHealthOption = [],  # noqa: B006
     unregistered: UnregisteredOption = False,
+    not_hardlinked: NotHardlinkedOption = False,
     private: PrivateOption = None,
     ratio_min: RatioMinOption = None,
     ratio_max: RatioMaxOption = None,
@@ -2685,6 +2718,7 @@ def throttle(
             no_tracker=no_tracker,
             tracker_health=tracker_health,
             unregistered=unregistered,
+            not_hardlinked=not_hardlinked,
             private=private,
             ratio_min=ratio_min,
             ratio_max=ratio_max,
