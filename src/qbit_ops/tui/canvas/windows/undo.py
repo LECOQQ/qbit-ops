@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from qbit_core.qbit.client import failure_motif
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
@@ -490,7 +491,7 @@ class GroupedUndoWindow(UndoWindow):
                 why = f"On {name}: {outcome}"
                 if isinstance(outcome, _Unread):
                     why = not_read(name, outcome, self.width - 6)
-                lines.append(Said(why, True))
+                lines.append(Said(why, True, on=name))
                 continue
             assert entry.record is not None
             if isinstance(outcome, str):
@@ -540,10 +541,13 @@ class GroupedUndoWindow(UndoWindow):
 
     def _counted(self, shown: Sequence[Said]) -> Sequence[Said]:
         """The last line of a cut preview counts the instances left out."""
-        heads = (f"On {spelled(member.name)}:" for member, _ in self._parts)
+        names = (spelled(member.name) for member, _ in self._parts)
+        # A line of an instance not read may cut its name: it says which.
+        told = {line.on for line in shown}
         missing = sum(
-            not any(line.text.startswith(head) for line in shown)
-            for head in heads
+            name not in told
+            and not any(line.text.startswith(f"On {name}:") for line in shown)
+            for name in names
         )
         if not missing or shown[-1].text != "…":
             return shown
@@ -566,7 +570,7 @@ class GroupedUndoWindow(UndoWindow):
             name = spelled(member.name)
             if isinstance(fresh, _Unread):
                 lost = not_read(name, fresh, self.width - 6)
-                said.append(Said(lost, True))
+                said.append(Said(lost, True, on=name))
                 continue
             if isinstance(fresh, str):
                 warns = fresh != ALREADY_UNDONE
@@ -584,7 +588,7 @@ def _collected(
     try:
         return member.controller.collect_undo_plan(entry)
     except Exception as error:
-        return _Unread(reason(error))
+        return _Unread(failure_motif(error))
 
 
 def _put_back(

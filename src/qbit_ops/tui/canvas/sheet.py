@@ -172,6 +172,8 @@ class SheetWindow(Window):
     #: Lines kept for the notes, so that the sheet stays where it is.
     note_lines: ClassVar[int] = 0
     note_width: ClassVar[int] = Window.width - 10
+    #: The cells a note may take past them, where it was wrapped so.
+    note_past: ClassVar[int] = 0
     #: Without it, `esc` and the footer are the way out.
     cancel_button: ClassVar[bool] = True
 
@@ -253,7 +255,7 @@ class SheetWindow(Window):
         return y + rows + 2
 
     def _draw_notes(self, frame: Frame, x: int, y: int) -> int:
-        width, notes = self.note_width, self.notes()
+        width, notes = self.note_width + self.note_past, self.notes()
         lines = [(clipped(text, width), ink) for text, ink in notes]
         if len(notes) == 1:
             ((text, ink),) = notes

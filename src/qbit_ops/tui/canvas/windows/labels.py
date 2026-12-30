@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from qbit_core.qbit.client import failure_motif
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
@@ -177,7 +178,7 @@ class _ListSheet(ChangeSheet):
                 try:
                     found.append(member.controller.collect_instance_lists())
                 except Exception as error:
-                    return missed(spelled(member.name), reason(error))
+                    return missed(spelled(member.name), failure_motif(error))
             categories = set.intersection(*(set(c) for c, _ in found))
             tags = dict.fromkeys(tag for _, listed in found for tag in listed)
             first = found[0][0]
@@ -211,7 +212,7 @@ class _ListSheet(ChangeSheet):
         at = self.fields.index(self.field)
         self._cut = False
         said = sum(
-            len(capped(note.text, self.note_width, 6))
+            len(capped(note.text, self.note_width + note.past, 6))
             for note in self.remarks()
         )
         # Eleven lines go to the title, the box, the buttons and the footer.
@@ -236,7 +237,8 @@ class _ListSheet(ChangeSheet):
         said = list(super().remarks())
         if self._unlisted:
             palette, width = self.stage.palette, self.note_width
-            said[0:0] = ranked([self._unlisted], palette, width)
+            past = self.note_past
+            said[0:0] = ranked([self._unlisted], palette, width, past)
         if self._cut:
             at = self.fields.index(self.field) + 1
             position = f"{counted(at)} of {counted(len(self.fields))}"

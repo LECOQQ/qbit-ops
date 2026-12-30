@@ -29,6 +29,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
 )
 from qbit_core.features.undo import is_recordable_tracker
+from qbit_core.qbit.client import failure_motif
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
@@ -315,7 +316,7 @@ class _ChangeTogether(_Change):
                         change, self._is_wanted
                     )
                 except Exception as error:
-                    parts.append(_Part(member, None, _said(error, change)))
+                    parts.append(_Part(member, None, failure_motif(error)))
                     refused.append(error)
                     continue
                 if shown is None:

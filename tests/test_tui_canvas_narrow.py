@@ -2167,7 +2167,7 @@ def test_a_small_delete_sent_in_part_can_still_be_confirmed(
     assert "enter Confirm" in said
     assert "Failed on 2 instances." in said
     assert "2 of them not shown here." in said
-    assert "1 instance could not be read" in said
+    assert "On box-1: no answer, nothing changes." in said
     assert "Files kept on 2 instances." in said
     assert ("Not recorded on 4 instances." in said) is broken
 
@@ -2228,7 +2228,11 @@ def test_a_cut_confirmation_counts_the_failed_and_the_unread(
     said = screen(both.shell, 80, 24)
     assert _whole(both.shell, 80, 24)
     assert "Failed on 4 instances." in said
-    assert "3 instances could not be read" in said
+    if kind == "category":
+        assert "3 instances could not be read" in said
+    else:
+        # A line each: they fit, and none needs counting.
+        assert said.count(": no answer, nothing changes.") == 3
 
 
 @pytest.mark.parametrize("room", [-3, 0, 1])

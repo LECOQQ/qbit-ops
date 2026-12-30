@@ -19,6 +19,7 @@ from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
 from qbit_ops.tui.canvas.window import Window
 from qbit_ops.tui.canvas.windows.change import (
+    UNREAD_PAST,
     Rank,
     Ranked,
     Target,
@@ -139,11 +140,12 @@ class ConfirmWindow(Window):
         """What stands in the way and what came of a send, then what would
         change and what would not, each after its rank."""
         palette, change = self.stage.palette, self.change
-        said = troubles(change, palette, self.width - 10)
+        said = troubles(change, palette, self.width - 10, UNREAD_PAST)
         shown = change.shown
         for start, torrents, plans, lost in shares(self.target, shown):
             if lost:
-                said.extend(ranked([lost], palette, self.width - 10))
+                width = self.width - 10
+                said.extend(ranked([lost], palette, width, UNREAD_PAST))
             for plan in plans:
                 if plan.changes:
                     changed = {one.hash for one in plan.changes}
