@@ -1694,7 +1694,7 @@ def test_the_answer_in_the_detail_brings_no_control_character(
 def test_the_detail_says_what_was_wasted(
     wasted: int | None, said: str, size: tuple[int, int]
 ) -> None:
-    held = {} if wasted is None else {"total_wasted": wasted}
+    held: dict[str, Any] = {} if wasted is None else {"total_wasted": wasted}
 
     drawn = screen(_detail_of(**held), *size)
 
