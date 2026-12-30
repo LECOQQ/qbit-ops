@@ -629,6 +629,74 @@ def test_links_not_read_at_the_confirmation_are_said_and_the_next_sends(
     assert client.deleted_hashes == [([torrents[0]["hash"]], True)]
 
 
+def _folder(tmp_path: Path, *, stranger: int) -> dict[str, Any]:
+    """The first torrent, of 3000 bytes, in a folder holding `stranger`
+    bytes more, each file linked elsewhere."""
+    folder = tmp_path / "archive"
+    for name, size in (("own", 3000), ("stranger", stranger)):
+        os.link(_file(folder / name, size), tmp_path / f"{name}.elsewhere")
+    return torrent(
+        1,
+        save_path=str(tmp_path),
+        content_path=str(folder),
+        size=3000,
+        completed=3000,
+    )
+
+
+def test_a_folder_linked_elsewhere_hides_nothing_another_torrent_frees(
+    tmp_path: Path,
+) -> None:
+    other = _torrent(2, _file(tmp_path / "other", 4000, linked=True))
+    torrents = [_folder(tmp_path, stranger=9000), other]
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, 1, 2)
+    _known(shell, _scan(one=torrents))
+    _says(shell, window, None)
+    os.remove(tmp_path / "other.elsewhere")
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    _says(shell, window, 4000)
+
+
+def test_shared_files_too_are_held_to_their_own_figure(
+    tmp_path: Path,
+) -> None:
+    torrents = _torrents(tmp_path, linked_seed=True)
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, _SEED)
+    _known(shell, _scan(one=torrents))
+    assert _notes(window)["shared"].startswith("Frees nothing, breaks ")
+    os.remove(tmp_path / "seed.elsewhere")
+
+    _keys(shell, "down", "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    frees = f"Frees {format_bytes(_SEED_SIZE)}, breaks "
+    assert _notes(window)["shared"].startswith(frees)
+
+
+def test_a_figure_no_longer_proven_is_confirmed_again_though_the_same(
+    tmp_path: Path,
+) -> None:
+    """With the file beside the torrent no longer linked, which of the two is
+    the torrent's own is what tells whether a last copy goes."""
+    torrents = [_folder(tmp_path, stranger=1000)]
+    client = library_client(torrents=torrents)
+    shell, window = _asked_to_delete(client, 1)
+    _known(shell, _scan(one=torrents))
+    _says(shell, window, None)
+    os.remove(tmp_path / "stranger.elsewhere")
+
+    _keys(shell, "down", "down", "enter")
+
+    assert client.deleted_hashes == []
+    assert _UNREAD in screen(shell)
+    _says(shell, window, 3000)
+
+
 def test_torrents_alone_are_deleted_whatever_the_links_became(
     tmp_path: Path,
 ) -> None:
