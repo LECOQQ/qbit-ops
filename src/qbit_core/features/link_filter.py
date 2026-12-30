@@ -86,5 +86,14 @@ class NotHardlinked:
         if freed is None or report.freed_bytes is None:
             return report, False
         if freed < report.freed_bytes:
-            report = replace(report, freed_bytes=freed)
+            # A floor cannot say how much of the difference the links keep.
+            report = replace(
+                report,
+                freed_bytes=freed,
+                hardlinked_bytes=(
+                    0
+                    if report.freed_is_minimum
+                    else report.freed_bytes - freed
+                ),
+            )
         return report, True
