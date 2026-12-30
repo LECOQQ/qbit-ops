@@ -1344,3 +1344,243 @@ def test_the_queue_is_read_once_while_the_window_stays() -> None:
     wait(shell, 3)
 
     assert sum(call[0] == "app_preferences" for call in reads) == before + 1
+
+
+# -- the tags of Statistics ---------------------------------------------------
+
+
+def _tagged(*tags: str, **fields: Any) -> Any:
+    """A library of one torrent for each of `tags`."""
+    torrents = [
+        torrent(number, tags=each) for number, each in enumerate(tags, start=1)
+    ]
+    return library_client(torrents=torrents, **fields)
+
+
+#: Six tags: `Beta` and `alpha` are tied, as are `iso` and `seed`.
+_SIX_TAGS = (
+    "linux, seed, iso, zeta",
+    "linux, seed, iso, Beta",
+    "linux, seed, iso, alpha",
+    "linux, seed, iso, Beta",
+    "linux, alpha",
+    "linux",
+    "",
+    "",
+)
+
+
+def _sized(shell: Shell, width: int, height: int) -> str:
+    shell.press_key("i")
+    wait(shell, 0.1)
+    return screen(shell, width, height)
+
+
+def _box(shown: str, title: str) -> list[str]:
+    """What the box under `title` holds, a line each. None without it."""
+    lines = shown.split("\n")
+    titled = (n for n, line in enumerate(lines) if f" {title} " in line)
+    top = next(titled, None)
+    if top is None:
+        return []
+    edge = lines[top].index(title) - 1
+    held = []
+    for line in lines[top + 2 :]:
+        if line[edge] != "│":
+            break
+        held.append(line[edge + 1 :].split("│")[0].strip())
+    return held
+
+
+def _tag_rows(shown: str) -> list[tuple[str, str]]:
+    """Each line of the tags as its name and its figure, without its bar."""
+    rows = []
+    for line in _box(shown, "Tags"):
+        found = re.fullmatch(r"(.*?)\s+[━╾─]+\s+(\d+)", line)
+        rows.append((found[1], found[2]) if found else (line, ""))
+    return rows
+
+
+def _bar(line: str) -> re.Match[str]:
+    """The bar of a line of figures."""
+    found = re.search(r"[━╾─]+", line)
+    assert found, line
+    return found
+
+
+def test_statistics_counts_the_torrents_of_the_most_carried_tags() -> None:
+    shown = _sized(shell_on(_tagged(*_SIX_TAGS)), 120, 40)
+
+    assert _tag_rows(shown) == [
+        ("linux", "6"),
+        ("iso", "4"),
+        ("seed", "4"),
+        ("alpha", "2"),
+        ("and 2 more", ""),
+        ("No tag", "2"),
+    ]
+    lines = shown.split("\n")
+    tags = next(n for n, line in enumerate(lines) if " Tags " in line)
+    traffic = next(n for n, line in enumerate(lines) if " Traffic " in line)
+    assert lines[tags].index("Tags") == lines[traffic].index("Traffic")
+    assert tags > traffic
+
+
+def test_statistics_counts_four_tags_without_others() -> None:
+    client = _tagged("d, c", "b", "a, d")
+
+    shown = _sized(shell_on(client), 120, 36)
+
+    assert _tag_rows(shown) == [
+        ("d", "2"),
+        ("a", "1"),
+        ("b", "1"),
+        ("c", "1"),
+        ("No tag", "0"),
+    ]
+
+
+def test_the_bar_of_a_tag_is_read_on_all_the_torrents() -> None:
+    client = _tagged("all, half", "all, half", "all", "all")
+
+    shown = _sized(shell_on(client), 120, 40)
+
+    every, half, none = (_bar(line)[0] for line in _box(shown, "Tags"))
+    assert every == "━" * len(every)
+    assert abs(half.count("━") - len(half) / 2) <= 1
+    assert none == "─" * len(none)
+
+
+def test_a_tag_has_the_room_its_count_leaves() -> None:
+    carried = "cross-seed, freeleech, a-very-long-tag-name"
+    torrents = [torrent(1, tags=carried, category="cross-seed")]
+
+    shown = _sized(shell_on(library_client(torrents=torrents)), 120, 40)
+
+    names = [name for name, _ in _tag_rows(shown)]
+    assert names == ["a-very-long…", "cross-seed", "freeleech", "No tag"]
+    bars = {_bar(line).span() for line in _box(shown, "Tags")}
+    assert len(bars) == 1
+    assert _box(shown, "Categories")[0].startswith("cross-s… ")
+
+
+def test_statistics_shows_no_tags_when_no_torrent_has_one() -> None:
+    shown = _sized(shell_on(library_client()), 120, 40)
+
+    assert _box(shown, "Traffic")
+    assert "Tags" not in shown and "No tag" not in shown
+
+
+def test_a_short_terminal_leaves_the_tags_out() -> None:
+    shown = _sized(shell_on(_tagged("linux", "")), 120, 33)
+
+    assert _box(shown, "Traffic")
+    assert "Tags" not in shown and "No tag" not in shown
+
+
+@pytest.mark.parametrize(
+    ("height", "said"),
+    [
+        (34, ["linux", "and 5 more", "No tag"]),
+        (35, ["linux", "iso", "and 4 more", "No tag"]),
+        (36, ["linux", "iso", "seed", "and 3 more", "No tag"]),
+        (37, ["linux", "iso", "seed", "alpha", "and 2 more", "No tag"]),
+    ],
+)
+def test_statistics_shows_the_tags_which_fit_and_counts_the_others(
+    height: int, said: list[str]
+) -> None:
+    shown = _sized(shell_on(_tagged(*_SIX_TAGS)), 120, height)
+
+    assert [name for name, _ in _tag_rows(shown)] == said
+    lines = shown.split("\n")
+    # The window ends above the two lines of the footer.
+    foot = max(n for n, line in enumerate(lines) if "╰───" in line)
+    assert foot <= height - 3
+    assert "Done" in "\n".join(lines[:foot])
+
+
+#: Under the title of which group of its column the load is.
+_UNDER_THE_INSTANCE = "Instance Settings"
+_UNDER_THE_LIBRARY = "Traffic"
+_NO_TAG = ("",) * 8
+_ONE_TAG = ("linux",) + ("",) * 7
+
+
+@pytest.mark.parametrize(
+    ("height", "tags", "categories", "under"),
+    [
+        (34, _NO_TAG, 4, _UNDER_THE_LIBRARY),
+        (38, _NO_TAG, 4, _UNDER_THE_LIBRARY),
+        (39, _NO_TAG, 4, _UNDER_THE_INSTANCE),
+        (39, _NO_TAG, 5, _UNDER_THE_LIBRARY),
+        (40, _NO_TAG, 5, _UNDER_THE_INSTANCE),
+        (34, _SIX_TAGS, 4, None),
+        (36, _SIX_TAGS, 4, None),
+        (38, _SIX_TAGS, 4, None),
+        (39, _SIX_TAGS, 4, _UNDER_THE_INSTANCE),
+        (44, _SIX_TAGS, 4, _UNDER_THE_INSTANCE),
+        (39, _ONE_TAG, 5, _UNDER_THE_LIBRARY),
+    ],
+)
+def test_the_load_joins_the_instance_where_there_is_room(
+    height: int, tags: tuple[str, ...], categories: int, under: str | None
+) -> None:
+    torrents = [
+        torrent(number, tags=each, category=f"c{number % categories}")
+        for number, each in enumerate(tags, start=1)
+    ]
+    client = library_client(torrents=torrents)
+    client.engine_load = {
+        "queued_tracker_announces": 7,
+        "request_latency": 4200,
+    }
+
+    shown = _sized(shell_on(client), 120, height)
+
+    assert bool(_box(shown, "Tags")) is any(tags)
+    assert bool(_box(shown, "Load")) is (under is not None)
+    if under is None:
+        return
+    lines = shown.split("\n")
+
+    def at(title: str) -> tuple[int, int]:
+        """The column and the line of a title."""
+        return next(
+            (line.index(f" {title} "), number)
+            for number, line in enumerate(lines)
+            if f" {title} " in line
+        )
+
+    assert at("Load")[0] == at(under)[0]
+    assert at("Load")[1] > at(under)[1]
+    if under == _UNDER_THE_LIBRARY and any(tags):
+        assert at("Load")[1] > at("Tags")[1]
+
+
+def test_a_hostile_tag_is_spelled_out() -> None:
+    client = _tagged("a\x1b\u202e出版社出版社出版社")
+
+    shown = _sized(shell_on(client), 120, 40)
+
+    assert "\x1b" not in shown and "\u202e" not in shown
+    assert _tag_rows(shown)[0][1] == "1"
+    hostile, none = _box(shown, "Tags")
+    name = hostile.split(" ", 1)[0]
+    assert name.startswith("a\\x1b") and name.endswith("…")
+    # Wide cells count: the bar starts where the bar under it does.
+    starts = {width_of(line[: _bar(line).start()]) for line in (hostile, none)}
+    assert len(starts) == 1
+
+
+def test_the_tags_come_from_the_library_already_read() -> None:
+    client = _tagged("linux", "iso")
+    shell = shell_on(client)
+    before = len(client.calls)
+
+    shown = _sized(shell, 120, 40)
+    wait(shell, 3)
+
+    assert _box(shown, "Tags")
+    new = [call[0] for call in client.calls[before:]]
+    assert [name for name in new if name.startswith("torrents_")] == []

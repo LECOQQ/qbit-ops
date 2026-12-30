@@ -417,6 +417,45 @@ def test_statistics_leave_out_a_silent_instance() -> None:
     assert re.search(r"Uploaded +2\.7 TiB", said)
 
 
+def test_statistics_count_the_tags_of_every_instance() -> None:
+    both = _Together(
+        home=library_client(
+            torrents=[torrent(1, tags="kept"), torrent(2, tags="")]
+        ),
+        attic=library_client(
+            torrents=[
+                torrent(1, tags="kept, old"),
+                torrent(7, tags="old"),
+                torrent(8, tags="old"),
+                torrent(9, tags=""),
+            ]
+        ),
+    )
+
+    said = both.press("i")
+
+    assert re.search(r"old +[━╾─]+ +3 ", said)
+    assert re.search(r"kept +[━╾─]+ +2 ", said)
+    assert re.search(r"No tag +[━╾─]+ +2 ", said)
+    assert said.index("old ") < said.index("kept ")
+
+
+@pytest.mark.parametrize("tags", ["kept", ""], ids=["tags", "no tag"])
+def test_statistics_of_every_instance_tell_of_no_load(tags: str) -> None:
+    clients = {
+        "home": library_client(torrents=[torrent(1, tags=tags)]),
+        "attic": library_client(torrents=[torrent(2, tags=tags)]),
+    }
+    for client in clients.values():
+        client.engine_load = {"queued_tracker_announces": 7}
+    both = _Together(**clients)
+    both.press("i")
+
+    said = screen(both.shell, 120, 50)
+
+    assert "Torrents" in said and " Load " not in said
+
+
 # -- the peers of a country --------------------------------------------------
 
 

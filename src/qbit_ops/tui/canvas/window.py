@@ -242,12 +242,14 @@ class Share(NamedTuple):
     label: str
     part: float
     text: str
+    #: The cells of the name: a short figure leaves it more.
+    named: int = 8
 
     def draw(self, frame: Frame, x: int, y: int, width: int) -> None:
         palette = frame.palette
-        frame.write(x, y, clipped(self.label, 8), palette.soft)
+        frame.write(x, y, clipped(self.label, self.named), palette.soft)
         ramp = (palette.faint, palette.soft, palette.text)
-        bar(frame, x + 9, y, width - 21, self.part, ramp)
+        bar(frame, x + self.named + 1, y, width - 21, self.part, ramp)
         figure(frame, x + width, y, self.text, palette.text)
 
 

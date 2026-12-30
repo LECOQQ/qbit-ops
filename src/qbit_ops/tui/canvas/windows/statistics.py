@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 
 from qbit_core.features.stats import LibraryStats, aggregate_library_stats
@@ -24,6 +25,9 @@ from qbit_ops.tui.canvas.window import (
 )
 
 _CATEGORIES_SHOWN = 5
+_TAGS_SHOWN = 4
+#: A count is shorter than a size: the name of a tag has the rest.
+_TAG_NAMED = 12
 
 
 class StatisticsWindow(Window):
@@ -58,7 +62,9 @@ class StatisticsWindow(Window):
             said = "No torrent" if read else "Nothing read yet"
             frame.write_centred(x, top, width, said, frame.palette.faint)
             top += 2
-        end = self._draw_groups(frame, x + 2, top, width - 4, snapshots)
+        # What the window, its button and the footer leave to the groups.
+        room = frame.height - 7 - (top - y)
+        end = self._draw_groups(frame, x + 2, top, width - 4, room, snapshots)
         return self.buttons(
             frame, x + 2, end, width - 4, ("Done", self.stage.close)
         )
@@ -69,6 +75,7 @@ class StatisticsWindow(Window):
         x: int,
         y: int,
         width: int,
+        room: int,
         snapshots: Sequence[TorrentSnapshot],
     ) -> int:
         half = (width - 2) // 2
@@ -106,12 +113,20 @@ class StatisticsWindow(Window):
             queued = queue_said(self.stage.state, "unknown")
             rows = _setup_rows(frame, instance, queued)
             right.append(("Instance Settings", rows))
-        load = None if grouped else self.stage.state.load
-        if load is not None and (rows := _load_rows(load)):
-            left.append(("Load", rows))
         if narrow.short(frame.height):  # the figures of the library stay
-            left = [each for each in left if each[0] != "Load"]
             right = [each for each in right if each[0] != "Instance Settings"]
+        else:  # the tags, then the load, where there is room left
+            # A title and a box take three lines, a group apart one more.
+            spare = room - _height(left) - 4
+            if tags := _tag_rows(snapshots, spare):
+                left.append(("Tags", tags))
+            load = None if grouped else self.stage.state.load
+            if load is not None and (rows := _load_rows(load)):
+                # With what else tells of the instance, else on the left.
+                for column in (right, left):
+                    if _height([*column, ("Load", rows)]) <= room:
+                        column.append(("Load", rows))
+                        break
         ends = [y]
         for column, groups in ((x, left), (x + half + 2, right)):
             line = y
@@ -242,6 +257,38 @@ def _exchanged(
         Value("Uploaded", f"{least}{format_bytes(sent)}", up),
         Value("Downloaded", f"{least}{format_bytes(received)}", down),
     ]
+
+
+def _height(groups: Sequence[tuple[str, list[Row]]]) -> int:
+    """The lines a column of groups takes, a blank one between two."""
+    return max(0, sum(len(rows) + 4 for _, rows in groups) - 1)
+
+
+def _tag_rows(snapshots: Sequence[TorrentSnapshot], room: int) -> list[Row]:
+    """The tags the most torrents carry, then the torrents with none, in
+    `room` rows at most. None without a tag or without room for one. A bar is
+    read on all the torrents, as one may carry several tags."""
+    counts = Counter(tag for torrent in snapshots for tag in torrent.tags)
+    ranked = sorted(
+        counts.items(),
+        key=lambda item: (-item[1], item[0].casefold(), item[0]),
+    )
+    shown = min(_TAGS_SHOWN, len(ranked))
+    if shown + 1 + (len(ranked) > shown) > room:
+        shown = room - 2  # a row for the others, one for those with none
+    if not ranked or shown < 1:
+        return []
+    every = len(snapshots)
+    rows: list[Row] = [
+        Share(spelled(name), count / every, counted(count), _TAG_NAMED)
+        for name, count in ranked[:shown]
+    ]
+    if more := len(ranked) - shown:
+        rows.append(Value(f"and {counted(more)} more", ""))
+    untagged = sum(not torrent.tags for torrent in snapshots)
+    said = counted(untagged)
+    rows.append(Share("No tag", untagged / every, said, _TAG_NAMED))
+    return rows
 
 
 def _category_rows(snapshots: Sequence[TorrentSnapshot]) -> list[Row]:
