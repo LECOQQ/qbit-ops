@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from qbit_ops.tui.canvas import app as canvas_app
-from qbit_ops.tui.state import GRAPH_SAMPLE_INTERVAL_SECONDS, TransferRates
+from qbit_ops.tui.state import TransferRates
 from tests.canvas_app import SIZE, app_on, until
 from tests.canvas_library import library_client
 
@@ -22,7 +22,7 @@ async def test_the_rate_is_measured_on_every_page_whatever_the_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # One column of the graph is one second.
-    assert canvas_app.SAMPLE_SECONDS == GRAPH_SAMPLE_INTERVAL_SECONDS
+    assert canvas_app.SAMPLE_SECONDS == 1.0
     monkeypatch.setattr(canvas_app, "SAMPLE_SECONDS", _EVERY)
     app = app_on(library_client(), refresh_interval=3600)
     async with app.run_test(size=SIZE) as pilot:

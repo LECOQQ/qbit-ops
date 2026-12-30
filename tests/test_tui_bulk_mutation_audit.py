@@ -1,8 +1,7 @@
 """Adversarial regression tests for TUI bulk-mutation safety: the frozen
 plan surviving a refresh, a reordered table, and a reconciled selection;
 `Ctrl+A`/`Ctrl+D` inside a text `Input`; a late worker result after
-shutdown; the import boundary; and the concurrency/staleness guards
-around applying a plan.
+shutdown; and the concurrency/staleness guards around applying a plan.
 
 Every concurrency proof uses real `threading.Event` barriers, never a
 sleep, matching `tests/test_tui_app.py`'s existing style.
@@ -10,23 +9,14 @@ sleep, matching `tests/test_tui_app.py`'s existing style.
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 import qbittorrentapi
-from textual.widgets import Button, Input, Static
-from textual.worker import Worker, WorkerState
-
-import qbit_ops.tui
-from qbit_core.errors import ErrorCategory, QbitConnectionError
-from qbit_core.shared.execution import MutationStatus
-from qbit_ops.config import ConfigError
 from qbit_ops.tui.app import (
     MUTATION_WORKER_GROUP,
     HelpScreen,
@@ -35,8 +25,14 @@ from qbit_ops.tui.app import (
     QbitOpsTuiApp,
     ResultScreen,
 )
-from qbit_ops.tui.formatting import _format_result_text
 from qbit_ops.tui.modals.preview import AimingScreen
+from textual.widgets import Button, Input, Static
+from textual.worker import Worker, WorkerState
+
+from qbit_core.errors import ErrorCategory, QbitConnectionError
+from qbit_core.shared.execution import MutationStatus
+from qbit_ops.config import ConfigError
+from qbit_ops.tui.formatting import _format_result_text
 from qbit_ops.tui.state import (
     ConnectionState,
     MutationUiResult,
@@ -45,7 +41,6 @@ from qbit_ops.tui.state import (
 from tests.support import (
     FakeQbitClient,
     make_torrent,
-    production_python_files,
 )
 from tests.test_tui_app import (
     LARGE_INTERVAL,
@@ -857,74 +852,6 @@ async def test_late_mutation_result_after_shutdown_never_touches_the_ui() -> (
             client.torrents_info_calls,
         ) == calls_before
         assert client.paused_hashes == []
-
-
-def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
-    """Rule-based companion to `tests/test_tui_security.py`: that module
-    intersects imports with a *fixed* forbidden list, so a mutation
-    function that does not exist yet would be invisible to it. This
-    checks the *shape* of every imported name instead -- anything that
-    looks like a planner or an applier must be one of the sanctioned
-    functions: the bulk pair, the pair that adds a torrent, the pair that
-    undoes a change, and in `tui/state.py` alone the tracker changes.
-    `inspected` is asserted non-zero so a module filter that stops
-    matching anything cannot pass this vacuously."""
-    allowed = {
-        "qbit_core.features.torrents.apply_bulk_torrent_action",
-        "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
-        "qbit_core.features.torrent_import.apply_torrent_add",
-        "qbit_core.features.torrent_import.plan_torrent_add",
-        "qbit_core.features.undo.apply_undo",
-        "qbit_core.features.undo.plan_undo",
-    }
-    state = Path(qbit_ops.tui.__file__).parent / "state.py"
-    allowed_in_state = {
-        "qbit_core.features.trackers.plan_tracker_addition",
-        "qbit_core.features.trackers.apply_tracker_addition",
-        "qbit_core.features.trackers.plan_tracker_removal",
-        "qbit_core.features.trackers.apply_tracker_removal",
-        "qbit_core.features.trackers.plan_tracker_replacement",
-        "qbit_core.features.trackers.apply_tracker_replacement",
-        "qbit_core.features.trackers.plan_passkey_rotation",
-        "qbit_core.features.trackers.apply_tracker_passkey_replacement",
-        "qbit_core.features.torrent_import.apply_torrent_import",
-        "qbit_core.features.transfer.set_alternative_mode",
-        "qbit_core.features.backup.plan_backup_restore",
-        "qbit_core.features.backup.apply_backup_restore",
-    }
-    prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
-    offenders: set[str] = set()
-    inspected = 0
-
-    tui_files = production_python_files(Path(qbit_ops.tui.__file__).parent)
-    assert tui_files, "expected at least one .py file under qbit_ops/tui/"
-
-    for path in tui_files:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom) or not node.module:
-                continue
-            if not node.module.startswith("qbit_core"):
-                continue
-            for alias in node.names:
-                inspected += 1
-                name = f"{node.module}.{alias.name}"
-                if name in allowed:
-                    continue
-                if path == state and name in allowed_in_state:
-                    continue
-                if alias.name.startswith(prefixes):
-                    offenders.add(name)
-
-    assert inspected, (
-        "no `from qbit_core... import ...` was inspected at all -- the "
-        "module filter no longer matches anything, so this guard is "
-        "vacuous and would pass whatever the TUI imports"
-    )
-    assert not offenders, (
-        "TUI modules import mutation-shaped names beyond the "
-        f"sanctioned functions: {sorted(offenders)}"
-    )
 
 
 # -- confirmed findings, deliberately not remediated ----------------------

@@ -3,7 +3,8 @@
 Mirrors `tests/test_errors.py`'s AST-based approach: a compile-time
 guarantee, not just a runtime test, that TUI modules never import a
 raw-secret-producing helper, an out-of-scope mutation function, or the
-CLI module. The boundary is stated in `qbit_ops.tui.app`'s module docstring.
+CLI module. A riskier change goes through `tui/state.py` alone, behind its
+preview and its confirmation.
 
 Every gate below inspects *imported names*, never a call-site value --
 see `test_import_scan_cannot_see_a_delete_value_reaching_build_bulk_plan`
@@ -24,7 +25,6 @@ import pytest
 
 import qbit_core.qbit.protocols
 import qbit_ops.tui
-import qbit_ops.tui.app
 import qbit_ops.tui.state
 from qbit_core.features.torrents import read_torrent_items
 from qbit_core.shared.execution import (
@@ -126,8 +126,7 @@ def test_tui_modules_never_import_the_cli_package() -> None:
         }
         assert not leaked, (
             f"{path} must never import the CLI package ({leaked}) -- a TUI "
-            "must not depend on the CLI layer "
-            "(see `qbit_ops.tui.app`'s module docstring)."
+            "must not depend on the CLI layer."
         )
 
 
@@ -419,6 +418,73 @@ def test_tui_modules_never_import_ui_module() -> None:
             f"{path} must never import qbit_ops.cli.rendering -- see "
             "what both surfaces show lives in qbit_core."
         )
+
+
+def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
+    """The gates above intersect imports with a *fixed* forbidden list, so
+    a mutation function that does not exist yet would be invisible to
+    them. This checks the *shape* of every imported name instead --
+    anything that looks like a planner or an applier must be one of the
+    sanctioned functions: the bulk pair, the pair that adds a torrent,
+    the pair that undoes a change, and in `tui/state.py` alone the tracker
+    changes. `inspected` is asserted non-zero so a module filter that
+    stops matching anything cannot pass this vacuously."""
+    allowed = {
+        "qbit_core.features.torrents.apply_bulk_torrent_action",
+        "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
+        "qbit_core.features.torrent_import.apply_torrent_add",
+        "qbit_core.features.torrent_import.plan_torrent_add",
+        "qbit_core.features.undo.apply_undo",
+        "qbit_core.features.undo.plan_undo",
+    }
+    state = Path(qbit_ops.tui.__file__).parent / "state.py"
+    allowed_in_state = {
+        "qbit_core.features.trackers.plan_tracker_addition",
+        "qbit_core.features.trackers.apply_tracker_addition",
+        "qbit_core.features.trackers.plan_tracker_removal",
+        "qbit_core.features.trackers.apply_tracker_removal",
+        "qbit_core.features.trackers.plan_tracker_replacement",
+        "qbit_core.features.trackers.apply_tracker_replacement",
+        "qbit_core.features.trackers.plan_passkey_rotation",
+        "qbit_core.features.trackers.apply_tracker_passkey_replacement",
+        "qbit_core.features.torrent_import.apply_torrent_import",
+        "qbit_core.features.transfer.set_alternative_mode",
+        "qbit_core.features.backup.plan_backup_restore",
+        "qbit_core.features.backup.apply_backup_restore",
+    }
+    prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
+    offenders: set[str] = set()
+    inspected = 0
+
+    tui_files = production_python_files(Path(qbit_ops.tui.__file__).parent)
+    assert tui_files, "expected at least one .py file under qbit_ops/tui/"
+
+    for path in tui_files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if not node.module.startswith("qbit_core"):
+                continue
+            for alias in node.names:
+                inspected += 1
+                name = f"{node.module}.{alias.name}"
+                if name in allowed:
+                    continue
+                if path == state and name in allowed_in_state:
+                    continue
+                if alias.name.startswith(prefixes):
+                    offenders.add(name)
+
+    assert inspected, (
+        "no `from qbit_core... import ...` was inspected at all -- the "
+        "module filter no longer matches anything, so this guard is "
+        "vacuous and would pass whatever the TUI imports"
+    )
+    assert not offenders, (
+        "TUI modules import mutation-shaped names beyond the "
+        f"sanctioned functions: {sorted(offenders)}"
+    )
 
 
 _CONNECTION_SETUP_MODULE = "qbit_core.features.connection_setup"
