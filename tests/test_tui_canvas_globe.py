@@ -9,10 +9,13 @@ from qbit_core.features.peers import (
 )
 from qbit_ops.tui.canvas.atlas import load_atlas
 from qbit_ops.tui.canvas.camera import MEMORY, PATIENCE, Camera
+from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.flow import Flow
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere
+from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere, _seen_from
+from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
+from tests.canvas_library import library_client, shell_on, wait
 
 pytestmark = pytest.mark.tui
 
@@ -114,6 +117,115 @@ def test_the_image_follows_the_theme(sphere: Sphere) -> None:
         sphere.draw(frame, 46, 10, {"FR": LIT})
         papers = {cell.paper for row in frame.rows for cell in row}
         assert papers == {PALETTES[name].background}
+
+
+# -- the rim -----------------------------------------------------------------
+
+_EYES = [(30.0, 0.0), (70.0, -40.0), (-20.0, 135.0), (0.0, -100.0)]
+_WINDOWS = [(80, 24), (110, 32), (120, 36), (260, 80)]
+
+
+def _braille(glyph: str) -> int:
+    return ord(glyph) - 0x2800 if "\u2800" <= glyph <= "\u28ff" else 0
+
+
+def _missing_rim(frame: Frame, sphere: Sphere) -> list[tuple[int, int]]:
+    rim = [
+        (column, row, bits)
+        for column, row, bits, _ in sphere._rim
+        if 0 <= row < frame.height and 0 <= column < frame.width
+    ]
+    assert rim
+    return [
+        (column, row)
+        for column, row, bits in rim
+        if _braille(frame.rows[row][column].glyph) & bits != bits
+    ]
+
+
+@pytest.mark.parametrize("size", _WINDOWS)
+def test_the_rim_of_the_overview_globe_is_never_broken(
+    size: tuple[int, int],
+) -> None:
+    shell = shell_on(library_client())
+    wait(shell, 8)
+    page = shell.page
+    assert isinstance(page, OverviewPage)
+
+    for latitude, longitude in _EYES:
+        page._camera.latitude, page._camera.longitude = latitude, longitude
+        frame = shell.draw(*size)
+
+        assert not _missing_rim(frame, page._sphere), (latitude, longitude)
+
+
+@pytest.mark.parametrize("size", _WINDOWS)
+def test_the_rim_of_the_welcome_globe_is_never_broken(
+    size: tuple[int, int],
+) -> None:
+    shell = shell_on(library_client(), read=False, first_run=lambda *_: None)
+    wait(shell, 8)
+    page = shell.welcome
+    assert page is not None
+
+    for latitude, longitude in _EYES:
+        page._camera.latitude, page._camera.longitude = latitude, longitude
+        frame = Frame(*size, PALETTE)
+        page.draw(frame)
+
+        assert page._sphere is not None
+        assert not _missing_rim(frame, page._sphere), (latitude, longitude)
+
+
+def _without_rim() -> Sphere:
+    sphere = Sphere(72, WIDTH, 2 * HEIGHT, WORLD)
+    sphere._rim = []
+    return sphere
+
+
+@pytest.mark.parametrize("daylight", [1.0, 0.5])
+def test_the_rim_keeps_the_ground_and_takes_a_lit_country_colour(
+    sphere: Sphere, daylight: float
+) -> None:
+    glows = {code: LIT for code in [*sorted(WORLD.countries)[::2], "SG"]}
+    bare = _without_rim()
+    met: set[str] = set()
+
+    for latitude, longitude in [*_EYES, (-60.0, 40.0)]:
+        frames = []
+        for drawn, shining in ((sphere, glows), (bare, glows), (bare, {})):
+            frame = Frame(WIDTH, HEIGHT, PALETTE)
+            drawn.draw(frame, latitude, longitude, shining, daylight=daylight)
+            frames.append(frame)
+        whole, ground, dark = frames
+        for column, row, bits, light in sphere._rim:
+            if not (0 <= row < HEIGHT and 0 <= column < WIDTH):
+                continue
+            cell, under = whole.rows[row][column], ground.rows[row][column]
+            lit = under != dark.rows[row][column]
+            rim = mix(PALETTE.line, PALETTE.rim, light)
+            rim = mix(PALETTE.background, rim, daylight)
+
+            assert _braille(cell.glyph) == bits | _braille(under.glyph)
+            assert cell.ink == (under.ink if lit else rim)
+            met.add("lit" if lit else "rest" if under != whole.blank else "-")
+
+    assert met == {"lit", "rest", "-"}
+
+
+def test_a_small_country_on_the_rim_keeps_its_colour(sphere: Sphere) -> None:
+    place = WORLD.countries["SG"]
+    x, y, _ = _seen_from(place.latitude, place.longitude, -60, 40)
+    column = int((sphere.centre_x + sphere.radius * x) // 2)
+    row = int((sphere.centre_y - sphere.radius * y) // 4)
+    rim = {(c, r): bits for c, r, bits, _ in sphere._rim}
+
+    lit = _globe(sphere, -60, 40, {"SG": LIT}).rows[row][column]
+    alone = _globe(_without_rim(), -60, 40, {"SG": LIT}).rows[row][column]
+
+    assert (column, row) in rim
+    assert _braille(lit.glyph) == rim[column, row] | _braille("⠶")
+    assert lit.ink == alone.ink
 
 
 # -- what it looks at --------------------------------------------------------

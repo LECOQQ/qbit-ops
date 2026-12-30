@@ -284,25 +284,36 @@ class Sphere:
             if code in numbers and glow.reveal
         }
         paint = _Paint(palette, daylight)
+        shining: set[tuple[int, int]] = set()
         for cell in self._scene(latitude, longitude):
             owner = _brightest(cell.owners, lit)
             if owner is not None:
                 glow, draw = owner
                 ink = paint.shining(cell.light, glow, draw < glow.share)
                 frame.put(cell.column, cell.row, dots(cell.land), ink)
+                shining.add((cell.column, cell.row))
             elif cell.sand:
                 ink = paint.ground(palette.land, cell.light)
                 frame.put(cell.column, cell.row, dots(cell.sand), ink)
             elif cell.sea:
                 ink = paint.ground(palette.sea, cell.light)
                 frame.put(cell.column, cell.row, dots(cell.sea), ink)
-        self._draw_small_countries(frame, latitude, longitude, glows, paint)
+        shining |= self._draw_small_countries(
+            frame, latitude, longitude, glows, paint
+        )
+        # The rim is never broken: it shares its cell with the ground, and
+        # takes the colour of a lit country.
         for column, row, bits, light in self._rim:
             if 0 <= row < frame.height and 0 <= column < frame.width:
-                if frame.rows[row][column].glyph == " ":
+                under = frame.rows[row][column]
+                if under.glyph != " ":
+                    bits |= ord(under.glyph) - 0x2800
+                if (column, row) in shining:
+                    ink = under.ink
+                else:
                     ink = mix(palette.line, palette.rim, light)
                     ink = mix(palette.background, ink, daylight)
-                    frame.put(column, row, dots(bits), ink)
+                frame.put(column, row, dots(bits), ink)
 
     def _draw_small_countries(
         self,
@@ -311,10 +322,10 @@ class Sphere:
         longitude: float,
         glows: Mapping[str, Glow],
         paint: _Paint,
-    ) -> None:
+    ) -> set[tuple[int, int]]:
         """A country the map is too coarse for is one lit cell, and only
-        while it has peers."""
-        drawn = self._world.drawn
+        while it has peers. Returns the cells it lit."""
+        drawn, lit = self._world.drawn, set[tuple[int, int]]()
         for code, glow in glows.items():
             country = self._world.countries.get(code)
             if country is None or code in drawn or not glow.reveal:
@@ -329,6 +340,8 @@ class Sphere:
             light = max(0.4, z)
             ink = paint.shining(light, glow, glow.share >= 0.5)
             frame.put(column, row, "⠶", ink)
+            lit.add((column, row))
+        return lit
 
 
 class _Paint:
