@@ -27,35 +27,35 @@
     }
   </style>
   <rect x="0.5" y="0.5" width="359" height="211" rx="14" class="bg"/>
-  <text x="82" y="32" class="c">Ancienne clé</text>
-  <text x="278" y="32" class="c b">Nouvelle clé</text>
+  <text x="78" y="32" class="c">Ancienne clé</text>
+  <text x="282" y="32" class="c b">Nouvelle clé</text>
 
-  <rect x="18" y="48" width="128" height="34" rx="10" class="gone"/>
+  <rect x="18" y="48" width="120" height="34" rx="10" class="gone"/>
   <path d="M27 76v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic ig"/>
   <circle cx="76" cy="63" r="7" class="ic ig"/>
   <path d="M83 63h20v6m-7-6v5" class="ic ig"/>
-  <rect x="214" y="48" width="128" height="34" rx="10" class="keep"/>
-  <path d="M223 76v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
-  <circle cx="272" cy="63" r="7" class="ic ib"/>
-  <path d="M279 63h20v6m-7-6v5" class="ic ib"/>
+  <rect x="222" y="48" width="120" height="34" rx="10" class="keep"/>
+  <path d="M231 76v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <circle cx="280" cy="63" r="7" class="ic ib"/>
+  <path d="M287 63h20v6m-7-6v5" class="ic ib"/>
 
-  <rect x="18" y="92" width="128" height="34" rx="10" class="gone"/>
+  <rect x="18" y="92" width="120" height="34" rx="10" class="gone"/>
   <path d="M27 120v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic ig"/>
   <circle cx="76" cy="107" r="7" class="ic ig"/>
   <path d="M83 107h20v6m-7-6v5" class="ic ig"/>
-  <rect x="214" y="92" width="128" height="34" rx="10" class="keep"/>
-  <path d="M223 120v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
-  <circle cx="272" cy="107" r="7" class="ic ib"/>
-  <path d="M279 107h20v6m-7-6v5" class="ic ib"/>
+  <rect x="222" y="92" width="120" height="34" rx="10" class="keep"/>
+  <path d="M231 120v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <circle cx="280" cy="107" r="7" class="ic ib"/>
+  <path d="M287 107h20v6m-7-6v5" class="ic ib"/>
 
-  <rect x="18" y="136" width="128" height="34" rx="10" class="gone"/>
+  <rect x="18" y="136" width="120" height="34" rx="10" class="gone"/>
   <path d="M27 164v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic ig"/>
   <circle cx="76" cy="151" r="7" class="ic ig"/>
   <path d="M83 151h20v6m-7-6v5" class="ic ig"/>
-  <rect x="214" y="136" width="128" height="34" rx="10" class="keep"/>
-  <path d="M223 164v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
-  <circle cx="272" cy="151" r="7" class="ic ib"/>
-  <path d="M279 151h20v6m-7-6v5" class="ic ib"/>
+  <rect x="222" y="136" width="120" height="34" rx="10" class="keep"/>
+  <path d="M231 164v-11a11 11 0 0 1 22 0v11h-7v-11a4 4 0 0 0-8 0v11zm0-6h7m8 0h7" class="ic"/>
+  <circle cx="280" cy="151" r="7" class="ic ib"/>
+  <path d="M287 151h20v6m-7-6v5" class="ic ib"/>
 
   <path d="M156 109h48m-6-6 6 6-6 6" class="ln"/>
   <text x="180" y="95" class="s c">aperçu</text>
