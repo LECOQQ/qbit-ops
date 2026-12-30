@@ -1363,6 +1363,8 @@ def _delete_with_data(
                 unconfirmed=tuple(changes[value] for value in group),
             ) from error
         removed.extend(group)
+        if links is not None and delete_files:
+            links.sent(group)
     return plan
 
 
