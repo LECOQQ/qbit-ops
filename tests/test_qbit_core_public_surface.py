@@ -86,6 +86,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         UnknownLinks add_path_pair holds_known_torrent parse_path_map
         qbittorrent_folder reread_links scan_hardlinks
     """,
+    "qbit_core.features.link_filter": """
+        NoFileFoundError NotHardlinked is_not_hardlinked
+    """,
     "qbit_core.features.shared_files": """
         DeleteFilesReport FreedEstimate MAX_FILE_LIST_READS MAX_USED_BY
         SharedFiles SharedReason TorrentRef UnknownFreed estimate_freed_bytes

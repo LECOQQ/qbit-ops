@@ -167,9 +167,12 @@ FILTER_MATRIX: dict[str, FilterCase] = {
 
 def _composable_fields() -> set[str]:
     """Every `TorrentFilter` field a caller may compose with `search`."""
-    return {field.name for field in dataclasses.fields(TorrentFilter)} - set(
-        TRACKER_DATA_FILTER_FIELDS
-    )
+    # `not_hardlinked` reads real files, which no listing row can give:
+    # `tests/test_not_hardlinked.py` proves `search` narrows on it.
+    return {field.name for field in dataclasses.fields(TorrentFilter)} - {
+        *TRACKER_DATA_FILTER_FIELDS,
+        "not_hardlinked",
+    }
 
 
 # --- completeness, derived from the model -----------------------------------

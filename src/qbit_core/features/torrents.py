@@ -23,6 +23,7 @@ from qbit_core.features.category_moves import (
     CategoryMoves,
     judge_category_moves,
 )
+from qbit_core.features.link_filter import NoFileFoundError, NotHardlinked
 from qbit_core.features.shared_files import (
     DeleteFilesReport,
     judge_delete_files,
@@ -203,6 +204,7 @@ def build_torrent_filter(
     added: Range[datetime] = _UNBOUNDED_TIME,
     completed_at: Range[datetime] = _UNBOUNDED_TIME,
     last_activity: Range[datetime] = _UNBOUNDED_TIME,
+    not_hardlinked: NotHardlinked | None = None,
 ) -> TorrentFilter:
     """Validate and build a `TorrentFilter` from raw CLI-style inputs.
 
@@ -292,6 +294,7 @@ def build_torrent_filter(
         added=added,
         completed_at=completed_at,
         last_activity=last_activity,
+        not_hardlinked=not_hardlinked,
     )
     validate_torrent_filter(filters)
     return filters
@@ -388,10 +391,16 @@ def select_torrents(
         return selection, None
 
     # SELECT on the cheap criteria first, INSPECT only the survivors:
-    # this ordering is what bounds the per-torrent fallback.
+    # this ordering is what bounds the per-torrent fallback. The disk is
+    # read last, so that the unread count is over what matches the rest.
+    recorder = _ListingRecorder(client)
     inspection = select_and_inspect(
-        client,
-        SelectionRequest(filters=without_inspection_criteria(filters)),
+        recorder,
+        SelectionRequest(
+            filters=replace(
+                without_inspection_criteria(filters), not_hardlinked=None
+            )
+        ),
         on_progress=on_progress,
     )
 
@@ -405,6 +414,14 @@ def select_torrents(
             lookup_failed=torrent.lookup_failed,
         )
     ]
+    if filters.not_hardlinked is not None:
+        unlinked = set(
+            filters.not_hardlinked(
+                recorder.listing,
+                [torrent.snapshot.hash for torrent in matched],
+            )
+        )
+        matched = [t for t in matched if t.snapshot.hash in unlinked]
 
     return (
         Selection(
@@ -781,6 +798,10 @@ class BulkTorrentActionPlan:
     from_list: bool = False
     # See `Selection.wasted_unreported`.
     wasted_unreported: bool = False
+    # A delete filtered on hardlinks: `files` counts them in what is freed,
+    # and these left the selection when the links were read again.
+    links_counted: bool = False
+    left_out_by_links: tuple[BulkTorrentChange, ...] = ()
 
 
 class _ListingRecorder:
@@ -947,6 +968,7 @@ def plan_bulk_torrent_action(
         changes.append(BulkTorrentChange(hash=torrent.hash, name=torrent.name))
 
     files = None
+    links_counted = False
     if with_data and recorder is not None:
         files = judge_delete_files(
             client,
@@ -954,6 +976,11 @@ def plan_bulk_torrent_action(
             [change.hash for change in changes],
             delete_shared_files=delete_shared_files,
         )
+        if filters.not_hardlinked is not None:
+            files, links_counted = filters.not_hardlinked.count_links(
+                files,
+                _going(changes, files, delete_shared_files),
+            )
 
     plan = BulkTorrentActionPlan(
         action=action,
@@ -974,6 +1001,7 @@ def plan_bulk_torrent_action(
         delete_shared_files=with_data and delete_shared_files,
         files=files,
         wasted_unreported=selection.wasted_unreported,
+        links_counted=links_counted,
     )
     if recorder is None:
         return plan
@@ -1214,11 +1242,26 @@ def apply_bulk_torrent_action(
             plan = _delete_with_data(client, plan, hashes)
         else:
             _call_bulk_torrent_action(client, plan.action, hashes)
-    except PartialDeleteError:
+    except (PartialDeleteError, NoFileFoundError):
+        # No file found while reading the links again: nothing was sent.
         raise
     except Exception as error:
         raise RuntimeError(_failed_action(plan.action, error)) from error
     return plan
+
+
+def _going(
+    changes: Sequence[BulkTorrentChange],
+    files: DeleteFilesReport,
+    delete_shared_files: bool,
+) -> list[str]:
+    """The hashes whose files the delete removes."""
+    kept = (
+        set[str]()
+        if delete_shared_files
+        else {entry.hash.lower() for entry in files.shared}
+    )
+    return [c.hash for c in changes if c.hash.lower() not in kept]
 
 
 def _delete_with_data(
@@ -1227,14 +1270,37 @@ def _delete_with_data(
     hashes: list[str],
 ) -> BulkTorrentActionPlan:
     """The only path that removes data. The library is read and judged
-    again, on top of what the plan already listed."""
+    again, on top of what the plan already listed, and so are the links
+    of a delete filtered on them."""
+    library = list(client.torrents_info())
+    links = plan.filters.not_hardlinked
+    if links is not None:
+        # Before the judgement: a torrent that leaves the selection now
+        # counts as one that still uses its files.
+        unlinked = set(links(library, hashes))
+        left = tuple(c for c in plan.changes if c.hash not in unlinked)
+        hashes = [value for value in hashes if value in unlinked]
+        plan = replace(
+            plan,
+            changes=tuple(c for c in plan.changes if c.hash in unlinked),
+            left_out_by_links=left,
+            links_counted=False,
+        )
+        if not hashes:
+            return replace(plan, files=None)
     report = judge_delete_files(
         client,
-        client.torrents_info(),
+        library,
         hashes,
         delete_shared_files=plan.delete_shared_files,
         already_kept=plan.files.shared if plan.files else (),
     )
+    if links is not None:
+        report, counted = links.count_links(
+            report,
+            _going(plan.changes, report, plan.delete_shared_files),
+        )
+        plan = replace(plan, links_counted=counted)
     plan = replace(plan, files=report)
     kept = (
         set[str]()
@@ -1668,10 +1734,11 @@ def inspect_filtered_torrents(
     selection.
     """
     all_torrents = list(client.torrents_info(include_trackers=True))
+    cheap = replace(filters, not_hardlinked=None)
     candidates = [
         torrent
         for torrent in all_torrents
-        if matches_cheap_filters(torrent, filters)
+        if matches_cheap_filters(torrent, cheap)
     ]
     candidates.sort(
         key=lambda item: get_field_as_string(item, "name").casefold()
@@ -1696,6 +1763,14 @@ def inspect_filtered_torrents(
         reports.append(
             _build_torrent_details(raw_trackers, torrent, torrent_hash)
         )
+
+    if filters.not_hardlinked is not None:
+        unlinked = set(
+            filters.not_hardlinked(
+                all_torrents, [report["hash"] for report in reports]
+            )
+        )
+        reports = [r for r in reports if r["hash"] in unlinked]
 
     report = {
         "filters": torrent_filter_to_dict(filters),

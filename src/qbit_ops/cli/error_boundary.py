@@ -21,6 +21,7 @@ from qbit_core.errors import (
     QbitAuthenticationError,
     QbitConnectionError,
 )
+from qbit_core.features.link_filter import NoFileFoundError
 from qbit_core.qbit.client import is_qbit_error
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.app_services import create_qbit_client
@@ -36,6 +37,7 @@ from qbit_ops.config import (
     ConfigError,
     describe_config_error,
     load_qbit_config,
+    path_map_variable,
     take_ignored_connection_warning,
 )
 
@@ -47,6 +49,8 @@ __all__ = [
     "qbit_error_boundary",
     "fail",
     "fail_configuration",
+    "fail_no_file_found",
+    "NO_FILE_FOUND",
     "fail_status_usage",
     "fail_ambiguous_hash",
     "record_app_error",
@@ -218,6 +222,26 @@ def fail_configuration(error: ConfigError) -> NoReturn:
     )
 
 
+#: The code of an instance whose files are not found here: one instance's
+#: paths, so the others are still read.
+NO_FILE_FOUND = "no_file_found"
+
+
+def fail_no_file_found(error: NoFileFoundError, after: str = "") -> NoReturn:
+    """Report that no file of the library is on this machine, as a
+    configuration error. The message shows no path."""
+    said = ConfigError(
+        f"{error} Set {path_map_variable()} to say where its folders are "
+        f"here.{after}"
+    )
+    fail(
+        describe_config_error(said),
+        ErrorCategory.CONFIGURATION,
+        code=NO_FILE_FOUND,
+        exit_code=ExitCode.INVALID_USAGE,
+    )
+
+
 def fail_status_usage(
     message: str,
     category: ErrorCategory = ErrorCategory.INVALID_INPUT,
@@ -274,6 +298,8 @@ def qbit_error_boundary() -> Iterator[None]:
         raise
     except ConfigError as error:
         fail_configuration(error)
+    except NoFileFoundError as error:
+        fail_no_file_found(error)
     except QbitAuthenticationError as error:
         fail(in_instance_terms(str(error)), ErrorCategory.AUTHENTICATION)
     except QbitConnectionError as error:

@@ -971,6 +971,8 @@ FIELDS_SHOWN_IN_REPR = {
         "download_limit",
         "upload_limit",
         "wasted_unreported",
+        "links_counted",
+        "left_out_by_links",
     },
     "BulkTorrentChange": {"hash", "name"},
     "PasskeyReplacementChange": {"hash", "name", "stale_url_count"},

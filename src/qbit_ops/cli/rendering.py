@@ -423,6 +423,11 @@ def print_notice(message: str) -> None:
     console.print(literal(message))
 
 
+def warns_by_instance() -> bool:
+    """Whether warnings are being held to be named per instance."""
+    return _change is not None
+
+
 def print_warning(message: str) -> None:
     """Print a non-fatal warning on stderr.
 
@@ -1746,6 +1751,10 @@ def print_torrent_selection(
         for snapshot in shown
     ]
     filters = selection.request.filters
+    if filters.not_hardlinked is not None:
+        # Only an unlinked torrent matches this filter.
+        for torrent in torrents:
+            torrent["hardlinked"] = "no"
     payload = {
         "filters": torrent_filter_to_dict(filters),
         "summary": {
@@ -3042,8 +3051,20 @@ def bulk_torrent_result_to_dict(
         "dry_run": dry_run,
         "applied": applied,
         "hashes": [change.hash for change in plan.changes],
+        **_left_out_by_links_to_dict(plan),
         **_delete_files_to_dict(plan),
         **_category_moves_to_dict(plan),
+    }
+
+
+def _left_out_by_links_to_dict(
+    plan: BulkTorrentActionPlan,
+) -> dict[str, Any]:
+    """Only there when torrents left a delete filtered on hardlinks."""
+    if not plan.left_out_by_links:
+        return {}
+    return {
+        "left_out_hashes": [change.hash for change in plan.left_out_by_links]
     }
 
 
@@ -3158,6 +3179,7 @@ def print_bulk_delete_listing(
             "deleted too."
         )
     _print_shared_files(plan, applied=applied, verbose=verbose)
+    _print_left_out_by_links(plan, applied=applied)
     _print_freed_space(plan)
 
 
@@ -3194,9 +3216,30 @@ def _print_freed_space(plan: BulkTorrentActionPlan) -> None:
             literal(f" of {selected} selected."),
         )
     )
+    if not plan.links_counted:
+        console.print(
+            "Hardlinks are not detected: a file linked elsewhere frees no "
+            "space."
+        )
+
+
+def _print_left_out_by_links(
+    plan: BulkTorrentActionPlan, *, applied: bool
+) -> None:
+    """Name the torrents whose links changed after the preview."""
+    left = plan.left_out_by_links
+    if not left:
+        return
     console.print(
-        "Hardlinks are not detected: a file linked elsewhere frees no space."
+        literal(f"Left out, now hardlinked or not readable ({len(left)}):")
     )
+    for change in left[:MAX_DISPLAYED_DELETE_NAMES]:
+        console.print(literal(f"  {change.name}"))
+    if len(left) > MAX_DISPLAYED_DELETE_NAMES:
+        hidden = len(left) - MAX_DISPLAYED_DELETE_NAMES
+        console.print(literal(f"  and {hidden} more"))
+    if applied and not plan.changes:
+        console.print("Nothing was deleted.")
 
 
 def _print_delete_names(plan: BulkTorrentActionPlan, *, applied: bool) -> None:

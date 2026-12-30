@@ -1527,6 +1527,14 @@ def load_path_map(name: str | None = None) -> PathMap:
         raise ConfigError(str(error)) from None
 
 
+def path_map_variable() -> str:
+    """The variable holding the path map of the instance being read."""
+    if _trusted_is_pipe():
+        read = _selected or DEFAULT_INSTANCE_NAME
+        return instance_variables(read, {}).path_map
+    return _resolve().names.path_map
+
+
 @dataclass(frozen=True)
 class _Resolution:
     """What the env files add to the shell's environment."""
