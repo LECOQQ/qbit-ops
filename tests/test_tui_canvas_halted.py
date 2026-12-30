@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
+from qbit_core.config import QbitConfig
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
 from qbit_core.features import torrent_import
+from qbit_core.features.torrents import PartialDeleteError
+from qbit_core.qbit.client import send_once
+from qbit_ops.app_services import create_qbit_client
+from qbit_ops.changes_store import JournalEntry
+from qbit_ops.tui import state
+from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.state import TuiController
+from qbit_ops.tui.state import TorrentRequest, TrackerChange, TuiController
 from tests.canvas_library import HOST, screen, shell_on, wait
 from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
+from tests.test_qbit_client import _FakeQbit
 from tests.test_tui_canvas_actions import (
     _aim,
     _client,
@@ -25,7 +34,13 @@ from tests.test_tui_canvas_actions import (
     _opened,
     _typed,
 )
-from tests.test_tui_canvas_trackers import client_of, shell_with
+from tests.test_tui_canvas_trackers import (
+    ALPHA,
+    NEW_KEY,
+    OLD_KEY,
+    client_of,
+    shell_with,
+)
 
 pytestmark = pytest.mark.tui
 
@@ -254,6 +269,289 @@ def test_a_stopped_controller_refuses_before_any_request(send: str) -> None:
         _SENDS[send](controller)
 
     assert client.calls == []
+
+
+#: Every write a change sent in several requests makes.
+_LOOPED = (
+    "torrents_edit_tracker",
+    "torrents_add_trackers",
+    "torrents_remove_trackers",
+    "torrents_create_category",
+    "torrents_set_category",
+    "torrents_set_download_limit",
+    "torrents_set_upload_limit",
+    "torrents_delete",
+)
+
+
+def _halting(controller: TuiController, client: FakeQbitClient) -> None:
+    """The internal error comes while the next write is under way."""
+    for name in _LOOPED:
+        write = getattr(client, name)
+
+        def met(*args: Any, _write: Any = write, **kwargs: Any) -> Any:
+            _halt(controller)
+            return _write(*args, **kwargs)
+
+        setattr(client, name, met)
+    client.calls.clear()
+
+
+def _sent(client: FakeQbitClient) -> list[str]:
+    return [name for name, *_ in client.calls if name in _LOOPED]
+
+
+def _journal(controller: TuiController) -> list[JournalEntry]:
+    read = controller.collect_changes()
+    return list(read.entries) if read else []
+
+
+def _of_three(url: str) -> FakeQbitClient:
+    """Three torrents on `url`, on a double that keeps a tracker edited."""
+    client = client_of(((url, {"status": 2, "msg": ""}),) * 3)
+    edit = client.torrents_edit_tracker
+
+    def applied(torrent_hash: str, original_url: str, new_url: str) -> None:
+        edit(torrent_hash, original_url, new_url)
+        for entry in client.trackers_by_hash[torrent_hash]:
+            if entry["url"] == original_url:
+                entry["url"] = new_url
+
+    client.torrents_edit_tracker = applied  # type: ignore[method-assign]
+    return client
+
+
+_TRACKER_CHANGES = {
+    "replace": (
+        TrackerChange("replace", ALPHA, target=_NEW),
+        ALPHA,
+        "torrents_edit_tracker",
+    ),
+    "add": (
+        TrackerChange("add", ALPHA, target=_NEW),
+        ALPHA,
+        "torrents_add_trackers",
+    ),
+    "remove": (
+        TrackerChange("remove", ALPHA),
+        ALPHA,
+        "torrents_remove_trackers",
+    ),
+    "passkey": (
+        TrackerChange(
+            "passkey", "alpha.example", passkey=NEW_KEY, old_passkey=OLD_KEY
+        ),
+        f"{ALPHA}?passkey={OLD_KEY}",
+        "torrents_edit_tracker",
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", _TRACKER_CHANGES)
+def test_an_internal_error_stops_a_change_of_trackers_at_its_write(
+    kind: str,
+) -> None:
+    change, url, write = _TRACKER_CHANGES[kind]
+    client = _of_three(url)
+    controller = _controller(client)
+    shown = controller.collect_tracker_plan(change)
+    assert shown is not None and len(shown.plan.changes) == 3
+    _halting(controller, client)
+
+    with pytest.raises(RuntimeError, match=_REFUSED):
+        controller.apply_tracker_plan(shown, change)
+
+    assert _sent(client) == [write]
+
+
+def test_what_left_before_an_internal_error_can_be_undone() -> None:
+    change = TrackerChange("replace", ALPHA, target=_NEW)
+    client = _of_three(ALPHA)
+    controller = _controller(client)
+    shown = controller.collect_tracker_plan(change)
+    assert shown is not None
+    _halting(controller, client)
+    with pytest.raises(RuntimeError):
+        controller.apply_tracker_plan(shown, change)
+
+    # A restart: nothing is halted any more.
+    restarted = _controller(client)
+    (entry,) = _journal(restarted)
+    fresh = restarted.collect_undo_plan(entry)
+
+    assert not isinstance(fresh, str)
+    assert entry.record is not None and len(entry.record.torrents) == 1
+    assert len(fresh.plan.changes) == 1
+
+
+def test_an_internal_error_stops_an_undo_at_its_write() -> None:
+    change = TrackerChange("replace", ALPHA, target=_NEW)
+    client = _of_three(ALPHA)
+    done = _controller(client)
+    shown = done.collect_tracker_plan(change)
+    assert shown is not None
+    done.apply_tracker_plan(shown, change)
+    controller = _controller(client)
+    (entry,) = _journal(controller)
+    fresh = controller.collect_undo_plan(entry)
+    assert not isinstance(fresh, str) and len(fresh.plan.changes) == 3
+    _halting(controller, client)
+
+    with pytest.raises(RuntimeError, match=_REFUSED):
+        controller.apply_undo_plan(fresh)
+
+    assert len(_sent(client)) == 1
+
+
+_REQUESTS = {
+    "a category to create": (
+        {"action": "category_set", "category": "books"},
+        {"create_category": True},
+        "torrents_create_category",
+    ),
+    "two limits": (
+        {"action": "throttle", "download_limit": 1024},
+        {"upload_limit": 2048},
+        "torrents_set_download_limit",
+    ),
+}
+
+
+@pytest.mark.parametrize("asked", _REQUESTS)
+def test_an_internal_error_stops_an_action_between_its_writes(
+    asked: str,
+) -> None:
+    first, second, write = _REQUESTS[asked]
+    client = _client()
+    controller = _controller(client)
+    hashes = (client.torrents[0]["hash"],)
+    requests = (TorrentRequest(hashes=hashes, **first, **second),)
+    shown = controller.collect_action_plans(requests)
+    assert shown is not None
+    _halting(controller, client)
+
+    outcome = controller.apply_action_plans(shown, requests)
+
+    assert outcome is not None and _REFUSED in str(outcome.error)
+    assert _sent(client) == [write]
+
+
+def test_an_internal_error_stops_a_delete_between_its_two_calls() -> None:
+    client = _files_client()
+    delete = client.torrents_delete
+
+    def gone(*args: Any, **kwargs: Any) -> None:
+        delete(*args, **kwargs)
+        hashes = kwargs["torrent_hashes"]
+        client.torrents = [
+            one for one in client.torrents if one["hash"] not in hashes
+        ]
+
+    client.torrents_delete = gone  # type: ignore[method-assign]
+    controller = _controller(client)
+    # The second keeps its files, which the third uses; the first does not.
+    kept, removed = client.torrents[1]["hash"], client.torrents[0]["hash"]
+    shown = controller.collect_delete_plans((removed, kept))
+    assert shown is not None
+    _halting(controller, client)
+
+    outcome = controller.apply_delete_plan(shown, "files")
+
+    assert _sent(client) == ["torrents_delete"]
+    assert outcome is not None
+    error = outcome.error
+    assert isinstance(error, PartialDeleteError) and _REFUSED in str(error)
+    assert [one.hash for one in error.removed] == [kept]
+    (entry,) = _journal(_controller(client))
+    assert entry.record is not None
+    assert [one.hash for one in entry.record.torrents] == [kept]
+
+
+def test_an_internal_error_met_reading_the_delete_again_sends_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell, client, asked = _to_delete()
+    # The second choice: the one which removes files, and reads again first.
+    _open(shell, (*asked, "down"))
+    client.calls.clear()
+    listing = client.torrents_info
+    deleting: list[bool] = []
+    reread: list[bool] = []
+    delete = state.apply_bulk_torrent_action
+
+    def under_way(*args: Any) -> Any:
+        deleting.append(True)
+        return delete(*args)
+
+    def stopped(*args: Any, **kwargs: Any) -> Any:
+        if deleting:
+            reread.append(True)
+            _halt(shell.stage.controller)
+        return listing(*args, **kwargs)
+
+    monkeypatch.setattr(state, "apply_bulk_torrent_action", under_way)
+    client.torrents_info = stopped  # type: ignore[method-assign]
+
+    _keys(shell, "enter")
+
+    assert reread and _written(client) == []
+    assert _REFUSED in _said(shell)
+    assert "not confirmed" not in _said(shell).lower()
+    assert _journal(shell.stage.controller) == []
+
+
+def test_an_instance_still_signing_in_sends_no_login_once_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _FakeQbit()
+    address = f"http://127.0.0.1:{server.port}"
+    settings = QbitConfig(host=address, username="admin", password="secret")
+    app = CanvasApp(
+        refresh_interval=60.0,
+        connect=lambda name: (
+            lambda: create_qbit_client(settings),
+            address,
+        ),
+    )
+    other = app._member("other")
+    answered = server._answer_to
+
+    def met(request: Any, body: bytes, cookie: str | None) -> Any:
+        app._halt(app.controller, ValueError("boom"))
+        return answered(request, body, cookie)
+
+    monkeypatch.setattr(server, "_answer_to", met)
+    try:
+        # What the given-up sign-in raises is not what is looked at.
+        with suppress(Exception):
+            other.collect_refresh()
+    finally:
+        server.close()
+
+    assert server.requests
+    assert not [one for one in server.requests if one[0] == "POST"]
+
+
+def test_a_read_sent_once_stays_so_through_the_client_of_the_controller() -> (
+    None
+):
+    server = _FakeQbit()
+    address = f"http://127.0.0.1:{server.port}"
+    settings = QbitConfig(host=address, username="admin", password="secret")
+    path = "/api/v2/torrents/files"
+    for method in ("GET", "POST"):
+        server.answers[(method, path)] = (500, b"")
+    controller = TuiController(
+        client_factory=lambda: create_qbit_client(settings), host=address
+    )
+    try:
+        with controller._remote_operation() as client, send_once(client):
+            with pytest.raises(Exception, match="not sent again"):
+                client.torrents_files(torrent_hash="a" * 40)
+    finally:
+        server.close()
+
+    assert [one for _, one in server.requests].count(path) == 1
 
 
 def test_no_further_batch_is_added_after_an_internal_error(
