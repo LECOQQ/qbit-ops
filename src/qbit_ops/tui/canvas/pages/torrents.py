@@ -42,6 +42,7 @@ from qbit_ops.tui.canvas.narrow import (
     small,
     torrent_columns,
     torrent_rows,
+    view_gap,
 )
 from qbit_ops.tui.canvas.pages import torrents_small
 from qbit_ops.tui.canvas.pages.torrent_details import (
@@ -633,7 +634,7 @@ class TorrentsPage(Page):
             views,
             self._view,
             self._show_view,
-            gap=2 if frame.width < 90 else 3,
+            gap=view_gap(frame.width),
         )
         zones += self._draw_search(frame)
         if isinstance(columns, TorrentColumns):

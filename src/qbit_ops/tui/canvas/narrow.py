@@ -43,6 +43,11 @@ def tab_gap(width: int) -> int:
     return 3 if tight(width) else 4
 
 
+def view_gap(width: int) -> int:
+    """The columns between two views of Torrents."""
+    return 2 if width < 90 else 3
+
+
 def side_width(width: int) -> int:
     """The columns of what stands at the right of the foot of a tall page."""
     return 36 + min(24, max(0, width - FULL_WIDTH) // 3)
