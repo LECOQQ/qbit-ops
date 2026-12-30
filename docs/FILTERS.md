@@ -1,6 +1,7 @@
 ---
 title: "qBittorrent torrent filters: combine them on the command line"
 description: "Every qbit-ops filter on one page: category, tag, state, age, size, ratio, tracker and more, combined and previewed before anything changes."
+translation: fr/filtres/
 ---
 
 # Filters

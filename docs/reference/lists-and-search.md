@@ -1,6 +1,7 @@
 ---
 title: "qbit-ops: pick torrents by hash or list, search by name and sort"
 description: "Act on one torrent, a list of hashes or everything, find a torrent by name, and sort what torrents list shows."
+translation: fr/reference/listes-et-recherche/
 ---
 
 # Lists and search

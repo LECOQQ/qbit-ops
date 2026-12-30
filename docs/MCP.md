@@ -1,6 +1,7 @@
 ---
 title: "An MCP server for qBittorrent, read-only by default"
 description: "Let an AI agent look at your qBittorrent library, and change it only with your approval: a small MCP server with bounded answers. Experimental."
+translation: fr/mcp/
 ---
 
 # MCP (experimental)

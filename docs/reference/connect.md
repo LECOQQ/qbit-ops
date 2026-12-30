@@ -1,6 +1,7 @@
 ---
 title: "Connect qbit-ops to qBittorrent: settings, files and precedence"
 description: "Set up the connection with qbit-ops init or environment variables, see which source wins, and what init writes to the settings file."
+translation: fr/reference/connexion/
 ---
 
 # Connect

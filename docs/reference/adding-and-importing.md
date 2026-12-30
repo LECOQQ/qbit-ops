@@ -1,6 +1,7 @@
 ---
 title: "Add magnets and import .torrent files"
 description: "Add magnet links, URLs and .torrent files, or import a folder or a zip of .torrent files, with a preview of what will be added."
+translation: fr/reference/ajout-et-import/
 ---
 
 # Adding and importing

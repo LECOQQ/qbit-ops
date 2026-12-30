@@ -58,10 +58,10 @@ nav = [
   # Shown on the French pages only (overrides/partials/nav.html).
   { "Français" = [
     { "Accueil" = "fr/index.md" },
-    { "Démarrer, en anglais" = [
-      { "Install" = "INSTALL.md" },
-      { "Connect" = "reference/connect.md" },
-      { "Several instances" = "reference/several-instances.md" },
+    { "Démarrer" = [
+      { "Installer" = "fr/installer.md" },
+      { "Connexion" = "fr/reference/connexion.md" },
+      { "Plusieurs instances" = "fr/reference/plusieurs-instances.md" },
     ] },
     { "Recettes" = [
       { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },
@@ -75,22 +75,22 @@ nav = [
       { "Lanceurs" = "fr/recettes/lanceurs.md" },
       { "Brancher un agent" = "fr/recettes/brancher-un-agent.md" },
     ] },
-    { "Commandes, en anglais" = [
-      { "Filters" = "FILTERS.md" },
-      { "Overview" = "COMMANDS.md" },
-      { "Lists and search" = "reference/lists-and-search.md" },
-      { "Trackers and passkeys" = "reference/trackers-and-passkeys.md" },
-      { "Deleting and space" = "reference/deleting-and-space.md" },
-      { "Categories, tags and limits" = "reference/categories-tags-limits.md" },
-      { "Adding and importing" = "reference/adding-and-importing.md" },
-      { "Backup and restore" = "reference/backup-and-restore.md" },
-      { "Undo" = "reference/undo.md" },
-      { "Status and reports" = "reference/status-and-reports.md" },
+    { "Commandes" = [
+      { "Filtres" = "fr/filtres.md" },
+      { "Vue d'ensemble" = "fr/commandes.md" },
+      { "Listes et recherche" = "fr/reference/listes-et-recherche.md" },
+      { "Trackers et passkeys" = "fr/reference/trackers-et-passkeys.md" },
+      { "Suppression et espace" = "fr/reference/suppression-et-espace.md" },
+      { "Catégories, tags et limites" = "fr/reference/categories-tags-et-limites.md" },
+      { "Ajout et import" = "fr/reference/ajout-et-import.md" },
+      { "Sauvegarde et restauration" = "fr/reference/sauvegarde-et-restauration.md" },
+      { "Annuler" = "fr/reference/annuler.md" },
+      { "État et rapports" = "fr/reference/etat-et-rapports.md" },
     ] },
-    { "Plus, en anglais" = [
-      { "MCP server" = "MCP.md" },
-      { "Errors and exit codes" = "ERRORS_AND_EXIT_CODES.md" },
-      { "Tested qBittorrent versions" = "COMPATIBILITY.md" },
+    { "Plus" = [
+      { "Serveur MCP" = "fr/mcp.md" },
+      { "Erreurs et codes de sortie" = "fr/erreurs-et-codes-de-sortie.md" },
+      { "Versions de qBittorrent testées, en anglais" = "COMPATIBILITY.md" },
     ] },
   ] },
 ]

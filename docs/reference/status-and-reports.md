@@ -1,6 +1,7 @@
 ---
 title: "Status, statistics, history and peers"
 description: "Check the health of qBittorrent, sum up what your library weighs, see what was sent over time and where your peers are."
+translation: fr/reference/etat-et-rapports/
 ---
 
 # Status and reports
