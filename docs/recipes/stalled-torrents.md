@@ -49,7 +49,9 @@ its wording, but it comes down to this:
 |---|---|
 | `Host not found`, a timeout | the tracker is down, or it moved: [follow it](tracker-moved.md) |
 | a passkey or an account refused | [change your passkey](change-passkey.md) |
-| an unregistered torrent | [the tracker removed it](#-torrents-the-tracker-removed) |
+| an unregistered torrent | [the tracker removed it](#tracker-removed) |
+
+<a id="tracker-removed"></a>
 
 ## 🗑️ Torrents the tracker removed
 

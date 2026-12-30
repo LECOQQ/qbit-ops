@@ -50,7 +50,9 @@ Chacun a sa formule, mais cela revient à ceci :
 |---|---|
 | `Host not found`, un délai dépassé | le tracker est en panne, ou il a déménagé : [suivez-le](tracker-demenage.md) |
 | une passkey ou un compte refusé | [changez votre passkey](changer-sa-passkey.md) |
-| un torrent non enregistré (`unregistered`) | [le tracker l'a retiré](#-les-torrents-retirés-par-le-tracker) |
+| un torrent non enregistré (`unregistered`) | [le tracker l'a retiré](#retire-par-le-tracker) |
+
+<a id="retire-par-le-tracker"></a>
 
 ## 🗑️ Les torrents retirés par le tracker
 
