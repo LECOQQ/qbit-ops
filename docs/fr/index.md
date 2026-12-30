@@ -43,8 +43,8 @@ Rien n'a encore changé. La même commande avec `--no-dry-run` l'applique.
 | changer de machine, ou passer à Docker | [`torrents import`](recettes/changer-de-machine.md) |
 | renommer une catégorie, taguer par tracker | [`torrents category set`](recettes/categories-et-tags.md) |
 | ralentir une catégorie ou un tracker | [`torrents throttle`](recettes/limiter-la-vitesse.md) |
-| remettre catégories, tags et trackers | [`backup restore`](../COMMANDS.md#-restoring-from-a-backup-export) |
-| laisser un agent regarder, et ne rien changer sans votre accord | [le serveur MCP](../MCP.md) |
+| remettre catégories, tags et trackers | [`backup restore`](commandes.md#-restaurer-depuis-un-backup-export) |
+| laisser un agent regarder, et ne rien changer sans votre accord | [le serveur MCP](mcp.md) |
 | interroger vos torrents depuis un client IA | [brancher un agent](recettes/brancher-un-agent.md) |
 | retirer les torrents qu'un tracker a supprimés | [`torrents delete --unregistered`](recettes/torrents-bloques.md#retire-par-le-tracker) |
 | ajouter un lien magnet depuis le terminal | [`torrents add`](recettes/ajouter-un-magnet.md) |
@@ -68,16 +68,16 @@ qbit-ops tui
 ```
 
 Docker, pipx, Windows et le script d'installation sont dans la page
-[Install](../INSTALL.md), en anglais.
+[Installer](installer.md).
 
 ![La TUI : le graphe des débits, les trackers et la session d'un coup d'œil](../assets/overview.webp)
 
 ## Aller plus loin
 
-La documentation de référence est en anglais :
+La documentation de référence :
 
-- [Commands](../COMMANDS.md) : chaque commande, filtre et format de sortie.
-- [Errors and exit codes](../ERRORS_AND_EXIT_CODES.md), pour les scripts.
-- [qBittorrent compatibility](../COMPATIBILITY.md) : les versions testées.
-- [MCP server](../MCP.md) : pour un agent, en lecture seule par défaut.
+- [Commandes](commandes.md) : chaque commande, filtre et format de sortie.
+- [Erreurs et codes de sortie](erreurs-et-codes-de-sortie.md), pour les scripts.
+- [Compatibilité avec qBittorrent, en anglais](../COMPATIBILITY.md) : les versions testées.
+- [Serveur MCP](mcp.md) : pour un agent, en lecture seule par défaut.
 - [Le code et les issues](https://github.com/LECOQQ/qbit-ops) sur GitHub.

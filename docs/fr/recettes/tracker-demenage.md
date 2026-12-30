@@ -19,7 +19,7 @@ appliquez.
 
 ![Avant, un torrent a deux trackers&nbsp;: «&nbsp;vieux&nbsp;» et «&nbsp;autre&nbsp;». replace retire «&nbsp;vieux&nbsp;» et ajoute «&nbsp;neuf&nbsp;». add-if-present ajoute «&nbsp;neuf&nbsp;» et garde «&nbsp;vieux&nbsp;». remove retire «&nbsp;vieux&nbsp;». «&nbsp;autre&nbsp;» reste dans les trois cas.](../../assets/tracker-actions.fr.svg)
 
-Il vous faut qbit-ops [installé](../../INSTALL.md) et connecté
+Il vous faut qbit-ops [installé](../installer.md) et connecté
 (`qbit-ops init`). Pour voir les torrents concernés :
 
 ```bash

@@ -108,7 +108,7 @@ dernier.
 
 `--sort freed` ajoute une colonne `Frees` : la place que
 `torrents delete --with-data` libérerait pour chaque torrent pris seul. Les
-liens durs ne sont pas détectés. Voir
+liens durs ne sont pas détectés. Voyez
 [Suppression et espace](suppression-et-espace.md).
 
 **Sans rapport de tracker, la colonne `Seeds` compte les seeders vus parmi les
