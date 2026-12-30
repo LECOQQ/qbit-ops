@@ -65,7 +65,7 @@ class FindFilesWindow(SheetWindow):
     heading = "Find the Files"
 
     def __init__(self, stage: Stage, instance: str) -> None:
-        self._here = TextField("On This Computer")
+        self._here = TextField("On This Computer", placeholder="/mnt/media")
         super().__init__(stage, ((self._here,),))
         member = stage.member
         self._controller = (
