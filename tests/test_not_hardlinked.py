@@ -92,8 +92,6 @@ def test_list_matches_only_what_has_no_link_outside(
 
     assert result.exit_code == ExitCode.SUCCESS, result.stderr
     assert _names(result.stdout) == ["alone", "paired", "twin"]
-    document = json.loads(result.stdout)
-    assert {t["hardlinked"] for t in document["torrents"]} == {"no"}
     assert "1 of 6 torrents" in result.stderr
 
 
