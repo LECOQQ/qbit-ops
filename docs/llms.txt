@@ -28,6 +28,7 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Trackers and passkeys](https://lecoqq.github.io/qbit-ops/reference/trackers-and-passkeys/): what each tracker carries, tracker changes and passkey rotation.
 - [Deleting and space](https://lecoqq.github.io/qbit-ops/reference/deleting-and-space/): what a delete removes, which files it keeps and how much space it frees.
 - [Categories, tags and limits](https://lecoqq.github.io/qbit-ops/reference/categories-tags-limits/): bulk category, tag and speed limit changes.
+- [Adding and importing](https://lecoqq.github.io/qbit-ops/reference/adding-and-importing/): add magnets and URLs, or import .torrent files.
 - [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/): what a script can rely on.
 - [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/): the versions tested.
 - [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): access for an AI agent, read-only by default, experimental.

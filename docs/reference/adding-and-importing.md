@@ -1,0 +1,55 @@
+---
+title: "Add magnets and import .torrent files"
+description: "Add magnet links, URLs and .torrent files, or import a folder or a zip of .torrent files, with a preview of what will be added."
+---
+
+# Adding and importing
+
+```bash
+qbit-ops torrents add 'magnet:?xt=urn:btih:...'              # preview
+qbit-ops torrents add ubuntu.torrent --category linux --no-dry-run
+qbit-ops torrents import archive.zip --category movies --no-dry-run
+```
+
+Both only preview until `--no-dry-run`, then ask you to confirm; a script
+adds `--yes`. A torrent already in qBittorrent is not sent again.
+
+| | `torrents add` | `torrents import` |
+| --- | --- | --- |
+| Takes | magnets, `http(s)` URLs, `.torrent` files | a `.torrent` file, a folder or a `.zip` |
+| Adds them | started (`--stopped` to stop) | paused (`--start` to start) |
+| Folders | | `--recursive` goes into subfolders |
+
+Both take `--category`, `--save-path` and `--tag`.
+
+## ➕ Add magnets, URLs and files
+
+A magnet or a URL is handed to qBittorrent as given: qbit-ops never downloads
+it. Write `magnet:?`, `urn:btih:` and `urn:btmh:` in lower case.
+
+- Every source is checked first. One bad source or option stops the whole
+  command and nothing is added.
+- `--save-path` turns Automatic Torrent Management off for these torrents.
+- The result says `added`, `sent` (a URL not yet downloaded), `pending` or
+  `failed`.
+- The preview shows a magnet by its name and hash, and a URL by its host.
+  A key written as a short subdomain can still show. **What you type stays in
+  your shell history.**
+
+## 📥 Import `.torrent` files
+
+- The folder or archive is checked first: a `.zip` is read without being
+  extracted, and refused whole if it is encrypted, holds a link or a path
+  outside itself, or is too large. A bad `.torrent` inside only skips that
+  file. Other archive formats are not read.
+- Announce URLs, which may carry a passkey, are never printed.
+- When not every torrent is imported, the summary says `INCOMPLETE`.
+  Before Web API 2.14, a partly refused batch cannot be seen.
+
+## ⚠️ Check after a failure
+
+A torrent reported as `failed` or not imported may still have reached
+qBittorrent, after a cut connection or a server error: check `torrents list`.
+Both commands exit non-zero when a source is invalid, even in a preview, or a
+torrent is refused or left pending. `add` exits `2` when every source is
+already there.
