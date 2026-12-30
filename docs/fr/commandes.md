@@ -112,9 +112,10 @@ l'emporte.
 | `--hashes-from FILE` | une liste de hashes |
 | `--all` | tous les torrents |
 
-Un changement `torrents` en exige un. **Un changement `trackers` sans sélecteur
-porte sur tous les torrents qui ont le tracker ou la clé que vous nommez**, et
-`backup restore` sur tous les torrents de l'export qui sont ici.
+Un changement `torrents` en exige un, sauf `add` et `import`. **Un changement
+`trackers` sans sélecteur porte sur tous les torrents qui ont le tracker ou la
+clé que vous nommez**, et `backup restore` sur tous les torrents de l'export qui
+sont ici.
 
 ### Une liste de hashes avec `--hashes-from`
 
@@ -180,4 +181,3 @@ qbit-ops backup restore export.json
 **Le fichier contient vos passkeys : gardez-le comme un mot de passe.** Une
 restauration ajoute aussi vos règles RSS, et une règle activée
 [peut lancer des téléchargements](reference/sauvegarde-et-restauration.md#rss-peut-telecharger).
-Voyez [Sauvegarde et restauration](reference/sauvegarde-et-restauration.md).

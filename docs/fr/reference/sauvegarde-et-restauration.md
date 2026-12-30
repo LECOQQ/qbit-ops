@@ -59,7 +59,7 @@ avertissement et laissée de côté.
 
 ## 🔀 Comparer deux exports
 
-`backup diff BASELINE TARGET` travaille hors ligne, sur deux fichiers d'export.
+`backup diff BASELINE TARGET` travaille hors ligne.
 
 | Comparé | Non comparé |
 | --- | --- |

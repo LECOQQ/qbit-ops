@@ -85,8 +85,9 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - `qbit-ops init` et le formulaire de la TUI écrivent le mot de passe que vous
   tapez, et disent quand la commande l'emporte encore.
 
-Sous Windows, une barre oblique inverse reste telle quelle. Un chemin entre
-guillemets s'entoure d'apostrophes :
+Sous Windows, une barre oblique inverse reste telle quelle. Mettez entre
+guillemets un chemin qui contient des espaces, et entourez d'apostrophes la
+valeur entière :
 `QBIT_PASSWORD_COMMAND='"C:\Program Files\Vault\vault.exe" read qbit'`. Un
 programme sans lettre de lecteur n'est pas utilisé, et un fichier `.cmd` ou
 `.bat` n'est pas lancé avec `& | < > ^ % ! "` dans son chemin ou ses arguments.
