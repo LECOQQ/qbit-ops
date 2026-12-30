@@ -35,16 +35,13 @@ def _run_worker_call_sites() -> list[Path]:
     return sites
 
 
-def test_only_the_applications_dispatch_workers() -> None:
+def test_only_the_application_dispatches_workers() -> None:
     """Worker ownership stays unambiguous: no page or window starts a
     worker of its own.
     """
     sites = _run_worker_call_sites()
     assert sites, "expected at least one run_worker call site under tui/"
-    assert sites == [
-        TUI_PACKAGE_DIR / "app.py",
-        TUI_PACKAGE_DIR / "canvas" / "app.py",
-    ]
+    assert sites == [TUI_PACKAGE_DIR / "canvas" / "app.py"]
 
 
 def test_no_application_module_imports_qbit_ops_tui() -> None:

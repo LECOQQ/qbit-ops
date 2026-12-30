@@ -2,7 +2,7 @@
 
 Deliberately does not launch the real Textual app (that would attach to
 a real terminal) -- Textual `Pilot` interface tests live in
-`tests/test_tui_app.py`. This file covers what only a real Typer
+`tests/test_tui_canvas_*.py`. This file covers what only a real Typer
 invocation can: the missing-optional-dependency message, local
 validation before any client/import, and exit-code-table registration.
 """

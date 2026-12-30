@@ -38,10 +38,7 @@ from qbit_core.qbit.fields import (
 )
 from qbit_ops.cli.app import app
 from qbit_ops.cli.rendering import format_byte_rate, format_bytes
-from qbit_ops.tui.app import QbitOpsTuiApp
-from qbit_ops.tui.widgets.rate_graph import _scale_label
 from tests.support import FakeQbitClient, make_config, make_torrent
-from tests.test_tui_setup import _settle
 
 _USER = "user:UNMISTAKABLE-pw@"
 
@@ -867,7 +864,6 @@ def test_formatting_accepts_any_integer() -> None:
     assert format_bytes(_HUGE) == "8388608.0 TiB"
     assert format_bytes(-_HUGE) == "0 B"
     assert format_byte_rate(_HUGE) == "8388608.0 TiB/s"
-    assert _scale_label(_HUGE) == "8388608T"
 
 
 @pytest.mark.parametrize("value", [_HUGE, -_HUGE, _LARGEST + 1])
@@ -916,32 +912,6 @@ def test_stats_answer_for_a_torrent_with_giant_numbers(
     result = runner.invoke(app, ["torrents", "stats"])
 
     assert result.exit_code == 0, result.output
-
-
-async def test_the_tui_stays_open_on_giant_numbers() -> None:
-    client = FakeQbitClient(
-        torrents=[_HUGE_TORRENT],
-        download_speed=_HUGE,
-        upload_speed=_HUGE,
-        all_time_downloaded=1,
-        all_time_uploaded=_HUGE,
-        session_downloaded=_HUGE,
-        session_uploaded=_HUGE,
-        free_space=_HUGE,
-        download_rate_limit=_HUGE,
-        connected_peers=_HUGE,
-    )
-    tui = QbitOpsTuiApp(
-        client_factory=lambda: client,
-        host="http://localhost:8080",
-        refresh_interval=999.0,
-    )
-
-    async with tui.run_test(size=(140, 40)) as pilot:
-        for key in ("o", "t", "enter"):
-            await _settle(tui, pilot)
-            await pilot.press(key)
-        await _settle(tui, pilot)
 
 
 # A JSON number too large for a double, such as `1e999`, reads as infinity.
@@ -1055,24 +1025,6 @@ def test_a_bound_never_selects_a_number_that_is_not_finite(
 
     assert result.exception is None or isinstance(result.exception, SystemExit)
     assert "UNKNOWNVALUE" not in result.output
-
-
-@pytest.mark.parametrize("value", _NOT_FINITE, ids=str)
-async def test_the_tui_stays_open_on_numbers_that_are_not_finite(
-    value: float,
-) -> None:
-    client = _non_finite_client(value)
-    tui = QbitOpsTuiApp(
-        client_factory=lambda: client,
-        host="http://localhost:8080",
-        refresh_interval=999.0,
-    )
-
-    async with tui.run_test(size=(140, 40)) as pilot:
-        for key in ("o", "t", "enter"):
-            await _settle(tui, pilot)
-            await pilot.press(key)
-        await _settle(tui, pilot)
 
 
 # --- watch_status() loop -------------------------------------------------

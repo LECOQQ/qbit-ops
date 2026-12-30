@@ -1,13 +1,11 @@
 """Pure(-ish) TUI state and refresh controller, independent of Textual.
 
 Blocking qBittorrent calls are split into `collect_*()` (blocking) /
-`apply_*()` (UI-thread) halves so `qbit_ops.tui.app` can run them off
-the Textual event loop; a monotonic `_detail_request_id` guards
-against a stale background result overwriting a newer one.
+`apply_*()` (UI-thread) halves so `qbit_ops.tui.canvas` can run them
+off the Textual event loop.
 
-Security boundary: same import-level rule as `qbit_ops.tui.app` (see
-its module docstring). `TuiController.build_bulk_plan` additionally
-makes `"delete"` inexpressible at runtime, since the import scan in
+Security boundary: `TuiController.build_bulk_plan` makes `"delete"`
+inexpressible at runtime, since the import scan in
 `tests/test_tui_security.py` cannot see a value passed at a call site.
 A delete has its own path, `collect_delete_plans` then
 `apply_delete_plan`.
@@ -47,11 +45,6 @@ from qbit_core.features.backup import (
     load_export_file,
     plan_backup_restore,
     write_export_file,
-)
-from qbit_core.features.explain import (
-    ExplanationReport,
-    build_torrent_explanation,
-    read_queue_preferences,
 )
 from qbit_core.features.history import RecordedHistory, library_reading
 from qbit_core.features.peers import (
@@ -106,7 +99,6 @@ from qbit_core.features.torrents import (
     TorrentBulkAction,
     apply_bulk_torrent_action,
     build_bulk_action_plan_from_snapshot,
-    get_peer_discovery_details,
     get_safe_tracker_details,
     known_categories,
     known_tags,
@@ -145,16 +137,12 @@ from qbit_core.features.undo import (
     plan_undo,
 )
 from qbit_core.qbit.client import (
-    failure_text,
     is_refused_login,
     went_unanswered,
 )
-from qbit_core.qbit.fields import (
-    get_field_as_int,
-    get_field_as_string,
-)
+from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitClient
-from qbit_core.shared.execution import MutationOperation, MutationStatus
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.query import Query
 from qbit_core.shared.search import search_snapshots
@@ -162,14 +150,9 @@ from qbit_core.shared.selection import (
     Selection,
     SelectionRequest,
     TorrentFilter,
-    format_category_label,
 )
 from qbit_core.shared.sorting import SortOrder, sort_torrent_snapshots
-from qbit_core.shared.torrent_states import (
-    TorrentSnapshot,
-    build_torrent_snapshot,
-    is_stopped_state,
-)
+from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops import __version__
 from qbit_ops.app_services import (
     TuiRefreshCache,
@@ -216,7 +199,6 @@ from qbit_ops.tui.data import (
     read_failure,
     read_trackers,
 )
-from qbit_ops.tui.state_colours import CAUTION, FAILURE
 from qbit_ops.tui_preferences import misread_history_choices
 
 TuiBulkAction = Literal[
@@ -242,263 +224,13 @@ _TUI_BULK_ACTIONS: frozenset[TorrentBulkAction] = frozenset(
     get_args(TuiBulkAction)
 )
 
-DEFAULT_REFRESH_INTERVAL_SECONDS = 5.0
-
 # Peers cost one call per torrent: on a slow link, the quietest torrents
 # are left out rather than the next refresh delayed.
 PEER_READ_SECONDS = 1.5
 
-# The rate graph keeps a clock of its own, deliberately not
-# `--interval`. Sampling on the refresh tick would make the window
-# `slots x interval` seconds wide, so its axis label would become a
-# false claim the moment an operator changed the interval.
-#
-# One second per sample, one column per sample: coarser than that and
-# the trace stops reading as a shape. Nothing here is rounded to a
-# nicer number, for the same reason `GRAPH_WINDOW_SECONDS` below isn't.
-GRAPH_SAMPLE_INTERVAL_SECONDS = 1.0
-
-# The window is sixty seconds, and *that* is what fixes the plot at
-# sixty columns -- the dependency runs window -> width, never the other
-# way. Letting the width decide would give an exact but ugly label
-# ("-62s"); the leftover columns widen the left gutter instead, so `now`
-# ends flush right and the marks read -60s and -30s.
-GRAPH_WINDOW_SECONDS = 60
-GRAPH_WINDOW_SLOTS = int(GRAPH_WINDOW_SECONDS / GRAPH_SAMPLE_INTERVAL_SECONDS)
-
 # Enough history for a very wide terminal without unbounded growth; a
 # sample is two integers, so this costs nothing worth measuring.
 GRAPH_MAX_SLOTS = 600
-
-# Below this a trace reports a shape it does not have, so the plot is
-# dropped and only its summary lines are kept.
-GRAPH_MIN_SLOTS = 20
-
-# The per-tracker sparklines ride the *refresh* tick, not this one: they
-# are derived from the torrent list, and re-fetching that every second
-# to move twelve cells would be a real cost for no reading.
-TRACKER_SPARKLINE_SLOTS = 12
-
-# The bucket every torrent whose `tracker` field names no host falls
-# into: a DHT/PeX/LSD marker, an empty value on a torrent that has not
-# announced yet, or something unparsable. Kept as one bucket with its
-# own glyph rather than folded into a real tracker's row.
-NO_TRACKER_KEY = ""
-NO_TRACKER_LABEL = "(no tracker · DHT)"
-
-
-class TrackerActivityKind(StrEnum):
-    """What a tracker's torrents are *doing*, derived from their rates.
-
-    Deliberately not tracker health: nothing here reads an announce
-    status, and the vocabulary is disjoint from
-    `qbit_core.features.trackers.TrackerHealth` so the two can never be
-    confused by resemblance. The real per-endpoint status comes from
-    `qbit-ops trackers status`, which scans every selected torrent.
-    """
-
-    BOTH = "up+down"
-    SEEDING = "seeding"
-    LEECHING = "leeching"
-    ERRORED = "errored"
-    IDLE = "idle"
-    UNKNOWN = "unknown"
-
-
-@dataclass(frozen=True)
-class TrackerActivity:
-    """One row of the Overview's Trackers window.
-
-    Attributed by `torrents_info()`'s own `tracker` field -- already
-    loaded by the periodic refresh, so this costs no API call. That
-    field names only the torrent's *currently working* tracker, which is
-    why `torrents` here counts torrents attributed to this host and not
-    torrents announcing to it.
-    """
-
-    key: str
-    label: str
-    kind: TrackerActivityKind
-    download_rate: int
-    upload_rate: int
-    errored: int
-    torrents: int
-
-    @property
-    def total_rate(self) -> int:
-        return self.download_rate + self.upload_rate
-
-
-@dataclass(frozen=True)
-class TrackerBreakdown:
-    """Every tracker row plus the totals the window's footer states.
-
-    `exclusive`/`shared` read each torrent's own `trackers_count`, so
-    they never need a per-torrent `torrents_trackers()` call.
-    """
-
-    rows: tuple[TrackerActivity, ...]
-    torrents: int
-    exclusive: int
-    shared: int
-
-    def count_by_kind(self, kind: TrackerActivityKind) -> int:
-        return sum(1 for row in self.rows if row.kind is kind)
-
-
-@dataclass(frozen=True)
-class LibraryBreakdown:
-    """Size, categories and tags of the current library.
-
-    Derived from the same torrent list every other counter reads. A
-    torrent carries any number of tags, so the tag counts deliberately
-    do not partition the total the way the category counts do.
-    """
-
-    total_size_bytes: int
-    categories: tuple[tuple[str, int], ...]
-    tags: tuple[tuple[str, int], ...]
-    untagged: int
-
-
-def build_tracker_breakdown(
-    raw_torrents: list[Any],
-    *,
-    snapshots: Sequence[TorrentSnapshot] | None = None,
-) -> TrackerBreakdown:
-    """Group torrents by their working tracker's host. Zero API calls."""
-    if snapshots is None:
-        snapshots = [build_torrent_snapshot(item) for item in raw_torrents]
-    rates: dict[str, list[int]] = {}
-    labels: dict[str, str] = {}
-    errored: dict[str, int] = {}
-    torrents: dict[str, int] = {}
-    exclusive = 0
-    shared = 0
-
-    for torrent, snapshot in zip(raw_torrents, snapshots, strict=True):
-        key, label = _tracker_identity(torrent)
-        labels.setdefault(key, label)
-        bucket = rates.setdefault(key, [0, 0])
-        bucket[0] += snapshot.download_rate
-        bucket[1] += snapshot.upload_rate
-        torrents[key] = torrents.get(key, 0) + 1
-        if snapshot.state_group == "errored":
-            errored[key] = errored.get(key, 0) + 1
-
-        tracker_count = get_field_as_int(torrent, "trackers_count")
-        if tracker_count == 1:
-            exclusive += 1
-        elif tracker_count > 1:
-            shared += 1
-
-    rows = tuple(
-        sorted(
-            (
-                TrackerActivity(
-                    key=key,
-                    label=labels[key],
-                    kind=_tracker_activity_kind(
-                        key=key,
-                        download_rate=rates[key][0],
-                        upload_rate=rates[key][1],
-                        errored=errored.get(key, 0),
-                    ),
-                    download_rate=rates[key][0],
-                    upload_rate=rates[key][1],
-                    errored=errored.get(key, 0),
-                    torrents=torrents[key],
-                )
-                for key in rates
-            ),
-            key=lambda row: (-row.total_rate, row.label.casefold()),
-        )
-    )
-    return TrackerBreakdown(
-        rows=rows,
-        torrents=len(raw_torrents),
-        exclusive=exclusive,
-        shared=shared,
-    )
-
-
-def _tracker_identity(torrent: Any) -> tuple[str, str]:
-    """The host a torrent is attributed to, and how to print it.
-
-    Only the host survives: a raw announce URL carries a passkey, and
-    nothing on this screen needs one. `compared_and_shown_host` accepts a
-    bare host as well as a URL, so a value that is neither is rejected
-    here rather than printed verbatim -- an unparsable string must land
-    in the unknown bucket, never on screen. The key is what tells hosts
-    apart and is never printed.
-    """
-    hosts = compared_and_shown_host(get_field_as_string(torrent, "tracker"))
-    if hosts is None or not _is_host_shaped(hosts[1]):
-        return NO_TRACKER_KEY, NO_TRACKER_LABEL
-    return hosts
-
-
-def _is_host_shaped(value: str) -> bool:
-    """Whether `value` can be a `host[:port]` and nothing else."""
-    return bool(value) and not any(
-        char.isspace() or char in "/?#@" for char in value
-    )
-
-
-def _tracker_activity_kind(
-    *, key: str, download_rate: int, upload_rate: int, errored: int
-) -> TrackerActivityKind:
-    """Classify one tracker's row. The order of these tests partitions
-    the rows, so the window's legend always adds up to its count."""
-    if key == NO_TRACKER_KEY:
-        return TrackerActivityKind.UNKNOWN
-    if errored > 0:
-        return TrackerActivityKind.ERRORED
-    if upload_rate > 0 and download_rate > 0:
-        return TrackerActivityKind.BOTH
-    if upload_rate > 0:
-        return TrackerActivityKind.SEEDING
-    if download_rate > 0:
-        return TrackerActivityKind.LEECHING
-    return TrackerActivityKind.IDLE
-
-
-def build_library_breakdown(
-    raw_torrents: list[Any],
-    *,
-    snapshots: Sequence[TorrentSnapshot] | None = None,
-) -> LibraryBreakdown:
-    """Total size, per-category and per-tag counts. Zero API calls."""
-    if snapshots is None:
-        snapshots = [build_torrent_snapshot(item) for item in raw_torrents]
-    total_size = 0
-    categories: dict[str, int] = {}
-    tags: dict[str, int] = {}
-    untagged = 0
-
-    for snapshot in snapshots:
-        total_size += snapshot.size
-        label = format_category_label(snapshot.category)
-        categories[label] = categories.get(label, 0) + 1
-        torrent_tags = snapshot.tags
-        if not torrent_tags:
-            untagged += 1
-        for tag in torrent_tags:
-            tags[tag] = tags.get(tag, 0) + 1
-
-    return LibraryBreakdown(
-        total_size_bytes=total_size,
-        categories=_ranked(categories),
-        tags=_ranked(tags),
-        untagged=untagged,
-    )
-
-
-def _ranked(counts: dict[str, int]) -> tuple[tuple[str, int], ...]:
-    """Busiest first, then alphabetical -- a stable order across refreshes."""
-    return tuple(
-        sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold()))
-    )
 
 
 class RateHistory:
@@ -526,7 +258,6 @@ class RateHistory:
         self._slots = slots
         self._download: deque[int | None] = deque(maxlen=slots)
         self._upload: deque[int | None] = deque(maxlen=slots)
-        self._by_tracker: dict[str, deque[int]] = {}
         # Seconds elapsed since the window opened. Only ever increases,
         # so a slot's identity survives the deque discarding it.
         self._ticks = 0
@@ -560,26 +291,6 @@ class RateHistory:
             _padded(self._upload, slots),
         )
 
-    @property
-    def tracker_keys(self) -> tuple[str, ...]:
-        return tuple(self._by_tracker)
-
-    def tracker(self, key: str) -> tuple[int, ...]:
-        return tuple(self._by_tracker.get(key, ()))
-
-    @property
-    def tracker_peak(self) -> int:
-        """The busiest sample across every tracker in the window.
-
-        One shared scale for every sparkline: rows drawn against their
-        own maxima would each peak at full ink and stop being
-        comparable, which is the only thing a column of them is for.
-        """
-        return max(
-            (max(samples, default=0) for samples in self._by_tracker.values()),
-            default=0,
-        )
-
     def open_slot(self) -> int:
         """Advance the window by one second and return that slot's tick.
 
@@ -605,21 +316,6 @@ class RateHistory:
     def record_transfer(self, *, download: int, upload: int) -> None:
         """Open a slot and settle it at once -- for tests and fixtures."""
         self.settle(self.open_slot(), download=download, upload=upload)
-
-    def record_trackers(self, by_tracker: Mapping[str, int]) -> None:
-        """Append one refresh tick to every per-tracker series."""
-        seen = dict(by_tracker)
-        for key in list(self._by_tracker):
-            samples = self._by_tracker[key]
-            samples.append(max(seen.pop(key, 0), 0))
-            # A tracker that has left the library *and* has gone quiet
-            # for a whole window stops costing a series.
-            if not any(samples):
-                del self._by_tracker[key]
-        for key, value in seen.items():
-            samples = deque(maxlen=TRACKER_SPARKLINE_SLOTS)
-            samples.append(max(value, 0))
-            self._by_tracker[key] = samples
 
 
 def _padded(samples: deque[int | None], slots: int) -> list[int | None]:
@@ -647,78 +343,29 @@ class ConnectionState(StrEnum):
 
 @dataclass(frozen=True)
 class ConnectionPolicy:
-    """What one `ConnectionState` lets the TUI do, and what it says."""
+    """What one `ConnectionState` lets the TUI do."""
 
     logs_in: bool
     """Whether a refresh or a sample may go out, logging in if needed."""
-    offers_apply: bool
-    """Whether a snapshot that is not stale may ground an Apply."""
-    banner: str | None
-    """Markup for the banner; `None` hides it."""
 
 
-def connection_policy(
-    connection: ConnectionState, detail: str = ""
-) -> ConnectionPolicy:
-    """The one table of connection states. `detail` is the last error,
-    already made safe for markup."""
+def connection_policy(connection: ConnectionState) -> ConnectionPolicy:
+    """The one table of connection states."""
     match connection:
-        case ConnectionState.CONNECTING:
-            return ConnectionPolicy(
-                logs_in=True,
-                offers_apply=False,
-                banner=f"[bold {CAUTION}]Connecting to qBittorrent..."
-                f"[/bold {CAUTION}]",
-            )
-        case ConnectionState.CONNECTED:
-            return ConnectionPolicy(
-                logs_in=True, offers_apply=True, banner=None
-            )
-        case ConnectionState.RECONNECTING:
-            return ConnectionPolicy(
-                logs_in=True,
-                offers_apply=False,
-                banner=f"[bold {CAUTION}]Reconnecting to qBittorrent..."
-                f"[/bold {CAUTION}] {detail}",
-            )
-        case ConnectionState.AUTH_FAILED:
-            return ConnectionPolicy(
-                logs_in=False,
-                offers_apply=False,
-                banner=f"[bold {FAILURE}]Login refused[/bold {FAILURE}] "
-                f"-- {detail} "
-                "Press ctrl+o to enter the connection again.",
-            )
-        case ConnectionState.CONFIG_FAILED:
-            return ConnectionPolicy(
-                logs_in=False,
-                offers_apply=False,
-                banner=f"[bold {FAILURE}]{detail}[/bold {FAILURE}] "
-                "-- fix it and restart, or press ctrl+o.",
-            )
-        case ConnectionState.HALTED:
-            return ConnectionPolicy(
-                logs_in=False,
-                offers_apply=False,
-                banner=f"[bold {FAILURE}]Internal error[/bold {FAILURE}]: "
-                f"{detail} -- "
-                "the TUI stopped refreshing. Restart to recover.",
-            )
+        case (
+            ConnectionState.CONNECTING
+            | ConnectionState.CONNECTED
+            | ConnectionState.RECONNECTING
+        ):
+            return ConnectionPolicy(logs_in=True)
+        case (
+            ConnectionState.AUTH_FAILED
+            | ConnectionState.CONFIG_FAILED
+            | ConnectionState.HALTED
+        ):
+            return ConnectionPolicy(logs_in=False)
         case _:
             assert_never(connection)
-
-
-class Workspace(StrEnum):
-    """The TUI's two top-level operator workspaces.
-
-    Purely a UI-navigation concern -- switching never triggers a
-    qBittorrent call and never touches `filters`/`search`/`focused_hash`,
-    all of which are preserved across a switch by construction (nothing
-    in `set_workspace` resets them).
-    """
-
-    OVERVIEW = "overview"
-    TORRENTS = "torrents"
 
 
 @dataclass
@@ -726,7 +373,7 @@ class TuiState:
     """The TUI's complete state, split into three kinds of field.
 
     Authoritative, replaced wholesale by a successful refresh:
-    `status`, `instance_stats`, `total_torrents`, `stopped_count`.
+    `status`, `instance_stats`, `total_torrents`.
     Derived, recomputed locally, never fetched: `visible`. Everything
     else is ephemeral UI state, never persisted.
     """
@@ -737,52 +384,30 @@ class TuiState:
     total_torrents: int | None = None
     """Instance-wide torrent count from the last successful refresh;
     `None` until one has landed."""
-    stopped_count: int = 0
-    tracker_breakdown: TrackerBreakdown | None = None
-    library_breakdown: LibraryBreakdown | None = None
     peer_traffic: PeerTraffic | None = None
     """Where the library sends and receives, country by country; `None`
     until it has been read on this connection, and after a failed read."""
     peers_unread: bool = False
     """Whether the last read of the peers failed."""
     rate_history: RateHistory = field(default_factory=RateHistory)
-    """The graph's rolling 60 s window, filled by its own timer rather
-    than by the refresh -- see `GRAPH_SAMPLE_INTERVAL_SECONDS`."""
-    filters: TorrentFilter = field(default_factory=TorrentFilter)
+    """The graph's rolling window, filled by the sampler's own timer
+    rather than by the refresh."""
     search: str = ""
     visible: Selection | None = None
-    focused_hash: str | None = None
-    focused_tracker_details: list[dict[str, Any]] | None = None
-    focused_peer_discovery: list[dict[str, Any]] | None = None
-    """DHT/PeX/LSD for the focused torrent. Reported apart from
-    `focused_tracker_details`: they are peer-discovery mechanisms,
-    never trackers, so they are neither listed nor counted as one."""
-    focused_details_fetched_at: datetime | None = None
-    focused_tracker_fetch_failed: bool = False
-    queue_preferences: Any | None = None
-    """Read when a queued torrent is explained."""
     stale: bool = False
     last_successful_refresh: datetime | None = None
     last_error: AppError | None = None
-    workspace: Workspace = Workspace.OVERVIEW
-    sort: SortOrder = field(default_factory=SortOrder)
-    """The Torrents table's active local sort. Presentation-only:
-    persists across refresh, filter/search changes, workspace
-    switches, and resizing -- reset only by process restart."""
     selected_hashes: set[str] = field(default_factory=set)
     """Explicit multi-selection for bulk actions -- full canonical
-    hashes only. Deliberately distinct from `focused_hash` (never
-    implied by focus alone), `visible` (the current filter/search
-    result), and any CLI `--all` concept: `set()` always means
+    hashes only. Deliberately distinct from `visible` (the current
+    search result) and any CLI `--all` concept: `set()` always means
     "nothing selected", never "every torrent" -- see
-    `TuiController.select_all_visible`/`reconcile_selection`.
+    `TuiController.reconcile_selection`.
     """
     categories_available: tuple[str, ...] = ()
-    tags_available: tuple[str, ...] = ()
-    """Every category/tag declared on the instance, including one no
-    torrent currently carries -- read once per connection
-    (`TuiController.collect_instance_lists`), again after our own
-    category-creating/tag-adding mutations, never by a TTL."""
+    """Every category declared on the instance, including one no torrent
+    currently carries -- read by
+    `TuiController.collect_instance_lists`."""
     history: Reading[RecordedHistory] = Reading()
     history_write: HistoryWrite | None = None
     """What became of the last write of the history file."""
@@ -814,21 +439,6 @@ class TuiState:
     queue: QueueSettings | None = None
     """The queue of the preferences, `None` until a window reads it."""
 
-    def focused_torrent(self) -> TorrentSnapshot | None:
-        """Look up the focused torrent's live fields from `visible`.
-
-        Deliberately a lookup, not a stored copy: name/state/progress/
-        category/rates always come from the latest periodic snapshot --
-        only tracker details are focus-scoped and cached
-        (`focused_tracker_details`).
-        """
-        if self.focused_hash is None or self.visible is None:
-            return None
-        for torrent in self.visible.matched:
-            if torrent.hash == self.focused_hash:
-                return torrent
-        return None
-
 
 @dataclass(frozen=True)
 class FreshTorrentRead:
@@ -839,7 +449,6 @@ class FreshTorrentRead:
     """
 
     torrents: Sequence[Any]
-    taken_at: datetime
     client_identity: int
 
 
@@ -1256,7 +865,6 @@ class TuiController:
         # The file lists read for `state.estimate`, replaced with it.
         self._file_lists: FileLists = {}
         self._snapshots: tuple[TorrentSnapshot, ...] = ()
-        self._detail_request_id = 0
         self._refresh_cache = TuiRefreshCache()
         # Set by a mutation, under `_remote_lock`: a limit change reaches
         # no delta at once, so the next refresh reads the library again.
@@ -1309,14 +917,9 @@ class TuiController:
         self._login_owed = False
         self._login_spent = False
         self._connection_generation += 1
-        self._detail_request_id += 1
         self._refresh_cache = TuiRefreshCache()
         self.state.categories_available = ()
-        self.state.tags_available = ()
         self.state.rate_history = RateHistory()
-        self.state.focused_tracker_details = None
-        self.state.focused_details_fetched_at = None
-        self.state.focused_tracker_fetch_failed = False
         self.state.peer_traffic = None
         self.state.peers_unread = False
         self.state.history = Reading()
@@ -1576,13 +1179,7 @@ class TuiController:
             )
 
     def apply_refresh_success(self, result: TuiRefreshResult) -> None:
-        """Apply a successful periodic refresh. UI-thread only.
-
-        Reconciles the selection unconditionally: filters now commit
-        only on `FiltersScreen`'s `Apply`, so a draft being edited never
-        touches `self.state.filters` in the first place -- there is
-        nothing for a periodic tick landing mid-edit to disturb.
-        """
+        """Apply a successful periodic refresh. UI-thread only."""
         if self.state.connection is ConnectionState.HALTED:
             return
         self._login_owed = False
@@ -1594,19 +1191,6 @@ class TuiController:
         self.state.status = result.status
         self.state.instance_stats = result.instance_stats
         self.state.total_torrents = result.total_torrents
-        self.state.stopped_count = _count_stopped_torrents(result.raw_torrents)
-        self.state.tracker_breakdown = build_tracker_breakdown(
-            result.raw_torrents, snapshots=result.snapshots
-        )
-        self.state.library_breakdown = build_library_breakdown(
-            result.raw_torrents, snapshots=result.snapshots
-        )
-        # The sparklines ride this tick, not the graph's: they are
-        # derived from the torrent list, which only changes here.
-        breakdown = self.state.tracker_breakdown
-        self.state.rate_history.record_trackers(
-            {row.key: row.total_rate for row in breakdown.rows}
-        )
         self.state.connection = ConnectionState.CONNECTED
         self.state.stale = False
         self.state.last_error = None
@@ -1615,7 +1199,6 @@ class TuiController:
             result.cache.library.server.server_state
         )
         self._recompute_visible()
-        self._reconcile_focus()
         self.reconcile_selection()
 
     def collect_instance_lists(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -1631,12 +1214,10 @@ class TuiController:
             tags = known_tags(client)
         return categories, tags
 
-    def apply_instance_lists_success(
-        self, categories: tuple[str, ...], tags: tuple[str, ...]
-    ) -> None:
-        """Apply a successful `collect_instance_lists()`. UI thread only."""
+    def apply_instance_lists_success(self, categories: tuple[str, ...]) -> None:
+        """Keep the categories of `collect_instance_lists()`. UI thread
+        only."""
         self.state.categories_available = categories
-        self.state.tags_available = tags
 
     def has_client(self) -> bool:
         """Whether a session is open on the current configuration."""
@@ -2318,57 +1899,19 @@ class TuiController:
         self.state.connection = ConnectionState.CONFIG_FAILED
         self.state.last_error = error
 
-    # -- workspace navigation (always local, no I/O) ------------------------
-
-    def set_sort(self, order: SortOrder) -> None:
-        """Apply a new local sort order. Zero qBittorrent API calls.
-
-        Purely a reordering of `visible.matched` -- membership,
-        `focused_hash`, and `selected_hashes` are all untouched, so
-        focus and selection survive a sort change unchanged.
-        """
-        self.state.sort = order
-        self._recompute_visible()
-
-    def set_workspace(self, workspace: Workspace) -> None:
-        """Switch the active workspace. Zero qBittorrent API calls.
-
-        Deliberately touches nothing else: `filters`, `search`,
-        `focused_hash`, and `focused_tracker_details` all survive a
-        workspace switch untouched.
-        """
-        self.state.workspace = workspace
-
-    # -- filters / search (always local, no I/O) ---------------------------
-
-    def set_filters(self, filters: TorrentFilter) -> None:
-        """Apply a new `TorrentFilter`. Zero qBittorrent API calls.
-
-        Deliberately does *not* reconcile the selection itself: the
-        Filters modal only ever calls this once per commit
-        (`FiltersScreen.apply_draft`, on `Apply`), but a category
-        filter is exact-match, and reconciling before the caller has
-        re-rendered would report a hidden selection against a table
-        that still shows the old rows. The caller reconciles once,
-        explicitly, right after (`reconcile_selection()`).
-        """
-        self.state.filters = filters
-        self._recompute_visible()
-        self._reconcile_focus()
+    # -- search (always local, no I/O) --------------------------------------
 
     def set_search(self, text: str) -> int:
         """Apply the shared search engine's `tokens` ladder (tiers 0-5).
 
-        `hash_min_length=1`, `limit=0`. Zero API calls; a
-        no-longer-matching focus is cleared. Returns the number of
-        selected hashes hidden and dropped. Unlike
-        `set_filters()`, reconciles the selection live on every
-        keystroke: the invariant holds because *every* active tier is
-        monotonic under a forward-typed prefix -- tier 0 (hash) included,
-        at threshold 1 -- so `set_filters()`'s transient-wipe risk
-        doesn't apply. An empty search skips the engine entirely (see
-        `_recompute_visible`): it must show the whole corpus, not the
-        empty result the engine itself would return for a blank query.
+        `hash_min_length=1`, `limit=0`. Zero API calls. Returns the number
+        of selected hashes hidden and dropped. The selection is
+        reconciled live on every keystroke: the invariant holds because
+        *every* active tier is monotonic under a forward-typed prefix --
+        tier 0 (hash) included, at threshold 1. An empty search skips the
+        engine entirely (see `_recompute_visible`): it must show the whole
+        corpus, not the empty result the engine itself would return for a
+        blank query.
 
         **`fuzzy` stays out for that reason, not by oversight.** Typing
         `xbuntu` matches nothing until the last character, where fuzzy
@@ -2380,7 +1923,6 @@ class TuiController:
         """
         self.state.search = text
         self._recompute_visible()
-        self._reconcile_focus()
         return self.reconcile_selection()
 
     def torrents_matching(self, query: Query) -> frozenset[str]:
@@ -2442,19 +1984,14 @@ class TuiController:
     def toggle_selection(self, torrent_hash: str) -> None:
         """Toggle one torrent's membership in the selection.
 
-        Never implied by focus -- this is the only way a torrent enters
-        `selected_hashes`. Doesn't check visibility; the caller must
-        pass an already-known, currently visible hash.
+        This is the only way a torrent enters `selected_hashes`. Doesn't
+        check visibility; the caller must pass an already-known, currently
+        visible hash.
         """
         if torrent_hash in self.state.selected_hashes:
             self.state.selected_hashes.discard(torrent_hash)
         else:
             self.state.selected_hashes.add(torrent_hash)
-
-    def select_all_visible(self) -> None:
-        """Select every currently visible torrent -- never a hidden one
-        and never "the whole instance". Zero qBittorrent API calls."""
-        self.state.selected_hashes = set(self.visible_hashes())
 
     def clear_selection(self) -> None:
         """Clear the selection entirely. Zero qBittorrent API calls."""
@@ -2478,8 +2015,8 @@ class TuiController:
     def clear_selection_for(self, hashes: Iterable[str]) -> None:
         """Remove exactly `hashes` from the selection.
 
-        Used after a result modal closes to clear only the torrents a
-        plan actually acted on -- a skipped one is left selected so the
+        Used once a change is done, to clear only the torrents its plan
+        actually acted on -- a skipped one is left selected so the
         operator can reconsider it.
         """
         self.state.selected_hashes -= set(hashes)
@@ -2497,7 +2034,6 @@ class TuiController:
         with self._remote_operation(still_wanted) as client:
             return FreshTorrentRead(
                 torrents=read_torrent_items(client),
-                taken_at=datetime.now(UTC),
                 client_identity=self._client_identity,
             )
 
@@ -2571,24 +2107,6 @@ class TuiController:
             download_limit=download_limit,
             upload_limit=upload_limit,
         )
-
-    def classify_plan_status(
-        self, plan: BulkTorrentActionPlan
-    ) -> MutationStatus:
-        """Classify a plan before Apply -- pure.
-
-        Refines the CLI's mapping for a TUI-only case: a selection that
-        entirely *disappeared* before the plan was built (`matched > 0`,
-        only `not_found` skips) is `NO_MATCH`, not the misleading
-        "already satisfied" (`NO_CHANGES`).
-        """
-        if plan.matched == 0:
-            return MutationStatus.NO_MATCH
-        if plan.changes:
-            return MutationStatus.PREVIEW
-        if all(skip.reason == "not_found" for skip in plan.skipped):
-            return MutationStatus.NO_MATCH
-        return MutationStatus.NO_CHANGES
 
     def apply_bulk_plan(
         self,
@@ -3177,142 +2695,18 @@ class TuiController:
         except _AbandonedReadError:
             return None
 
-    # -- focused torrent / tracker details ----------------------------------
-
-    def begin_focus_change(self, torrent_hash: str | None) -> int | None:
-        """Update focus bookkeeping; return a request id for a background
-        fetch, or `None` if no fetch is needed.
-
-        A full no-op if `torrent_hash` already matches the current
-        focus -- avoids a redundant re-fetch. Otherwise always bumps
-        `_detail_request_id`, even when clearing focus, invalidating
-        any already-in-flight fetch for the previously focused torrent.
-        """
-        if torrent_hash == self.state.focused_hash:
-            return None
-        self.state.focused_hash = torrent_hash
-        self.state.focused_tracker_details = None
-        self.state.focused_details_fetched_at = None
-        self.state.focused_tracker_fetch_failed = False
-        self._detail_request_id += 1
-        if torrent_hash is None:
-            return None
-        return self._detail_request_id
-
-    def begin_manual_detail_refresh(self) -> int | None:
-        """Return a fresh request id for a manual (`r`) details refresh,
-        or `None` if nothing is focused.
-
-        Always bumps `_detail_request_id`, even though the focused hash
-        is unchanged, so a slower already-in-flight automatic fetch can
-        never overwrite this newer, explicit request.
-        """
-        if self.state.focused_hash is None:
-            return None
-        self.state.focused_tracker_fetch_failed = False
-        self._detail_request_id += 1
-        return self._detail_request_id
-
-    def clear_focus(self) -> None:
-        """Clear focus and any cached focused-torrent details.
-
-        Bumps `_detail_request_id` even though nothing is refetched, so
-        any already-in-flight background fetch for the torrent that was
-        focused is discarded when it eventually completes -- never
-        calls `torrents_trackers()` itself.
-        """
-        self.state.focused_hash = None
-        self.state.focused_tracker_details = None
-        self.state.focused_details_fetched_at = None
-        self.state.focused_tracker_fetch_failed = False
-        self._detail_request_id += 1
-
-    @property
-    def detail_request_id(self) -> int:
-        """The current monotonic detail-fetch generation.
-
-        Read-only outside this module -- `qbit_ops.tui.app` uses it to
-        confirm a deferred Explain result hasn't been superseded by a
-        newer focus change or manual refresh before applying it.
-        """
-        return self._detail_request_id
+    # -- one torrent's detail ----------------------------------------------
 
     @property
     def listed_torrents(self) -> tuple[Any, ...]:
         """The raw torrents of the kept library, as last listed."""
         return tuple(self._raw_torrents)
 
-    def raw_torrent_by_hash(self, torrent_hash: str) -> Any | None:
-        """Look up one raw torrent of the kept library by hash.
-
-        Pure, no I/O -- reads the same cached `_raw_torrents` list
-        `_recompute_visible()` re-filters from. Returns `None` if the
-        torrent is no longer present in the latest snapshot (e.g. it was
-        removed from qBittorrent since it was focused).
-        """
-        for item in self._raw_torrents:
-            if (
-                get_field_as_string(item, "hash").lower()
-                == torrent_hash.lower()
-            ):
-                return item
-        return None
-
-    def snapshots_for(
-        self, hashes: Sequence[str]
-    ) -> tuple[TorrentSnapshot, ...]:
-        """Build `TorrentSnapshot`s for exactly `hashes`, from the
-        already-fetched raw listing -- zero API calls, and independent
-        of `state.visible` (a selected torrent the current filter now
-        hides must still be found here). A hash no longer present is
-        silently dropped, not fabricated."""
-        wanted = {h.lower() for h in hashes}
-        return tuple(
-            build_torrent_snapshot(item)
-            for item in self._raw_torrents
-            if get_field_as_string(item, "hash").lower() in wanted
-        )
-
-    def build_explanation(self) -> ExplanationReport | None:
-        """Build an `ExplanationReport` for the focused torrent -- zero
-        API calls, deterministic: the connection status comes from the
-        last refresh, the queue preferences from
-        `collect_queue_preferences`.
-
-        Delegates to the same `build_torrent_explanation` the CLI's
-        `explain_torrent` uses -- no second, TUI-only catalogue.
-        Returns `None` when nothing is focused or the focused torrent
-        has disappeared from the latest raw snapshot; the caller must
-        treat that as "not found", never open a modal.
-        """
-        if self.state.focused_hash is None:
-            return None
-        raw_torrent = self.raw_torrent_by_hash(self.state.focused_hash)
-        if raw_torrent is None:
-            return None
-        stats = self.state.instance_stats
-        return build_torrent_explanation(
-            raw_torrent,
-            self.state.focused_tracker_details,
-            generated_at=datetime.now(UTC),
-            preferences=self.state.queue_preferences,
-            connection_status=(
-                None if stats is None else stats.connection_status
-            ),
-        )
-
-    def collect_queue_preferences(self, raw_torrent: Any) -> Any | None:
-        """The blocking preferences read of a queued torrent's explanation."""
-        with self._remote_operation() as client:
-            return read_queue_preferences(client, raw_torrent)
-
     def collect_tracker_details(self, torrent_hash: str) -> Any:
         """Perform the blocking `torrents_trackers()` call only.
 
         No state mutation -- safe to call from a background thread.
-        Returns the raw qBittorrent tracker payload; the caller applies
-        it via `apply_tracker_details_success`/`_failure` on the UI
-        thread, which also enforces the stale-result guard.
+        Returns the raw qBittorrent tracker payload.
         """
         with self._remote_operation() as client:
             return read_torrent_trackers(client, torrent_hash)
@@ -3328,111 +2722,6 @@ class TuiController:
             files = judge_delete_files(client, listed, (torrent_hash,))
         return get_safe_tracker_details(trackers), files.shared
 
-    def apply_tracker_details_success(
-        self,
-        request_id: int,
-        torrent_hash: str,
-        raw_trackers: Any,
-    ) -> None:
-        """Apply a successful tracker-details fetch. UI-thread only.
-
-        Discarded if `request_id` no longer matches
-        `_detail_request_id` -- the sole mechanism protecting against
-        out-of-order completion for rapid focus movement (A -> B -> C:
-        only C's result ever applies), since a blocking fetch can't be
-        reliably cancelled once started.
-        """
-        if request_id != self._detail_request_id:
-            return
-        # Safe, structural fields only -- never a raw announce URL, path,
-        # query value, or unsanitized message (see qbit_core.features.torrents).
-        self.state.focused_tracker_details = get_safe_tracker_details(
-            raw_trackers
-        )
-        self.state.focused_peer_discovery = get_peer_discovery_details(
-            raw_trackers
-        )
-        self.state.focused_details_fetched_at = datetime.now(UTC)
-        self.state.focused_tracker_fetch_failed = False
-
-    def apply_tracker_details_failure(
-        self,
-        request_id: int,
-        error: Exception,
-    ) -> None:
-        """Classify and apply a failed tracker-details fetch. UI-thread only.
-
-        Also discarded if stale, per `apply_tracker_details_success`.
-        Re-raises unrecognized exceptions for the caller to treat as an
-        internal error.
-        """
-        if request_id != self._detail_request_id:
-            return
-        failure = classify_recoverable_qbit_failure(error)
-        if failure is None:
-            raise error
-        self.state.last_error = AppError(
-            category=(
-                ErrorCategory.AUTHENTICATION
-                if failure.code == "authentication_failed"
-                else ErrorCategory.UNAVAILABLE
-            ),
-            code=failure.code,
-            message=failure.message,
-        )
-        # Never leave the Details modal reading "Loading..." forever: a
-        # failed fetch is a terminal outcome for this request, distinct
-        # from "still in flight", and must render as such.
-        self.state.focused_tracker_fetch_failed = True
-
-    def set_focus(self, torrent_hash: str | None) -> None:
-        """Focus a torrent by its complete hash, or clear focus with `None`.
-
-        Synchronous convenience composing `begin_focus_change()`,
-        `collect_tracker_details()`, and `apply_tracker_details_success()`/
-        `_failure()`. The real TUI never calls this directly: it runs
-        the fetch on a background worker instead.
-        """
-        request_id = self.begin_focus_change(torrent_hash)
-        if request_id is None:
-            return
-
-        assert torrent_hash is not None  # begin_focus_change's own contract
-        try:
-            raw_trackers = self.collect_tracker_details(torrent_hash)
-        except Exception as error:
-            self.apply_tracker_details_failure(request_id, error)
-            return
-
-        self.apply_tracker_details_success(
-            request_id, torrent_hash, raw_trackers
-        )
-
-    def refresh_focused_details(self) -> None:
-        """Manually re-fetch tracker details for the currently focused torrent.
-
-        No-op when nothing is focused. Never triggered automatically by
-        the periodic refresh tick. Synchronous convenience, same
-        caveat as `set_focus()`.
-        """
-        request_id = self.begin_manual_detail_refresh()
-        if request_id is None:
-            return
-
-        torrent_hash = self.state.focused_hash
-        assert (
-            torrent_hash is not None
-        )  # begin_manual_detail_refresh's contract
-        try:
-            raw_trackers = self.collect_tracker_details(torrent_hash)
-        except Exception as error:
-            self.apply_tracker_details_failure(request_id, error)
-            return
-
-        self.apply_tracker_details_success(
-            request_id, torrent_hash, raw_trackers
-        )
-
     # -- internal -----------------------------------------------------------
 
     def _recompute_visible(self) -> None:
@@ -3442,7 +2731,7 @@ class TuiController:
 
         filtered = select_torrents_from_items(
             self._raw_torrents,
-            self.state.filters,
+            TorrentFilter(),
             snapshots=self._snapshots,
         )
         if self.state.search:
@@ -3465,16 +2754,9 @@ class TuiController:
         # The search engine's own ranking never reaches the table: the
         # operator's chosen sort always wins, applied here regardless of
         # where `matched` came from.
-        matched = sort_torrent_snapshots(
-            matched, self.state.sort.field, self.state.sort.direction
-        )
+        order = SortOrder()
+        matched = sort_torrent_snapshots(matched, order.field, order.direction)
         self.state.visible = replace(filtered, matched=matched)
-
-    def _reconcile_focus(self) -> None:
-        if self.state.focused_hash is None:
-            return
-        if self.state.focused_torrent() is None:
-            self.clear_focus()
 
 
 def _announcing_to(inspection: Inspection, host: str) -> Inspection:
@@ -3562,147 +2844,6 @@ def _counted[
             said = f"{done} of {total} torrent(s) done before this one."
             # The same cause: it tells whether the call may still be done.
             raise RuntimeError(f"{said} {error}") from error.__cause__
-
-
-def _count_stopped_torrents(raw_torrents: list[Any]) -> int:
-    """Count paused/stopped torrents using the existing state helper.
-
-    An additional, overlapping breakdown for the Overview (not folded
-    into `TransferCounts`, which classifies these under
-    `downloading`/`seeding` by direction) -- reuses
-    `is_stopped_state`, the single source of truth for the
-    qBittorrent 4 `paused*` vs 5 `stopped*` naming split.
-    """
-    return sum(
-        1
-        for torrent in raw_torrents
-        if is_stopped_state(get_field_as_string(torrent, "state"))
-    )
-
-
-def _split_skips(
-    plan: BulkTorrentActionPlan,
-) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
-    """Split a plan's skips into (already-satisfied, not-found).
-
-    "Disappeared from the snapshot" and "already in the requested
-    state" are different facts and must never collapse into one
-    message.
-    """
-    not_found = tuple(
-        skip for skip in plan.skipped if skip.reason == "not_found"
-    )
-    satisfied = tuple(
-        skip for skip in plan.skipped if skip.reason != "not_found"
-    )
-    return satisfied, not_found
-
-
-_PAST_TENSE_ACTION: dict[TorrentBulkAction, str] = {
-    "pause": "paused",
-    "resume": "resumed",
-    "start": "started",
-    "reannounce": "reannounced",
-}
-
-
-@dataclass(frozen=True)
-class MutationUiResult:
-    """One completed Apply's truthful, safe, structured outcome.
-
-    Small and immutable so a submitted mutation can still be reported
-    once its `PreviewScreen` is no longer active. Carries only safe
-    data -- counts, hashes, a semantic error category, a sanitized
-    message -- never an exception, traceback, or tracker data.
-    """
-
-    operation_id: int
-    action: TorrentBulkAction
-    status: MutationStatus
-    planned_hashes: tuple[str, ...]
-    submitted_hashes: tuple[str, ...]
-    satisfied_hashes: tuple[str, ...]
-    not_found_hashes: tuple[str, ...]
-    completed_at: datetime
-    error_category: ErrorCategory | None = None
-    error_message: str | None = None
-    cancelled_before_dispatch: bool = False
-    """The Apply lost authority while queued behind the shared remote
-    lock and was abandoned *before* any qBittorrent call. Deliberately
-    a distinct fact rather than a reuse of `error_category`: nothing
-    failed remotely, nothing was submitted, and the operator did not
-    cancel the Preview either. Kept TUI-local (not added to the shared
-    `MutationStatus`) because the CLI has no equivalent window while
-    queued."""
-
-    @classmethod
-    def from_plan(
-        cls,
-        plan: BulkTorrentActionPlan,
-        status: MutationStatus,
-        *,
-        operation_id: int,
-        error_category: ErrorCategory | None = None,
-        error_message: str | None = None,
-        cancelled_before_dispatch: bool = False,
-    ) -> MutationUiResult:
-        satisfied, not_found = _split_skips(plan)
-        submitted = tuple(change.hash for change in plan.changes)
-        nothing_sent = error_category is not None or cancelled_before_dispatch
-        return cls(
-            operation_id=operation_id,
-            action=plan.action,
-            status=status,
-            planned_hashes=submitted
-            + tuple(skip.hash for skip in plan.skipped),
-            submitted_hashes=(() if nothing_sent else submitted),
-            satisfied_hashes=tuple(skip.hash for skip in satisfied),
-            not_found_hashes=tuple(skip.hash for skip in not_found),
-            completed_at=datetime.now(UTC),
-            error_category=error_category,
-            error_message=error_message,
-            cancelled_before_dispatch=cancelled_before_dispatch,
-        )
-
-
-def _classify_mutation_error(
-    error: Exception,
-) -> tuple[ErrorCategory, str]:
-    """Classify an Apply failure into one semantic category + message.
-
-    Outer exception first, then `__cause__` as fallback. All returned
-    text is already safe to render: these are qbit-ops' own error
-    messages, the same ones the refresh path shows in its banner.
-    """
-    classified = _classify_one_mutation_error(error)
-    if classified is not None:
-        return classified
-
-    cause = error.__cause__
-    if isinstance(cause, Exception):
-        classified = _classify_one_mutation_error(cause)
-        if classified is not None:
-            return classified
-
-    return (
-        ErrorCategory.INTERNAL,
-        f"{type(error).__name__}: {sanitize_tracker_text(failure_text(error))}",
-    )
-
-
-def _classify_one_mutation_error(
-    error: Exception,
-) -> tuple[ErrorCategory, str] | None:
-    """One rung of the ladder: classify `error` itself, or `None`."""
-    if isinstance(error, ConfigError):
-        return (ErrorCategory.CONFIGURATION, failure_text(error))
-
-    failure = classify_recoverable_qbit_failure(error)
-    if failure is None:
-        return None
-    if failure.code == "authentication_failed":
-        return (ErrorCategory.AUTHENTICATION, failure.message)
-    return (ErrorCategory.UNAVAILABLE, failure.message)
 
 
 def note_last_backup(controller: TuiController) -> None:

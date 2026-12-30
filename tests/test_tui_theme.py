@@ -1,4 +1,4 @@
-"""No named colour in the TUI outside `state_colours.py`."""
+"""No named colour in the TUI."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from textual.color import Color, ColorParseError
 from tests.support import production_python_files
 
 _TUI = Path(__file__).resolve().parent.parent / "src" / "qbit_ops" / "tui"
-_COLOUR_NAMES = _TUI / "state_colours.py"
 
 _STYLE_WORDS = frozenset(
     "b blink bold dim i italic not on overline r reverse s strike u "
@@ -94,13 +93,10 @@ def _named_colours_in_python(source: str) -> list[str]:
     ]
 
 
-def test_the_tui_names_a_colour_in_one_module() -> None:
+def test_the_tui_names_no_colour() -> None:
     found: Counter[tuple[str, str]] = Counter()
 
     for path in production_python_files(_TUI):
-        if path == _COLOUR_NAMES:
-            continue
-
         for style in _named_colours_in_python(path.read_text("utf-8")):
             found[path.relative_to(_TUI).as_posix(), style] += 1
 

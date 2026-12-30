@@ -7,15 +7,10 @@ tuple-out), so `qbit_ops.tui` and `qbit_ops.cli` share exactly one
 grouping and tie-break logic rather than risking two silently
 diverging definitions of "sort by state".
 
-`SortField` (the eight columns the TUI's local sort exposes) and
-`TorrentSortField` (all thirteen `torrents list --sort` accepts) are kept
-as two distinct enums rather than one grown to thirteen members: the TUI's
-sort-picker modal renders one button pair per `SortField` member, and
-`tests/test_tui_app.py::test_sort_screen_exposes_every_declared_sort_option`
-asserts that correspondence -- widening the enum would silently create
-five field values with no picker entry. Both enums share the same
-string values for their eight common fields, and `_SORT_KEY_FUNCS` is
-keyed by that plain string, so one table of key functions serves both.
+`SortField` is what a `SortOrder` carries, `TorrentSortField` is all
+thirteen `torrents list --sort` accepts. Both enums share the same string
+values for their eight common fields, and `_SORT_KEY_FUNCS` is keyed by
+that plain string, so one table of key functions serves both.
 """
 
 from __future__ import annotations
@@ -48,7 +43,7 @@ class SortDirection(StrEnum):
 
 
 class SortField(StrEnum):
-    """Torrent-table columns the TUI's local sort can order by."""
+    """The columns a `SortOrder` can order by."""
 
     NAME = "name"
     STATE = "state"
@@ -63,8 +58,8 @@ class SortField(StrEnum):
 class TorrentSortField(StrEnum):
     """`torrents list --sort`'s full vocabulary.
 
-    The same eight values as `SortField`, plus five the TUI's table
-    never shows: `size`, `added_on`, `seeding_time`, `freed`, `wasted`.
+    The same eight values as `SortField`, plus `size`, `added_on`,
+    `seeding_time`, `freed` and `wasted`.
     """
 
     NAME = "name"

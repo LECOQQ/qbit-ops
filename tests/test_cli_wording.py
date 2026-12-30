@@ -15,8 +15,6 @@ from typer.testing import CliRunner
 
 from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.features.explain import (
-    ExplanationFinding,
-    ExplanationSeverity,
     NextAction,
     NextStep,
     explain_tracker,
@@ -46,7 +44,6 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import explain as explain_command
 from qbit_ops.command_lines import cli_command
 from qbit_ops.mcp import server, tools
-from qbit_ops.tui import formatting
 from tests.support import FakeQbitClient, make_torrent
 
 HASH = "a" * 40
@@ -494,38 +491,3 @@ def test_a_tracker_that_names_no_host_leaves_no_command(
     )
 
     assert json.loads(result.output)["findings"][0]["next_commands"] == []
-
-
-def test_the_tui_considers_nothing_without_a_command() -> None:
-    finding = ExplanationFinding(
-        code="TORRENT_STALLED_DOWN",
-        severity=ExplanationSeverity.WARNING,
-        title="Download stalled",
-        explanation="A is stalled.",
-        evidence=(),
-        next_steps=(NextStep(NextAction.TRACKER_STATUS, "$(id)"),),
-    )
-
-    assert "Consider" not in formatting._format_finding(finding)
-
-
-def test_the_tui_names_a_key_where_one_does_the_step() -> None:
-    lines = {
-        action: formatting._format_next_step(NextStep(action, HASH))
-        for action in NextAction
-    }
-
-    with_a_key = {NextAction.INSPECT_TORRENT, NextAction.REANNOUNCE_TORRENT}
-    for action, line in lines.items():
-        assert line is not None
-        assert ("$ qbit-ops" in line) is (action not in with_a_key)
-
-
-def test_a_command_the_tui_prints_reads_the_selected_instance(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr("qbit_ops.config._selected", "box")
-
-    line = formatting._format_next_step(NextStep(NextAction.DIAGNOSE, HASH))
-
-    assert line == "  $ qbit-ops doctor --instance box"

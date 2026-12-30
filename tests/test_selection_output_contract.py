@@ -15,7 +15,7 @@ Not duplicated here: the `Trackers` column's presence/absence
 (`tests/test_torrent_filters_cli.py`) and the hash selector's
 exact/ambiguous/absent behaviour (`tests/test_torrents_cli.py`), both
 already locked at the CLI level. The TUI half of the same contract
-lives in `tests/test_tui_app.py`.
+lives in `tests/test_tui_canvas_torrents.py`.
 """
 
 import csv

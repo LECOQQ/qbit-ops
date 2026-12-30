@@ -28,9 +28,6 @@ from qbit_core.qbit.client import (
     failure_text,
 )
 from qbit_ops.cli.app import app
-from qbit_ops.tui.app import QbitOpsTuiApp
-from qbit_ops.tui.state import _classify_one_mutation_error
-from qbit_ops.tui.widgets.status_bar import ConnectionBanner
 
 # Stands for what must not be repeated: a path of the address, a body.
 MARKER = "ZQXJ"
@@ -163,17 +160,13 @@ def test_a_failed_request_is_said_in_our_words(
     failure = classify_recoverable_qbit_failure(error)
     assert failure is not None
     assert failure.message == expected
-    # What the TUI shows for a failed action comes from the same place.
-    mutation = _classify_one_mutation_error(error)
-    assert mutation is not None
-    assert mutation[1] == expected
-    # And what an import reports for a refused batch.
+    # What an import reports for a refused batch.
     assert MARKER not in _error_message(error, 1)
 
 
 @pytest.mark.parametrize("status", [404, 500, 502, 503])
 @pytest.mark.parametrize("api_key", ["", _KEY], ids=["login", "key"])
-async def test_an_http_error_while_connecting_is_said_by_its_code(
+def test_an_http_error_while_connecting_is_said_by_its_code(
     server: _Server,
     monkeypatch: pytest.MonkeyPatch,
     api_key: str,
@@ -205,15 +198,6 @@ async def test_an_http_error_while_connecting_is_said_by_its_code(
         assert expected in result.output
         assert result.exit_code == exit_code
         assert f"{MARKER} body" not in result.output
-
-    tui = QbitOpsTuiApp(host=_address(server))
-    async with tui.run_test(size=(200, 40)) as pilot:
-        banner = tui.query_one("#banner", ConnectionBanner)
-        deadline = time.monotonic() + 10
-        # Not `wait_for_complete`, which raises the worker's own error.
-        while expected not in str(banner.content):
-            assert time.monotonic() < deadline, str(banner.content)
-            await pilot.pause(0.01)
 
 
 def test_a_redirected_request_names_the_setting_not_the_reached_address(

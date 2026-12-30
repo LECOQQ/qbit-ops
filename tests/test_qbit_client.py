@@ -79,7 +79,6 @@ from qbit_ops.cli.exit_codes import (
     ExitCode,
     StatusExitCode,
 )
-from qbit_ops.tui.app import QbitOpsTuiApp
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.support import all_imported_modules
 
@@ -3328,13 +3327,6 @@ async def test_a_programming_error_at_login_is_internal_on_every_surface(
     listed = await asyncio.to_thread(runner.invoke, app, ["torrents", "list"])
     assert listed.exit_code == ExitCode.INTERNAL
 
-    tui = QbitOpsTuiApp(refresh_interval=3600)
-    async with tui.run_test(size=(100, 30)) as pilot:
-        assert tui._refresh_worker is not None
-        await tui._refresh_worker.wait()
-        await pilot.pause()
-        assert tui.controller.state.connection is ConnectionState.HALTED
-
     monkeypatch.setattr(mcp_server, "_cached_client", None)
     with pytest.raises(Exception, match="Error executing tool") as raised:
         await mcp_server.server.call_tool("library_summary", {})
@@ -3358,15 +3350,6 @@ async def test_the_host_tried_stays_readable_on_the_terminal(
     assert listed.exit_code == ExitCode.ERROR
     assert address in listed.stderr
     assert "UNMISTAKABLE" not in listed.stdout + listed.stderr
-
-    tui = QbitOpsTuiApp(refresh_interval=3600)
-    async with tui.run_test(size=(100, 30)) as pilot:
-        assert tui._refresh_worker is not None
-        await tui._refresh_worker.wait()
-        await pilot.pause()
-        banner = str(tui.query_one("#banner").render())
-        assert address in banner
-        assert "UNMISTAKABLE" not in banner
 
 
 # --- a login refused once a session has ended ----------------------------

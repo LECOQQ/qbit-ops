@@ -17,7 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Input
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
@@ -37,14 +36,8 @@ from qbit_ops.config import (
     with_password,
 )
 from qbit_ops.mcp import server
-from qbit_ops.tui.app import QbitOpsTuiApp
-from tests.support import FakeQbitClient, make_interactive
+from tests.support import make_interactive
 from tests.test_mcp_server import _ask
-from tests.test_tui_app import (
-    _release_held_calls,  # noqa: F401  (autouse: releases every held call)
-    _wait_for,
-)
-from tests.test_tui_setup import _connection, _form, _press_save, _settle
 
 HOST = "http://127.0.0.1:1"
 OTHER_HOST = "http://127.0.0.2:1"
@@ -890,40 +883,6 @@ def test_init_writes_the_typed_password_and_runs_nothing(
     assert (config.COMMAND_REMOVED_WARNING in said) is removed
 
 
-@pytest.mark.tui
-async def test_the_form_says_the_command_line_it_removed(
-    tmp_path, command, monkeypatch
-):
-    user_file = _user_file(
-        tmp_path, QBIT_USER=USER, QBIT_PASSWORD_COMMAND=command.line()
-    )
-    _connection(monkeypatch)
-    interface = QbitOpsTuiApp(
-        client_factory=FakeQbitClient,
-        host=HOST,
-        refresh_interval=999.0,
-        needs_setup=True,
-    )
-    notices: list[str] = []
-    monkeypatch.setattr(
-        interface, "notify", lambda message, **_: notices.append(message)
-    )
-
-    async with interface.run_test() as pilot:
-        await _settle(interface, pilot)
-        screen = _form(interface)
-        screen.query_one("#setup-host", Input).value = HOST
-        screen.query_one("#setup-user", Input).value = USER
-        screen.query_one("#setup-password", Input).value = "typed"
-        await pilot.pause()
-        await _press_save(interface, pilot)
-        await _press_save(interface, pilot)  # the file exists: confirm
-
-    assert "QBIT_PASSWORD_COMMAND" not in user_file.read_text()
-    assert config.COMMAND_REMOVED_WARNING in notices
-    assert command.runs == []
-
-
 @pytest.mark.parametrize(
     ("shell", "said"),
     [
@@ -1163,24 +1122,6 @@ def test_ctrl_c_leaves_no_command_running(tmp_path):
         process.wait(timeout=10)
 
     _assert_gone(number)
-
-
-@pytest.mark.tui
-async def test_quitting_the_tui_stops_the_command_it_waits_for(tmp_path):
-    line, pid = _sleeper(tmp_path / "bin")
-    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=line))
-    interface = QbitOpsTuiApp(
-        client_factory=app_services.create_qbit_client,
-        host=HOST,
-        refresh_interval=999.0,
-        needs_setup=False,
-    )
-
-    async with interface.run_test() as pilot:
-        await _wait_for(pilot, lambda: pid.exists() and pid.read_text() != "")
-        number = _started(pid)
-        await pilot.press("q")
-        _assert_gone(number)
 
 
 def _recorded(monkeypatch) -> list[subprocess.Popen]:
@@ -1545,48 +1486,6 @@ def test_windows_starts_every_other_command(monkeypatch, program, argument):
 
 
 # --- a failure that is kept, and the way out of it ------------------------
-
-
-@pytest.mark.tui
-async def test_saving_the_form_runs_a_failed_command_again(
-    tmp_path, command, monkeypatch
-):
-    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line(code=1)))
-    _connection(monkeypatch)
-    sent: list[QbitConfig] = []
-
-    def connect(loaded, **_):
-        sent.append(loaded)
-        return FakeQbitClient()
-
-    monkeypatch.setattr(app_services, "_create_qbit_client", connect)
-    interface = QbitOpsTuiApp(
-        client_factory=app_services.create_qbit_client,
-        host=HOST,
-        refresh_interval=999.0,
-        needs_setup=False,
-    )
-
-    async with interface.run_test() as pilot:
-        await _settle(interface, pilot)
-        command.line()  # the password manager answers now
-        interface.controller.refresh()  # an automatic refresh runs nothing
-        assert len(command.runs) == 1
-
-        await pilot.press("ctrl+o")
-        await _settle(interface, pilot)
-        screen = _form(interface)
-        screen.query_one("#setup-host", Input).value = HOST
-        screen.query_one("#setup-user", Input).value = USER
-        screen.query_one("#setup-password", Input).value = "typed"
-        screen.query_one("#setup-api-key", Input).value = ""
-        await pilot.pause()
-        await _press_save(interface, pilot)
-        await _press_save(interface, pilot)  # the file exists: confirm
-        await _wait_for(pilot, lambda: bool(sent))
-
-    assert len(command.runs) == 2
-    assert sent[0].password == SECRET
 
 
 def test_the_mcp_server_says_to_restart_after_a_failed_command(
