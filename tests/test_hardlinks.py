@@ -33,6 +33,7 @@ from qbit_core.features.hardlinks import (
     reread_links,
     scan_hardlinks,
 )
+from qbit_core.features.shared_files import DeleteFilesReport
 from tests.support import make_torrent
 
 MOVIE = 1000
@@ -1596,19 +1597,32 @@ def _splits(count: int, used: int = 0) -> Iterator[list[int]]:
             yield [block, *rest]
 
 
-def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
+_MadeUp = tuple[
+    _Folders, list[int], list[tuple[int, ...]], list[int], list[int]
+]
+
+
+def _made_up() -> Iterator[_MadeUp]:
     """Two or three torrents, each with its own file, in folders holding up to
-    three names more: the names of each folder, the folder of each torrent,
-    the file each name is of, and the size and outside links of each file."""
+    three names more: the names of each folder, the folder and the names of
+    each torrent, the file each name is of, and the size and outside links of
+    each file."""
     layouts = (
-        ((0, 1), False),
-        ((0, 0), False),
+        ((0, 1), ""),
+        ((0, 0), ""),
         # One folder read under two spellings.
-        ((0, 1), True),
-        ((0, 1, 2), False),
-        ((0, 0, 1), False),
+        ((0, 1), "spelled twice"),
+        # The folder of the second torrent inside that of the first.
+        ((0, 1), "nested"),
+        # Two films and one file which is both torrents'.
+        ((0, 0), "sharing a file"),
+        ((0, 1, 2), ""),
+        ((0, 0, 1), ""),
     )
-    for of, spelled_twice in layouts:
+    for of, how in layouts:
+        holds: list[tuple[int, ...]] = [(t,) for t in range(len(of))]
+        if how == "sharing a file":
+            holds = [(*own, len(of)) for own in holds]
         for extras in itertools.product(range(4), repeat=max(of) + 1):
             folders: _Folders = [[] for _ in extras]
             for torrent, folder in enumerate(of):
@@ -1617,10 +1631,12 @@ def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
             for folder, extra in enumerate(extras):
                 folders[folder] += range(count, count + extra)
                 count += extra
-            if spelled_twice:
+            if how == "spelled twice":
                 folders = [[*folders[0], *folders[1]]] * 2
+            elif how == "nested":
+                folders = [[*folders[0], *folders[1]], folders[1]]
             # Six names would take over twice as long as all the rest.
-            if count > 5:
+            if count > 5 or count <= max(map(max, holds)):
                 continue
             # With five names, a small file linked elsewhere is left out.
             sorts = ((1, 0), (5, 0), (5, 1), (1, 1))[: 3 if count > 4 else 4]
@@ -1628,14 +1644,14 @@ def _made_up() -> Iterator[tuple[_Folders, list[int], list[int], list[int]]]:
                 files = range(max(split) + 1)
                 for kinds in itertools.product(sorts, repeat=len(files)):
                     sizes, outside = zip(*kinds, strict=True)
-                    yield folders, list(of), split, [*sizes, *outside]
+                    yield folders, list(of), holds, split, [*sizes, *outside]
 
 
 def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
     None
 ):
     checked = claimed = 0
-    for folders, of, split, kinds in _made_up():
+    for folders, of, holds, split, kinds in _made_up():
         files = len(kinds) // 2
         sizes, outside = kinds[:files], kinds[files:]
         names = [
@@ -1646,13 +1662,16 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
         # What goes with each set of names, and each set a torrent may be.
         chosen = sorted({name for folder in of for name in folders[folder]})
         everything = sum(1 << name for name in chosen)
+        # As made: the files each torrent holds.
+        own = sum(1 << name for name in set(itertools.chain(*holds)))
+        wanted = [sum(size_of[name] for name in names) for names in holds]
         may_be = []
         for torrent, folder in enumerate(of):
             sets = []
             for length in range(1, len(folders[folder]) + 1):
                 for part in itertools.combinations(folders[folder], length):
                     held = sum(size_of[name] for name in part)
-                    if held == size_of[torrent]:
+                    if held == wanted[torrent]:
                         sets.append(sum(1 << name for name in part))
             may_be.append(sets)
 
@@ -1668,7 +1687,7 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
                 )
                 if not links and whole & mask == whole
             )
-            for mask in worlds.union({everything}, *may_be)
+            for mask in worlds.union({everything, own}, *may_be)
         }
         surely = min(goes[world] for world in worlds)
 
@@ -1688,7 +1707,7 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
                         )
                         for name in folders[folder]
                     ),
-                    on_disk=size_of[torrent],
+                    on_disk=wanted[torrent],
                     root=folder,
                 )
                 for torrent, folder in enumerate(of)
@@ -1704,9 +1723,19 @@ def test_no_figure_claims_more_than_surely_goes_whatever_the_files_are() -> (
             # What is claimed is what surely goes, of the whole selection.
             assert freed == surely, made
             assert freed or not goes[everything], made
+            # Torrents of one folder may well differ: nothing is claimed
+            # which would be short of the files of one of them.
+            if len({tuple(folders[folder]) for folder in of}) == 1:
+                assert freed == goes[own], made
+            # A listing takes folders named alike but for case for one.
+            listed = DeleteFilesReport(
+                freed_bytes=max(wanted), freed_is_minimum=len(set(wanted)) > 1
+            )
+            if not (listed.freed_is_minimum or listed.disproved_by(freed)):
+                assert min(listed.freed_bytes or 0, freed) == surely, made
         if all(
             sum(size_of[name] for name in folders[folder])
-            <= max(size_of[t] for t, its in enumerate(of) if its == folder)
+            <= max(wanted[t] for t, its in enumerate(of) if its == folder)
             for folder in of
         ):
             assert (freed, floor) == (surely, False), made
