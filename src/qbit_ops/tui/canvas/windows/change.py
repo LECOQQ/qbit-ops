@@ -26,6 +26,7 @@ from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import (
     Frame,
+    bounded,
     clipped,
     spelled,
     width_of,
@@ -197,12 +198,15 @@ def failure_line(error: Exception) -> str:
     return why if why.startswith("Failed") else f"Failed: {why}"
 
 
-def not_read(name: str, why: str, width: int = 0) -> str:
+def not_read(name: str, why: str, width: int = 0, past: int = 0) -> str:
     """What is said of an instance which was not read. On `width` cells it
-    keeps to one line: the name gives way, never why."""
+    keeps to one line: the name gives way, never why. A name which fits with
+    `past` cells more stays whole; a cut one keeps to `width`."""
     rest = f": {why}, nothing changes."
     if width:
-        name = clipped(name, max(1, width - len("On ") - len(rest)))
+        room = width - len("On ") - len(rest)
+        whole = clipped(name, max(1, room + past))
+        name = whole if whole == bounded(name) else clipped(name, max(1, room))
     return f"On {name}{rest}"
 
 
@@ -217,13 +221,13 @@ def not_recorded(name: str, why: str) -> Said:
 
 
 def inked(
-    lines: Iterable[Said], palette: Palette, width: int
+    lines: Iterable[Said], palette: Palette, width: int, past: int = 0
 ) -> list[tuple[str, Colour]]:
     """The lines of a preview or of what came of a send, on `width` cells:
     only what failed is inked as an error, an instance not read warns."""
     return [
         (
-            (not_read(line.unread, line.why, width), palette.warning)
+            (not_read(line.unread, line.why, width, past), palette.warning)
             if line.unread
             else (line.text, palette.error if line.warns else palette.soft)
         )
@@ -301,7 +305,7 @@ def ranked(
             past=past if line.unread else 0,
         )
         for line, (text, ink) in zip(
-            lines, inked(lines, palette, width + past), strict=True
+            lines, inked(lines, palette, width, past), strict=True
         )
     ]
 
