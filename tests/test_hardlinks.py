@@ -26,6 +26,7 @@ from qbit_core.features.hardlinks import (
     holds_known_torrent,
     parse_path_map,
     qbittorrent_folder,
+    reread_links,
     scan_hardlinks,
 )
 from tests.support import make_torrent
@@ -1168,3 +1169,168 @@ def test_the_time_limit_stops_what_comes_before_the_reading(
     assert len(compared) < 15
     assert not scan.complete
     assert _why(scan, "0") is UnknownLinks.TIME_LIMIT
+
+
+_A = [("main", "a")]
+
+
+def test_a_reread_takes_the_links_as_they_are_now(tmp_path: Path) -> None:
+    source = _write(tmp_path / "downloads/a.mkv")
+    other = _link(source, tmp_path / "library/a.mkv")
+    scan = _scan(_torrent("a", source))
+    assert scan.freed_bytes(_A) == 0
+
+    other.unlink()
+    erased = reread_links(scan, _A)
+    assert erased is not None and erased.freed_bytes(_A) == MOVIE
+
+    os.link(source, other)
+    linked = reread_links(erased, [("main", "A")])
+    assert linked is not None and linked.freed_bytes(_A) == 0
+
+
+@pytest.mark.parametrize("change", ["gone", "replaced", "resized", "a link"])
+def test_a_file_which_is_no_longer_the_one_read_rereads_nothing(
+    tmp_path: Path, change: str
+) -> None:
+    source = _write(tmp_path / "downloads/a.mkv")
+    _link(source, tmp_path / "library/a.mkv")
+    scan = _scan(_torrent("a", source))
+
+    if change == "resized":
+        with source.open("ab") as file:
+            file.write(b"x")
+    else:
+        source.rename(tmp_path / "away.mkv")
+        if change == "replaced":
+            _write(source)
+        elif change == "a link":
+            source.symlink_to(tmp_path / "away.mkv")
+
+    assert reread_links(scan, _A) is None
+
+
+@pytest.mark.parametrize(
+    "chosen", [("main", "unlisted"), ("main", "half")], ids=["unlisted", "half"]
+)
+def test_a_torrent_which_was_not_read_is_not_reread(
+    tmp_path: Path, chosen: tuple[str, str]
+) -> None:
+    source = _write(tmp_path / "downloads/a.mkv")
+    half = _write(tmp_path / "downloads/half.mkv")
+    scan = _scan(_torrent("a", source), _torrent("half", half, progress=0.5))
+
+    assert reread_links(scan, [*_A, chosen]) is None
+
+
+def test_a_reread_looks_at_the_files_chosen_and_lists_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / "downloads/pack"
+    parts = [_write(pack / "1.mkv"), _write(pack / "2.mkv")]
+    other = _write(tmp_path / "downloads/other.mkv")
+    scan = _scan(
+        _torrent("a", pack, size=2 * MOVIE),
+        _torrent("b", other),
+        _proof(tmp_path),
+    )
+    looked, real = [], os.lstat
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if threading.current_thread().daemon:
+            looked.append(str(path))
+        return real(path, **options)
+
+    def scandir(path: Any) -> Any:
+        raise AssertionError("a folder was listed")
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    assert reread_links(scan, _A) is not None
+    assert sorted(looked) == sorted(map(str, parts))
+
+
+def test_a_reread_gives_up_in_time_and_does_not_pile_up_readers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    film = _write(tmp_path / "downloads/a.mkv")
+    scan = _scan(_torrent("a", film), _proof(tmp_path))
+    release, real, looked = threading.Event(), os.lstat, []
+
+    def lstat(path: Any, **options: Any) -> Any:
+        if str(path) == str(film):
+            looked.append(threading.current_thread())
+            release.wait(30)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    began = time.monotonic()
+    try:
+        found = [reread_links(scan, _A, time_limit=0.05) for _ in range(5)]
+        elapsed = time.monotonic() - began
+    finally:
+        release.set()
+    for reader in looked:
+        reader.join(5)
+
+    assert found == [None] * 5
+    assert elapsed < 5
+    assert len(looked) == 2
+    assert reread_links(scan, _A) is not None
+
+
+def _extracted(tmp_path: Path, *, linked: int) -> tuple[Path, dict[str, Any]]:
+    """A torrent of two parts, and beside them a file which is not its own.
+    The first `linked` of the three have a link outside."""
+    folder = tmp_path / "downloads/archive"
+    files = [_write(folder / name) for name in ("1.r00", "2.r01", "film.mkv")]
+    for file in [*reversed(files)][:linked]:
+        _link(file, tmp_path / "library" / file.name)
+    return folder, _torrent("a", folder, size=2 * MOVIE)
+
+
+@pytest.mark.parametrize(
+    ("linked", "floor"),
+    [(1, True), (2, True), (3, False), (0, False)],
+    ids=["the other file", "one of its parts too", "all", "none"],
+)
+def test_a_folder_with_more_than_its_torrent_beside_a_link_gives_a_floor(
+    tmp_path: Path, linked: int, floor: bool
+) -> None:
+    _, torrent = _extracted(tmp_path, linked=linked)
+
+    scan = _scan(torrent, _proof(tmp_path))
+
+    assert scan.only_a_floor(_A) is floor
+
+
+def test_a_folder_holding_its_torrent_alone_gives_no_floor(
+    tmp_path: Path,
+) -> None:
+    folder, _ = _extracted(tmp_path, linked=1)
+
+    scan = _scan(_torrent("a", folder, size=3 * MOVIE))
+
+    assert not scan.only_a_floor(_A)
+    assert not scan.only_a_floor([("main", "unlisted")])
+
+
+def test_a_torrent_whose_content_path_changed_counts_as_not_read(
+    tmp_path: Path,
+) -> None:
+    moved = _write(tmp_path / "downloads/a.mkv")
+    stays = _write(tmp_path / "downloads/b.mkv")
+    torrents = [_torrent("a", moved), _torrent("b", stays)]
+    scan = _scan(*torrents, _proof(tmp_path))
+    assert scan.since_moved({"main": torrents, "elsewhere": []}) is scan
+
+    now = [_torrent("a", tmp_path / "films/a.mkv"), torrents[1]]
+    since = scan.since_moved({"main": now})
+
+    assert _why(since, "a") is UnknownLinks.NOT_FOUND
+    assert since.torrents["main", "a"].disk is None
+    assert since.freed_bytes(_A) is None
+    assert reread_links(since, _A) is None
+    assert since.found("main")
+    assert since.torrents["main", "b"] == scan.torrents["main", "b"]
