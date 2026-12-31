@@ -33,13 +33,14 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     shown_name,
     tracker_host_or_none,
+    without_keys,
 )
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.mcp import tracker_change
-from tests.support import FakeQbitClient, make_torrent
+from tests.support import FakeQbitClient, make_interactive, make_torrent
 
 FAKE_KEY = "UNMISTAKABLE-FAKE-KEY-0000"
 OTHER_KEY = "UNMISTAKABLE-FAKE-KEY-1111"
@@ -431,6 +432,57 @@ KEYED_HOST = f"{HEX_KEY}.alpha.example"
 NAMES = Path(__file__).parent / "fixtures" / "ordinary_torrent_names.txt"
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        f"{'a2b3c4d5' * 6}qrst.b32.i2p",
+        f"{'a2b3c4d5' * 7}.onion:80",
+        "news-tracker.example:6969",
+    ],
+)
+def test_a_host_without_a_key_stays_whole(host: str) -> None:
+    assert without_keys(host) == host
+    assert without_keys(f"{HEX_KEY}.{host}") == f"<key>.{host}"
+
+
+@pytest.mark.parametrize(
+    "said", ["Filter: tracker=", "Remove tracker ", "Replace "]
+)
+def test_no_question_nor_filter_shows_an_announce_key(
+    said: str,
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_interactive(monkeypatch)
+    url = f"https://{KEYED_HOST}/announce"
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent(hash="a" * 40, tracker=url)],
+            trackers_by_hash={"a" * 40: [{"url": url, "status": 2}]},
+        )
+    )
+    command = {
+        "Filter": ["torrents", "list", "--tracker", KEYED_HOST],
+        "Remove": ["trackers", "remove", "--tracker", KEYED_HOST],
+        "Replace": [
+            "trackers",
+            "replace",
+            "--source",
+            KEYED_HOST,
+            "--target",
+            PLAIN,
+        ],
+    }[said.split()[0].strip(":")]
+    if said.startswith("R"):
+        command.append("--no-dry-run")
+
+    result = runner.invoke(app, command, input="n\n")
+
+    assert f"{said}<key>.alpha.example" in " ".join(result.output.split())
+    assert HEX_KEY not in result.output
+
+
 def test_no_ordinary_torrent_name_is_hidden() -> None:
     names = NAMES.read_text(encoding="utf-8").splitlines()
 
@@ -467,6 +519,11 @@ def test_no_ordinary_torrent_name_is_hidden() -> None:
         "Example passkey {k}",
         "Example passkey is {k}",
         "Example passkey: {u}",
+        "Example passkey: a1b2c3d4-e5f6a7b8_c9d0e1f2",
+        "Example passkey: a1b2c3d4e5f6",
+        "Example passkey: 01234567890123456789012345678901",
+        "https://site.example/title/{s}",
+        "https://site.example|https://tracker.example/{s}/announce",
         "Example authkey={s}",
         "Example torrent_pass={k}",
         "Example rss-key: {k}",

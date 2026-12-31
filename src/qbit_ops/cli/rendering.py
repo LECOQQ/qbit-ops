@@ -125,6 +125,7 @@ from qbit_core.shared.search import SearchHit, SearchMode, SearchResults
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     Selection,
+    TorrentFilter,
     describe_torrent_filter,
     format_category_label,
     torrent_filter_to_dict,
@@ -444,6 +445,19 @@ def prompt_secret(label: str) -> str:
     """Ask for one secret on stderr, without echoing it."""
     return Prompt.ask(
         literal(label, "prompt"), console=err_console, password=True
+    )
+
+
+def describe_shown_filter(filters: TorrentFilter) -> str:
+    """The filter as asked for, a key in a tracker host hidden."""
+    return describe_torrent_filter(
+        replace(
+            filters,
+            trackers=tuple(map(without_keys, filters.trackers)),
+            trackers_excluded=tuple(
+                map(without_keys, filters.trackers_excluded)
+            ),
+        )
     )
 
 
@@ -1899,7 +1913,7 @@ def print_torrent_selection(
         return
 
     if not filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_shown_filter(filters)}")
 
     if not torrents:
         typer.echo("No torrents found.")
@@ -2277,7 +2291,7 @@ def render_torrent_stats(
 
     filters = report.request.filters
     if not filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_shown_filter(filters)}")
 
     console.print(build_torrent_stats_renderable(report))
 
@@ -2494,7 +2508,7 @@ def render_tracker_inventory(
         return
 
     if not report.filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_shown_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -2616,7 +2630,7 @@ def render_tracker_status(
         return
 
     if not report.filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_shown_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -3509,11 +3523,15 @@ def print_addition_details(plan: TrackerAdditionPlan, *, applied: bool) -> None:
     print_table("Details", ["Action", "Name", "Hash"], rows)
 
 
+def _shown_host(tracker: str) -> str:
+    return without_keys(redact_tracker_identity(tracker))
+
+
 def addition_confirmation_message(plan: TrackerAdditionPlan) -> str:
     return (
-        f"Add tracker {redact_tracker_identity(plan.target_tracker)} to "
+        f"Add tracker {_shown_host(plan.target_tracker)} to "
         f"{len(plan.changes)} torrent(s) already using "
-        f"{redact_tracker_identity(plan.source_tracker)}?"
+        f"{_shown_host(plan.source_tracker)}?"
     )
 
 
@@ -3549,7 +3567,7 @@ def print_removal_details(plan: TrackerRemovalPlan, *, applied: bool) -> None:
 
 def removal_confirmation_message(plan: TrackerRemovalPlan) -> str:
     return (
-        f"Remove tracker {redact_tracker_identity(plan.tracker)} from "
+        f"Remove tracker {_shown_host(plan.tracker)} from "
         f"{plan.matched_tracker} torrent(s) "
         f"({plan.removed_url_count} URL(s) total)? Private torrents relying "
         "solely on this tracker will lose their announce."
@@ -3603,8 +3621,8 @@ _KEEP_A_KEY = "To keep one, put {passkey} where it goes in --target."
 
 def replacement_confirmation_message(plan: TrackerReplacementPlan) -> str:
     message = (
-        f"Replace {redact_tracker_identity(plan.source_tracker)} with "
-        f"{redact_tracker_identity(plan.target_tracker)} on "
+        f"Replace {_shown_host(plan.source_tracker)} with "
+        f"{_shown_host(plan.target_tracker)} on "
         f"{plan.matched_source} torrent(s) "
         f"({plan.replaced_url_count} replaced, {plan.removed_url_count} "
         "removed)? Private torrents relying solely on the source tracker "
