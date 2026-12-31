@@ -272,7 +272,7 @@ def normalize_tokens(values: Iterable[str]) -> tuple[str, ...]:
 
     The one shared rule for every comma-separated, multi-value field a
     caller types by hand -- tags, categories, save paths -- so the CLI's
-    `--tag` validation, a filter's CSV field and a TUI modal's tag input
+    `--tag` validation, a filter's CSV field and the TUI's tag input
     can't drift into three different definitions of "blank" or "duplicate".
     """
     return tuple(

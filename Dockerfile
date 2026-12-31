@@ -65,7 +65,7 @@ RUN /usr/local/bin/python -m pip uninstall --yes pip \
 
 # Non-root by default. UID/GID 1000 matches the usual first desktop user,
 # so a bind-mounted ./data is writable without extra flags in the common
-# case; see the README for `--user` when it is not.
+# case; otherwise, pass yours with `docker run --user`.
 RUN groupadd --gid 1000 qbitops \
     && useradd --uid 1000 --gid 1000 --no-create-home --shell /usr/sbin/nologin qbitops \
     && mkdir -p /data \

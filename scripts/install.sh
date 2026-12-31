@@ -4,8 +4,8 @@
 # Usage (pin the URL to a release tag, never to `main`):
 #   curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/vX.Y.Z/scripts/install.sh | sh
 #
-# See README.md, section "Get started", for how to verify this script's
-# published checksum before piping it into a shell.
+# See docs/INSTALL.md, section "Script", for this script's published
+# checksum, to verify it before piping it into a shell.
 #
 # This wraps uv (https://docs.astral.sh/uv/): installing uv first if it
 # is missing, then `uv tool install "qbit-ops[tui]"`. uv downloads its

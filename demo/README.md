@@ -1,15 +1,15 @@
 # qbit-ops demo environment
 
-Three disposable containers for taking safe screenshots and terminal
-recordings of the qbit-ops TUI: two synthetic qBittorrent instances and
-a tracker. No real qBittorrent instance, private tracker, or downloaded
-media is ever involved.
+Three disposable containers for trying the qbit-ops TUI and recording the
+command line safely: two synthetic qBittorrent instances and a tracker. No
+real qBittorrent instance, private tracker, or downloaded media is ever
+involved.
 
 The TUI only ever points at the first instance (the "seeder"). The
 second ("leecher") exists purely to give the seeder a real peer to
 transfer with, so the Overview's rate graph has actual bytes/s to plot
 instead of a flat line. The third answers the fixtures' announce URLs,
-so the Overview's Trackers window has a list rather than nothing.
+so the Trackers page has a list rather than nothing.
 
 ## Prerequisites
 
@@ -97,7 +97,7 @@ where the recorded tracker "moves". The primary URLs carry
 `demo-old-passkey`, a key that is fake at a glance, for the recording
 that replaces it.
 
-The spread is uneven on purpose: the Trackers window is worth showing when
+The spread is uneven on purpose: the Trackers page is worth showing when
 it ranks, and the two failing hosts fail differently, so `trackers
 status` reports an error distinct from a non-answer.
 
@@ -142,5 +142,5 @@ of this is done outside these targets, and the files are copied to
   instead of silently doing nothing.
 - **`make demo-record-cli` fails with "vhs not found"**: install VHS
   separately; it is never a Python dependency of this project.
-- **The Trackers window looks wrong**: check `docker logs qbit-ops-demo-tracker`.
-  `tracker-dead.invalid` is *supposed* to show critical/unreachable.
+- **The Trackers page looks wrong**: check `docker logs qbit-ops-demo-tracker`.
+  `tracker-dead.invalid` is *supposed* to read "Not answering".

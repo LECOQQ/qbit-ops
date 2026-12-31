@@ -5,7 +5,7 @@ Deletes the transfer fixture from the leecher if it is already present
 -- discarding whatever bytes it had downloaded -- and re-adds it from
 zero, rate-limited, pointed at the seeder over the private Docker
 network. Reproducibility matters more than speed here: every
-invocation (`make demo-up`, `make demo-tui`, `make demo-record`)
+invocation (`make demo-up`, `make demo-tui`, `make demo-transfer`)
 restarts the transfer from scratch rather than resuming a partial one,
 so the same torrent takes the same ~30s ramp every time.
 """
