@@ -850,18 +850,142 @@ def test_doctor_names_the_command_that_failed(tmp_path, command, connections):
     _assert_shows_no_secret(result)
 
 
+def _init_as_another_user(monkeypatch, instance=None):
+    """Run `init` for `HOST` and the user `another`, `typed` as password;
+    what it said, whether it asked a password, those it signed in with."""
+    arguments = ["init", "--force"]
+    if instance:
+        arguments += ["--instance", instance]
+    make_interactive(monkeypatch)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_line",
+        lambda label, **_: HOST if label == "Host" else "another",
+    )
+    asked: list[str] = []
+
+    def secret(label: str) -> str:
+        asked.append(label)
+        return "" if label.startswith("API key") else "typed"
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_secret", secret)
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", lambda _: True)
+    tried: list[QbitConfig] = []
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", tried.append
+    )
+
+    result = CliRunner().invoke(app, arguments)
+
+    assert result.exit_code == 0
+    _assert_shows_no_secret(result)
+    return (
+        " ".join((result.stdout + result.stderr).split()),
+        "Password" in asked,
+        [loaded.password for loaded in tried],
+    )
+
+
+def _commanded(line, instance=None, **more):
+    """The lines of a user file whose password comes from the command."""
+    prefix = f"QBIT_{instance.upper()}_" if instance else "QBIT_"
+    login = {"HOST": HOST, "USER": USER, **more, "PASSWORD_COMMAND": line}
+    lines = {f"{prefix}{name}": value for name, value in login.items()}
+    return {**lines, **({"QBIT_INSTANCES": instance} if instance else {})}
+
+
+@pytest.mark.parametrize("code", [0, 3])
+@pytest.mark.parametrize("instance", [None, "nas"])
+def test_init_neither_asks_nor_writes_a_password_a_command_gives(
+    tmp_path, command, monkeypatch, instance, code
+):
+    user_file = _user_file(
+        tmp_path, **_commanded(command.line(code=code), instance)
+    )
+
+    said, asked, tried = _init_as_another_user(monkeypatch, instance)
+
+    assert not asked
+    assert len(command.runs) == 1
+    assert tried == [SECRET] * (code == 0)
+    prefix = "QBIT_NAS_" if instance else "QBIT_"
+    written = user_file.read_text()
+    assert f'{prefix}USER="another"' in written
+    assert f"{prefix}PASSWORD_COMMAND=" in written
+    assert f"{prefix}PASSWORD=" not in written
+    assert f"{prefix}PASSWORD_COMMAND" in said
+    assert "password saved in this file" not in said
+    assert "line was removed" not in said
+    assert ("exited with code 3" in said) is (code == 3)
+
+
+@pytest.mark.parametrize("instance", [None, "nas"])
+def test_init_runs_the_command_as_it_reads_once_saved(
+    tmp_path, command, monkeypatch, instance
+):
+    """The password of the user before would count as a refused login."""
+    user = "${QBIT_NAS_USER}" if instance else "${QBIT_USER}"
+    _user_file(tmp_path, **_commanded(f"{command.line()} {user}", instance))
+
+    _, _, tried = _init_as_another_user(monkeypatch, instance)
+
+    assert tried == [SECRET]
+    assert ["'another'" in run for run in command.runs] == [True]
+
+
+@pytest.mark.parametrize("instance", [None, "nas"])
+def test_init_says_a_password_beside_the_command_is_removed(
+    tmp_path, command, monkeypatch, instance
+):
+    user_file = _user_file(
+        tmp_path, **_commanded(command.line(), instance, PASSWORD="typed")
+    )
+
+    said, _, _ = _init_as_another_user(monkeypatch, instance)
+
+    name = "QBIT_NAS_PASSWORD" if instance else "QBIT_PASSWORD"
+    assert f"{name}=" not in user_file.read_text()
+    assert f"The {name} line was removed" in said
+
+
+def test_init_asks_no_password_when_the_shell_exports_the_command(
+    tmp_path, command, monkeypatch
+):
+    user_file = _user_file(tmp_path, **_login())
+    monkeypatch.setenv("QBIT_PASSWORD_COMMAND", command.line())
+
+    said, asked, tried = _init_as_another_user(monkeypatch)
+
+    assert not asked
+    assert tried == [SECRET]
+    assert "QBIT_PASSWORD" not in user_file.read_text()
+    assert "QBIT_PASSWORD_COMMAND, exported by this shell," in said
+
+
+def test_init_asks_the_password_when_the_shell_turns_the_command_off(
+    tmp_path, command, monkeypatch
+):
+    user_file = _user_file(tmp_path, **_commanded(command.line()))
+    monkeypatch.setenv("QBIT_PASSWORD_COMMAND", "")
+
+    _, asked, tried = _init_as_another_user(monkeypatch)
+
+    assert asked
+    assert tried == ["typed"]
+    assert command.runs == []
+    assert "QBIT_PASSWORD=" in user_file.read_text()
+
+
 @pytest.mark.parametrize(
-    ("named", "commanded", "answered", "kept"),
+    ("named", "commanded", "answered"),
     [
-        (True, True, HOST, True),
-        (True, True, OTHER_HOST, False),
-        (False, True, HOST, False),
-        (False, False, HOST, False),
+        (True, True, OTHER_HOST),
+        (False, True, HOST),
+        (False, False, HOST),
     ],
-    ids=["same", "other", "unnamed", "no-command"],
+    ids=["other", "unnamed", "no-command"],
 )
 def test_init_writes_the_typed_password_and_runs_nothing(
-    tmp_path, command, monkeypatch, named, commanded, answered, kept
+    tmp_path, command, monkeypatch, named, commanded, answered
 ):
     lines = _login(QBIT_PASSWORD_COMMAND=command.line())
     if not commanded:
@@ -891,9 +1015,9 @@ def test_init_writes_the_typed_password_and_runs_nothing(
     written = user_file.read_text()
     assert "typed" in written
     assert SECRET not in written
-    assert ("QBIT_PASSWORD_COMMAND" in written) is kept
+    assert "QBIT_PASSWORD_COMMAND" not in written
     said = " ".join((result.stdout + result.stderr).split())
-    assert ("wins over the password saved in this file" in said) is kept
+    assert "wins over the password saved in this file" not in said
     removed = commanded and not named
     assert (config.COMMAND_REMOVED_WARNING in said) is removed
 

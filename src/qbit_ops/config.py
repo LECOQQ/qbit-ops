@@ -28,6 +28,7 @@ from qbit_core.config import (
     CONNECTION_VARIABLES,
     HOST_VARIABLE,
     PASSWORD_COMMAND_VARIABLE,
+    PASSWORD_VARIABLE,
     QbitConfig,
     normalize_value,
     validate_api_key,
@@ -36,6 +37,7 @@ from qbit_core.errors import InvalidInputError
 from qbit_core.features.connection_setup import (
     MaskingKind,
     MaskingSource,
+    build_connection_config,
     detect_masking_sources,
     read_env_file_to_replace,
     render_env_file,
@@ -207,6 +209,7 @@ __all__ = [
     "selected_instance",
     "keep_default_name",
     "unused_secret_reason",
+    "with_saved_command",
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
@@ -729,7 +732,43 @@ def unused_secret_reason(
         return None
     return (
         f"{read.password_command} gives this password: a typed one would not "
-        "be used. Remove that line from the settings file to type one."
+        "be used. Leave it empty, or remove that line from the settings file."
+    )
+
+
+@_one_pass()
+def with_saved_command(
+    name: str, host: str, user: str
+) -> "_CommandConfig | None":
+    """The connection to `host` as `user` when, once it is saved, a command
+    gives the password of the instance `name`: that of the shell, or the one
+    the settings file keeps; `None` when a password is to be typed."""
+    path = trusted_env_file()
+    skipped = os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()
+    if skipped or path.is_fifo():
+        return None
+    values, text = _read_env_file(path)
+    names = instance_variables(name, _listing(values))
+    variable = names.password_command
+    exported = _set_by_the_shell(variable)
+    command = _exported(variable) if exported else values.get(variable) or ""
+    if not command.strip() or (
+        not exported and _command_removed(text, values, names, host)
+    ):
+        return None
+    asked = build_connection_config(host=host, username=user, password=None)
+    if not exported:
+        # It may read a line this connection changes, such as the user.
+        with reading_instance(name, new=True):
+            text = keep_other_lines(asked.host, text, render_env_file(asked))
+        written = DotEnv(None, stream=StringIO(text), interpolate=False)
+        command = _resolved(written.parse(), True).get(variable) or ""
+    return _CommandConfig(
+        host=asked.host,
+        username=asked.username,
+        command=normalize_value(command),
+        variable=variable,
+        origin=None if exported else path,
     )
 
 
@@ -2330,6 +2369,16 @@ def keep_other_lines(
         if warnings is not None:
             warnings.append(f"Nothing was saved. {error}")
         return existing
+    given = {binding.key for binding in parse_stream(StringIO(connection))}
+    if (
+        warnings is not None
+        and (values.get(names.password) or "").strip()
+        and not given & {PASSWORD_VARIABLE, API_KEY_VARIABLE}
+    ):
+        warnings.append(
+            f"The {names.password} line was removed from the file: "
+            f"{names.password_command} gives the password."
+        )
     if several:
         return _replace_instance(
             host, existing, connection, values, names, warnings
@@ -2744,6 +2793,8 @@ def _command_over_saved_password(
     kind = MaskingKind.PASSWORD_COMMAND
     if normalize_value(saved.get(names.api_key) or ""):
         kind = MaskingKind.PASSWORD_COMMAND_OVER_KEY
+    elif not normalize_value(saved.get(names.password) or ""):
+        return ()
     return (
         MaskingSource(
             kind=kind,
