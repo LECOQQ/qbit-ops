@@ -4,7 +4,7 @@ description: "L'Overview de qbit-ops tui montre ce que vous envoyez et recevez, 
 lang: fr
 translation: tui/overview/
 ---
-<!-- translates: docs/tui/overview.md 820f21a96d1e -->
+<!-- translates: docs/tui/overview.md 6692eb7f47cd -->
 
 # Overview
 
@@ -22,7 +22,7 @@ Appuyez sur `1` dans `qbit-ops tui`.
 - **Needs you**, le pire d'abord : torrents en échec, trackers en panne, téléchargements bloqués, torrents non enregistrés et la place qu'ils libéreraient. Aussi un qBittorrent hors ligne, ou que personne ne peut joindre.
 - **Arriving** : les prochains téléchargements à finir.
 - **Library** : ce que vous partagez, envoyé et reçu, et votre ratio.
-- **Disks** : la place libre de chaque dossier.
+- **Disks** : la place libre de chaque disque, nommé par le dossier que ses torrents partagent.
 
 ## 🎯 Ce que vous pouvez faire
 

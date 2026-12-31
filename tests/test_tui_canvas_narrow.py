@@ -1258,10 +1258,11 @@ def _on_disks(*free: int) -> Shell:
     ("free", "said"),
     [
         ((2150 * GIB, 61 * GIB), "/data 2.1 TiB  /ssd 61 GiB"),
-        ((2150 * GIB, 3481 * GIB), "/data 2.1 TiB  +1 more"),
+        ((2150 * GIB, 3481 * GIB), "/data 2.1 TiB  /ssd 3.4 TiB"),
+        ((2150 * GIB, 3481 * GIB, 9000 * GIB), "/data 2.1 TiB  +2 more"),
         ((1000 * GIB, 1000 * GIB), "/data 1000 GiB  +1 more"),
     ],
-    ids=["little to lose", "no decimal under 10", "a disk too many"],
+    ids=["little to lose", "both", "no decimal under 10", "a disk too many"],
 )
 def test_the_disks_of_a_small_overview_lose_decimals_before_a_disk(
     free: tuple[int, ...], said: str
@@ -1299,7 +1300,7 @@ def _four_needs(free: int, limited: bool = False) -> _Together:
     ("free", "said"),
     [
         (61 * GIB, "home 61 GiB  attic 61 GiB"),
-        (10**12, "1.8 TiB free in all"),
+        (1000 * GIB, "2.0 TiB free in all"),
     ],
     ids=["side by side", "in all"],
 )

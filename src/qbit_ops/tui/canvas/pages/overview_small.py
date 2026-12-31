@@ -132,7 +132,7 @@ def draw_section(
     ink = palette.text if whole else palette.faint
     after = frame.write(2, top, name, ink, bold=whole)
     if name == "Disks" and not lines:
-        _disks_beside(frame, data.disks, after + 3, top, in_all)
+        _disks_beside(frame, data.disks, after + 2, top, in_all)
         return
     if not lines:
         frame.write(2, top + 1, "nothing", palette.soft)

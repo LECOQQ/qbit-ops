@@ -22,7 +22,8 @@ Press `1` in `qbit-ops tui`.
   qBittorrent that is offline, or that nobody can reach.
 - **Arriving**: the next downloads to finish.
 - **Library**: what you seed, sent and received, and your ratio.
-- **Disks**: the free space in each folder.
+- **Disks**: the free space of each disk, named by the folder its torrents
+  share.
 
 ## 🎯 What you can do
 

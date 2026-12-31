@@ -17,7 +17,7 @@ from qbit_core.features.peers import (
     TorrentTraffic,
     merge_peer_traffic,
 )
-from qbit_core.features.space import DiskFreeSpace
+from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import counted, plural, short_rate
@@ -424,13 +424,22 @@ def _arrivals(
     return tuple(coming[:ARRIVALS_SHOWN])
 
 
+@lru_cache(maxsize=4)
+def _by_disk(read: tuple[DiskFreeSpace, ...]) -> tuple[Disk, ...]:
+    """Kept: one reading of the disks outlasts many of the library."""
+    return tuple(
+        Disk(spelled(one.path), one.free_bytes)
+        for one in free_space_by_disk(read)
+    )
+
+
 def _disks(
     instance: InstanceStats, read: tuple[DiskFreeSpace, ...] | None
 ) -> tuple[Disk, ...]:
-    """A disk per save path, the default one first. Until they are read,
-    the one the refresh tells."""
+    """The disk of the default save path, then the others. Until they are
+    read, the one the refresh tells."""
     if read:
-        return tuple(Disk(spelled(one.path), one.free_bytes) for one in read)
+        return _by_disk(read)
     if instance.free_space_bytes is None:
         return ()
     return (Disk("Main disk", instance.free_space_bytes),)

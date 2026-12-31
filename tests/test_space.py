@@ -14,7 +14,9 @@ from typer.testing import CliRunner
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
 from qbit_core.features.space import (
     MAX_FREE_SPACE_READS,
+    DiskFreeSpace,
     build_space_usage,
+    free_space_by_disk,
     read_free_space,
     split_smallest,
 )
@@ -197,6 +199,125 @@ def test_paths_past_the_bound_are_listed_as_unknown() -> None:
     assert [disk.free_bytes for disk in disks[-4:]] == [1, None, None, None]
     assert [disk.over_limit for disk in disks[-4:]] == [False, True, True, True]
     assert not any(disk.over_limit for disk in disks[:-3])
+
+
+def test_the_reads_are_shared_between_the_folders() -> None:
+    crowded = [f"/srv/films/{index:03}" for index in range(60)]
+    others = ["/srv/tv/a", "/srv/tv/b", "/ssd"]
+    client = FakeQbitClient()
+    client.free_space_at = dict.fromkeys([*crowded, *others, "/data"], 1)
+
+    disks = read_free_space(
+        client,
+        [_torrent(path, path, "") for path in [*crowded, *others]],
+        api_version="2.15.2",
+        default_path_free=None,
+    )
+
+    read = [disk.path for disk in disks if not disk.over_limit]
+    unread = [disk.path for disk in disks if disk.over_limit]
+    assert len(read) == MAX_FREE_SPACE_READS
+    assert set(others) < set(read)
+    # What was read comes first, each part in path order.
+    assert [disk.path for disk in disks] == [*read, *unread]
+    assert read == ["/data", *sorted(read[1:])]
+    assert unread == sorted(unread)
+
+
+_GIB = 2**30
+
+
+@pytest.mark.parametrize(
+    ("read", "disks"),
+    [
+        (
+            {"/srv/a": 9, "/srv/b/c": 9, "/srv/b/d": 9, "/ssd/x": 5},
+            {"/srv": 9, "/ssd/x": 5},
+        ),
+        ({"/srv/tv": 9, "/srv/tv/new": 9}, {"/srv/tv": 9}),
+        ({"/srv/a": 9, "/srv/b": 8.9}, {"/srv": 8.9}),
+        ({"/srv/a": 9, "/srv/b": 8}, {"/srv/a": 9, "/srv/b": 8}),
+        ({"/data": 9, "/ssd": 9, "/": 9}, {"/data": 9, "/ssd": 9, "/": 9}),
+        (
+            {"/srv/a": 9, "/srv/b": 9, "/mnt/x": 9},
+            {"/srv": 9, "/mnt/x": 9},
+        ),
+        ({"/srv/tv": 9, "/srv/tv-4k": 9}, {"/srv": 9}),
+        ({"D:\\a\\x": 9, "D:\\a\\y": 9}, {"D:\\a": 9}),
+        ({"D:/films": 9, "D:/tv": 9, "E:/tv": 9}, {"D:/": 9, "E:/tv": 9}),
+        (
+            {r"\\nas\one\a": 9, r"\\nas\one\b": 9, r"\\nas\two\a": 9},
+            {r"\\nas\one": 9, r"\\nas\two\a": 9},
+        ),
+    ],
+    ids=[
+        "one folder",
+        "inside another",
+        "written meanwhile",
+        "two disks",
+        "nothing shared",
+        "as full by chance",
+        "names alike",
+        "a drive",
+        "two drives",
+        "two shares",
+    ],
+)
+def test_the_paths_of_one_disk_are_one_line(
+    read: dict[str, float], disks: dict[str, float]
+) -> None:
+    found = free_space_by_disk(
+        [DiskFreeSpace(path, int(gib * _GIB)) for path, gib in read.items()]
+    )
+
+    assert {disk.path: disk.free_bytes for disk in found} == {
+        path: int(gib * _GIB) for path, gib in disks.items()
+    }
+    # The disk of the default save path stays the first.
+    assert next(iter(read)).startswith(found[0].path)
+
+
+def test_a_path_without_a_figure_goes_with_the_folder_that_holds_it() -> None:
+    read = [
+        DiskFreeSpace("/srv/a", None, over_limit=True),
+        DiskFreeSpace("/srv/tv/a", 9 * _GIB),
+        DiskFreeSpace("/srv/tv/b", 9 * _GIB),
+        DiskFreeSpace("/srv/b/c", None, over_limit=True),
+        DiskFreeSpace("/srv/tv/c/d", None, over_limit=True),
+    ]
+
+    assert free_space_by_disk(read) == (
+        DiskFreeSpace("/srv/tv", 9 * _GIB),
+        DiskFreeSpace("/srv", None, over_limit=True),
+    )
+
+
+def test_an_older_web_api_gives_one_disk_and_what_it_does_not_say() -> None:
+    library = [
+        _torrent(path, path, "")
+        for path in ("/data/tv", "/data/films", "/srv/a", "/srv/b")
+    ]
+
+    disks = read_free_space(
+        FakeQbitClient(), library, api_version="2.11.0", default_path_free=7
+    )
+
+    assert free_space_by_disk(disks) == (
+        DiskFreeSpace("/data", 7),
+        DiskFreeSpace("/srv", None),
+    )
+
+
+def test_two_disks_under_one_folder_do_not_share_a_name() -> None:
+    free = {"/srv/a": 9, "/srv/b": 5, "/srv/c": 9, "/srv/d": 5}
+    free |= {"/srv/b/x": 2, "/srv/b/y": 2}
+    read = [DiskFreeSpace(path, gib * _GIB) for path, gib in free.items()]
+
+    assert [disk.path for disk in free_space_by_disk(read)] == [
+        "/srv/a",
+        "/srv/d",
+        "/srv/b",
+    ]
 
 
 def test_no_path_is_past_the_bound_when_none_is_read() -> None:
