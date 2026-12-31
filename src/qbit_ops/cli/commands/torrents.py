@@ -2040,8 +2040,8 @@ def delete(
         typer.Option(
             "--with-data",
             help=(
-                "Also delete the downloaded files, except those another "
-                "torrent uses or may use."
+                "Also delete the downloaded files, except those a torrent "
+                "you did not select uses or may use."
             ),
         ),
     ] = False,
@@ -2050,8 +2050,8 @@ def delete(
         typer.Option(
             "--delete-shared-files",
             help=(
-                "With --with-data, also delete the files another torrent "
-                "uses or may use: it loses them."
+                "With --with-data, also delete the files a torrent you did "
+                "not select uses or may use: it loses them."
             ),
         ),
     ] = False,

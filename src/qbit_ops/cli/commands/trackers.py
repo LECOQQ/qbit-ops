@@ -184,7 +184,8 @@ _INDEX_HELP = (
     "them."
 )
 _STDIN_HELP = (
-    "Read the passkey of --target from standard input; to apply, add --yes."
+    "Read the passkey of --target from standard input; to apply, add "
+    "--no-dry-run --yes."
 )
 
 
@@ -1199,7 +1200,8 @@ def replace_tracker_passkey_command(
             "--passkey-stdin",
             help=(
                 "Read the old key, then the new one, one per line (the "
-                "new one alone with --tracker); to apply, add --yes."
+                "new one alone with --tracker); to apply, add --no-dry-run "
+                "--yes."
             ),
         ),
     ] = False,

@@ -70,7 +70,7 @@ def export_backup(
         OutputFormat | None,
         typer.Option(
             "--format",
-            help="Output format; --output writes json (the default) or jsonl.",
+            help="Output format; --output writes json, or jsonl if you ask.",
             metavar=format_metavar("backup_export"),
         ),
     ] = None,
