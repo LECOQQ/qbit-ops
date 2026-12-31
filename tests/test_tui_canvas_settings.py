@@ -21,7 +21,12 @@ from qbit_ops.cli.app import app
 from qbit_ops.history_store import Visit, history_path, load_history
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
-from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
+from qbit_ops.tui.canvas.pages import overview
+from qbit_ops.tui.canvas.pages.overview_data import (
+    client_rows,
+    read_country,
+    short_paths,
+)
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows import statistics
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
@@ -44,6 +49,7 @@ from tests.canvas_library import (
     torrent,
     wait,
 )
+from tests.support import FakeQbitClient
 
 pytestmark = pytest.mark.tui
 
@@ -1026,6 +1032,170 @@ def test_a_country_with_nothing_moving_still_says_who() -> None:
 
     assert "Nothing moving" in shown and "Moving Now" not in shown
     assert _shares(shown, "Clients")[0] == ("qBittorrent", 6)
+
+
+def _exchanging(*hosts: tuple[str, ...], clients: int = 1) -> FakeQbitClient:
+    """Torrents exchanged with France, each on the trackers of `hosts`, and
+    one on another tracker with nobody there."""
+    client = library_client(
+        torrents=[
+            torrent(number, state="uploading", upspeed=1000, num_leechs=1)
+            for number in range(1, len(hosts) + 1)
+        ]
+        + [torrent(99)]
+    )
+    client.peers_by_hash = {}
+    for number, each in enumerate([*hosts, ("elsewhere.example",)], start=1):
+        torrent_hash = client.torrents[number - 1]["hash"]
+        client.trackers_by_hash[torrent_hash] = [
+            {"url": f"https://{host}/announce", "status": 2, "msg": ""}
+            for host in each
+        ]
+    for number in range(1, len(hosts) + 1):
+        client.peers_by_hash[f"{number:040x}"] = _french(1, clients=clients)
+    return client
+
+
+def _french(rate: int, *, clients: int = 1) -> list[dict[str, Any]]:
+    return [
+        {
+            "country_code": "fr",
+            "client": f"client{number}/1.0",
+            "up_speed": rate * 1024,
+            "dl_speed": 0,
+        }
+        for number in range(clients)
+    ]
+
+
+def _in_france(client: FakeQbitClient) -> Shell:
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    shell.press_key("down")
+    wait(shell, 1)
+    return shell
+
+
+def _parts(shown: str) -> dict[str, int]:
+    """The titles of the view of a country, and the row of each."""
+    rows = [line.strip() for line in shown.split("\n")]
+    titles = ("Moving Now", "Clients", "How They Found You", "Trackers")
+    return {
+        title: number
+        for number, row in enumerate(rows)
+        for title in titles
+        if row.startswith(title)
+    }
+
+
+def test_a_country_counts_the_torrents_of_each_tracker() -> None:
+    both, one = ("a.example", "b.example"), ("b.example",)
+
+    shown = _right_column(_in_france(_exchanging(both, one, one)))
+
+    top = _parts(shown)["Trackers"]
+    lines = [line.split() for line in shown.split("\n")]
+    assert lines[top] == ["Trackers", "torrents"]
+    # That of a torrent nobody there exchanges is not among them.
+    assert lines[top + 2 : top + 5] == [
+        ["b.example", "3"],
+        ["a.example", "1"],
+        [],
+    ]
+
+
+def test_one_blank_line_parts_each_thing_said_of_a_country() -> None:
+    shown = _right_column(_in_france(_exchanging(("a.example",), clients=2)))
+
+    rows = [line.strip() for line in shown.split("\n")]
+    parts = _parts(shown)
+    assert len(parts) == 4
+    for title, top in parts.items():
+        assert rows[top - 1] == rows[top + 1] == "", title
+        assert title == "Moving Now" or rows[top - 2], title
+
+
+@pytest.mark.parametrize(
+    ("height", "said"),
+    [
+        (36, []),
+        # "+4 more" alone would say nothing.
+        (38, []),
+        (39, ["host1.example 4", "+3 more"]),
+        (40, ["host1.example 4", "host2.example 3", "+2 more"]),
+    ],
+)
+def test_the_trackers_of_a_country_take_the_lines_left(
+    height: int, said: list[str]
+) -> None:
+    hosts = [f"host{number}.example" for number in range(1, 5)]
+    client = _exchanging(*(tuple(hosts[:count]) for count in (4, 3, 2, 1)))
+    sources = ["", "H", "X", "L", "I"]
+    client.peers_by_hash[f"{1:040x}"] = [
+        {**peer, "flags": flag}
+        for peer, flag in zip(_french(1, clients=5), sources, strict=True)
+    ]
+
+    shell = _in_france(client)
+    lines = screen(shell, 120, height).split("\n")
+
+    shown = [" ".join(line[92:].split()) for line in lines[:-2]]
+    assert ("Trackers torrents" in shown) is bool(said)
+    if said:
+        top = shown.index("Trackers torrents")
+        assert shown[top + 2 : top + 2 + len(said)] == said
+
+
+def test_what_is_said_of_a_country_holds_still_over_the_readings() -> None:
+    hosts = [("a.example",)] * 4
+    client = _exchanging(*hosts, clients=3)
+    shell = _in_france(client)
+    before = _parts(_right_column(shell))
+
+    # Torrents stop and clients leave, then come back.
+    for moving, clients in ((1, 3), (0, 1), (2, 2), (4, 3)):
+        for number in range(1, 5):
+            client.peers_by_hash[f"{number:040x}"] = _french(
+                int(number <= moving), clients=clients
+            )
+        read_again(shell)
+        wait(shell, 1)
+        assert _parts(_right_column(shell)) == before, (moving, clients)
+
+    # Another country, or this one chosen again: as tall as it is now.
+    client.peers_by_hash[f"{1:040x}"] = _french(1)
+    for number in range(2, 5):
+        del client.peers_by_hash[f"{number:040x}"]
+    read_again(shell)
+    shell.press_key("escape")
+    wait(shell, 1)
+    shell.press_key("down")
+    wait(shell, 1)
+    assert _parts(_right_column(shell))["Clients"] == before["Clients"] - 3
+
+
+def test_a_country_is_read_once_per_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def read(country: Any, sources: Any) -> Any:
+        calls.append(country.code)
+        return read_country(country, sources)
+
+    monkeypatch.setattr(overview, "read_country", read)
+    shell = _in_france(_exchanging(("a.example",)))
+    for _ in range(3):
+        wait(shell, 0.1)
+        screen(shell)
+    assert calls == ["FR"]
+
+    read_again(shell)
+    wait(shell, 0.1)
+    screen(shell)
+
+    assert calls == ["FR", "FR"]
 
 
 @pytest.mark.parametrize(

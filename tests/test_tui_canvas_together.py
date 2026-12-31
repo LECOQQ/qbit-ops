@@ -499,6 +499,27 @@ def test_the_peers_of_a_country_come_from_every_instance() -> None:
     assert "Peers could not be read" in screen(both.shell)
 
 
+def test_the_trackers_of_a_country_come_from_every_instance() -> None:
+    both = _peers_read()
+    hosts = {"home": ("a.example", "b.example"), "attic": ("b.example",)}
+    for name, each in hosts.items():
+        both.clients[name].trackers_by_hash[f"{4:040x}"] = [
+            {"url": f"https://{host}/announce", "status": 2, "msg": ""}
+            for host in each
+        ]
+        controller = both.controllers[name]
+        controller.apply_trackers(controller.collect_trackers())
+
+    both.press("down")
+    wait(both.shell, 1)
+    said = screen(both.shell, 120, 40)
+
+    # Of one hash on both, each instance has a torrent of its own.
+    assert re.search(r"b\.example +2\n", said)
+    assert re.search(r"a\.example +1\n", said)
+    assert "on-home.iso" in said and "on-attic.iso" in said
+
+
 def test_a_lost_instance_leaves_the_peers_of_a_country() -> None:
     both = _peers_read()
     both.press("down", "enter")

@@ -18,6 +18,7 @@ from qbit_ops.tui.canvas.flow import CountryFlow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
 from qbit_ops.tui.canvas.pages.overview_data import (
     Attention,
+    CountryView,
     Disk,
     OverviewData,
     Severity,
@@ -263,13 +264,12 @@ def draw_country(
     frame: Frame,
     name: str,
     flow: CountryFlow,
-    torrents: int,
-    moving: Sequence[tuple[str, int, bool]],
+    view: CountryView,
 ) -> None:
-    """The chosen country, in place of the sections: `moving` is its
-    torrents at work, each with its rate and whether it sends."""
+    """The chosen country, in place of the sections."""
     palette = frame.palette
-    said = f"{plural(flow.peers, 'peer')}, {plural(torrents, 'torrent')}"
+    count = plural(view.torrents, "torrent")
+    said = f"{plural(flow.peers, 'peer')}, {count}"
     frame.write_right(_END, _COUNTRY, said, palette.faint)
     frame.write(2, _COUNTRY, clipped(name, _END - 3 - len(said)), bold=True)
     x = 2
@@ -286,7 +286,7 @@ def draw_country(
         frame.write(2, _COUNTRY + 1, "Nothing moving", palette.faint)
     frame.write(2, _COUNTRY + 3, "Moving Now", palette.faint)
     top = _COUNTRY + 4
-    shown = moving[: max(0, frame.height - 18)]
+    shown = view.moving[: max(0, frame.height - 18)]
     if not shown:
         frame.write(2, top, "nothing", palette.soft)
     for y, (torrent, rate, sends) in enumerate(shown, start=top):

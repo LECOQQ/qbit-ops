@@ -31,9 +31,11 @@ Press `1` in `qbit-ops tui`.
 
 Check at a glance that all is well. Move to a warning and open it: you land on
 the torrents or the tracker behind it.
-A warning about the connection opens Statistics. Choose a country to see its peers. Slow
-everything down with the alternative speed limits of qBittorrent: `space`
-switches them at once. `i` opens Statistics, with your most used tags.
+A warning about the connection opens Statistics. Choose a country to see what
+moves there, the clients of its peers and, when there is room, the trackers of
+the torrents you exchange with it. Slow everything down with the alternative
+speed limits of qBittorrent: `space` switches them at once. `i` opens
+Statistics, with your most used tags.
 
 ![The Statistics window: library, traffic, categories, tags and the settings of the instance.](../assets/tui-statistics.webp)
 
