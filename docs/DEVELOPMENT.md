@@ -369,11 +369,12 @@ advisory input to a human decision.
 The full suite runs once per tree. The merge queue plays it on the exact
 content it is about to merge, on every supported Python and on Windows,
 and a green run is written to a registry kept in Git notes
-(`refs/notes/verified`). The push to `main` reads that registry (the
-`verified` job of `ci.yml`) and skips the `check` and `windows` jobs when
-this exact tree is in it. A commit that skipped the queue, such as the
-release commit, is not in it: its push to `main` plays everything. So
-does a push that cannot read the registry.
+(`refs/notes/verified`). The push to `main` and the pull requests read that
+registry (the `verified` job of `ci.yml`) and skip the `check` and `windows`
+jobs when this exact tree is in it: for a pull request, the tree of its merge
+into `main`. A commit that skipped the queue, such as the release commit, is
+not in it: its push to `main` plays everything. So does a run that cannot
+read the registry.
 
 CI runs `make check-image` and `make check-install-script` (the `image`
 and `installer` jobs of `ci.yml`) on every push to `main` and on the

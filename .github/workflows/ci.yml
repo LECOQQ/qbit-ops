@@ -23,12 +23,14 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # On a push to main only: has this exact tree already passed every version
-  # on the head of the merge queue? Then `check` and `windows` are not run
-  # again. A missing or unreadable registry means "not verified": they run.
+  # Has this exact tree already passed every version on the head of the merge
+  # queue? Then `check` and `windows` are not run again. Asked on a push to
+  # main, and on a pull request, whose checkout is its merge into main; never
+  # on a manual run, which fills the registry. A missing or unreadable
+  # registry means "not verified": they run.
   verified:
     name: Verified tree
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
