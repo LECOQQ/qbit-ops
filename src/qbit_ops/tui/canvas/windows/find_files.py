@@ -85,8 +85,9 @@ class FolderField(TextField):
         self.saved = saved
         self._found = found and not saved
         self.value = self._offered = saved or (there if found else "")
-        #: The path in which no torrent was found.
-        self.missed = ""
+        #: The path in which no torrent was found, and whether it is because
+        #: it did not answer.
+        self.missed, self.mute = "", False
 
     @property
     def here(self) -> str:
@@ -153,7 +154,8 @@ class FolderField(TextField):
         if not self.here:
             return "", self.placeholder, palette.faint
         if self.lost:
-            return "no torrent in ", self.shown(), palette.text
+            why = "no answer from " if self.mute else "no torrent in "
+            return why, self.shown(), palette.text
         wrong = not here and self.mistake()
         return "", self.shown(), palette.warning if wrong else palette.text
 
@@ -297,7 +299,7 @@ class FindFilesWindow(SheetWindow):
         self._checking = True
         limit = SCAN_TIME_LIMIT_SECONDS / len(asked)
 
-        def work() -> list[bool]:
+        def work() -> list[bool | None]:
             return [
                 holds_known_torrent(
                     each.torrents, each.there, here, time_limit=limit
@@ -315,7 +317,7 @@ class FindFilesWindow(SheetWindow):
     def _take(
         self,
         asked: Sequence[tuple[FolderField, str]],
-        found: Sequence[bool] | None,
+        found: Sequence[bool | None] | None,
         error: Exception | None,
     ) -> None:
         self._checking = False
@@ -326,7 +328,7 @@ class FindFilesWindow(SheetWindow):
             self._say(f"Unexpected error. {_NOTHING_SAVED}")
             return
         for (each, here), holds in zip(asked, found, strict=True):
-            each.missed = "" if holds else here
+            each.missed, each.mute = "" if holds else here, holds is None
         self._save()
 
     def _save(self) -> None:
@@ -351,12 +353,20 @@ class FindFilesWindow(SheetWindow):
         read = _pairs(name) if changed else {}
         if any(read.get(each.there, "") != each.here for each in changed):
             self._say(_UNREAD)
-        elif any(each.lost for each in self._folders):
-            self._say(
-                "Saved, but for the lines where no torrent was found."
-                if changed
-                else f"No torrent was found there. {_NOTHING_SAVED}"
-            )
+        elif lost := [each for each in self._folders if each.lost]:
+            mute = any(each.mute for each in lost)
+            if changed:
+                left = (
+                    "with a warning" if mute else "where no torrent was found"
+                )
+                self._say(f"Saved, but for the lines {left}.")
+            else:
+                why = (
+                    "A folder did not answer"
+                    if mute
+                    else "No torrent was found there"
+                )
+                self._say(f"{why}. {_NOTHING_SAVED}")
         else:
             self.stage.close()
             self.stage.read_links()

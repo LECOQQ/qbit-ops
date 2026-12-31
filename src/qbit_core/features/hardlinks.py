@@ -618,6 +618,8 @@ class _Walk:
         ] = {}
         # Whether a read was cut short, whatever is then said of the torrent.
         self.cut = False
+        # Whether the work ended, no read of it being cut short.
+        self.over = False
 
     def __call__(
         self, place: _Place, on_disk: int | None
@@ -704,26 +706,29 @@ class _Walk:
 
 
 # Readers given up on, each inside a call of a mount which may never answer:
-# past this many, none is started until one comes back.
+# past this many of one folder, none is started until one comes back.
 _STUCK_READERS = 2
-_given_up: list[threading.Thread] = []
+_given_up: list[tuple[str, threading.Thread]] = []
 
 
-def _within(time_limit: float, work: Callable[[_Walk], None]) -> _Walk:
+def _within(
+    time_limit: float, work: Callable[[_Walk], None], *, folder: str = ""
+) -> _Walk:
     """Run `work` for `time_limit` seconds at most, on a daemon thread, which
     neither a mount that no longer answers nor the end of the program waits
-    for. What `work` raised in time is raised. With too many readers still
-    stuck, `work` is not run."""
+    for. What `work` raised in time is raised. With too many readers of
+    `folder` still stuck, `work` is not run: another folder may answer."""
     stop = threading.Event()
     walk = _Walk(time.monotonic() + time_limit, stop)
-    _given_up[:] = [thread for thread in _given_up if thread.is_alive()]
-    if len(_given_up) >= _STUCK_READERS:
+    _given_up[:] = [each for each in _given_up if each[1].is_alive()]
+    if sum(stuck == folder for stuck, _ in _given_up) >= _STUCK_READERS:
         return walk
     failures: list[BaseException] = []
 
     def run() -> None:
         try:
             work(walk)
+            walk.over = not walk.cut
         except BaseException as error:  # noqa: BLE001 - raised to the caller
             failures.append(error)
 
@@ -732,7 +737,7 @@ def _within(time_limit: float, work: Callable[[_Walk], None]) -> _Walk:
     reader.join(time_limit)
     stop.set()
     if reader.is_alive():
-        _given_up.append(reader)
+        _given_up.append((folder, reader))
     if failures:
         raise failures[0]
     return walk
@@ -1161,9 +1166,10 @@ def holds_known_torrent(
     here: str,
     *,
     time_limit: float = SCAN_TIME_LIMIT_SECONDS,
-) -> bool:
+) -> bool | None:
     """Whether at least one of `torrents`, saved under `there` by
-    qBittorrent, is found with its data under the folder `here`.
+    qBittorrent, is found with its data under the folder `here`. `None` when
+    none is and `here` did not answer in time for all of them.
 
     Blocks for `time_limit` seconds at most. Raises `InvalidInputError` as
     `add_path_pair` does, which tells whether the pair can be saved.
@@ -1182,5 +1188,5 @@ def holds_known_torrent(
                     found.set()
                     return
 
-    _within(time_limit, look)
-    return found.is_set()
+    walk = _within(time_limit, look, folder=here)
+    return found.is_set() if found.is_set() or walk.over else None

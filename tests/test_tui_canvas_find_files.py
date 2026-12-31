@@ -532,6 +532,36 @@ def test_a_line_where_nothing_is_found_says_so_and_the_others_are_saved(
     assert done[1:] == [(None, "/data/a", str(one)), "read"]
 
 
+def test_a_folder_which_does_not_answer_is_not_called_empty(
+    monkeypatch: pytest.MonkeyPatch, done: list[Any]
+) -> None:
+    answers = {"/mute": None, "/empty": False, "/good": True}
+    monkeypatch.setattr(
+        find_files,
+        "holds_known_torrent",
+        lambda torrents, there, here, time_limit: answers[here],
+    )
+    shell, window = _shown(_library(), done)
+
+    _enter(shell, "/mute")
+    assert _line(shell, "/data/a") == "no answer from /mute"
+    assert [text for text, _ in window.notes()] == [
+        "A folder did not answer. Nothing was saved."
+    ]
+
+    _press(shell, "down")
+    shell.paste("/empty")
+    _press(shell, "down")
+    _enter(shell, "/good")
+
+    assert done == [(None, "/data/c", "/good")]
+    assert _line(shell, "/data/a") == "no answer from /mute"
+    assert _line(shell, "/data/b") == "no torrent in /empty"
+    assert [text for text, _ in window.notes()] == [
+        "Saved, but for the lines with a warning."
+    ]
+
+
 def test_what_was_saved_is_read_when_the_rest_is_given_up(
     tmp_path: Path, done: list[Any]
 ) -> None:
