@@ -4,7 +4,7 @@ description: "La page Torrents de qbit-ops tui cherche, filtre, trie et agit sur
 lang: fr
 translation: tui/torrents/
 ---
-<!-- translates: docs/tui/torrents.md caf1d7e6dab1 -->
+<!-- translates: docs/tui/torrents.md 8277f3038f0f -->
 
 # Torrents
 
@@ -14,7 +14,7 @@ Appuyez sur `2` dans `qbit-ops tui`.
 
 ## 👀 Ce que vous voyez
 
-- Des vues en haut : All, Downloading, Seeding, Stopped, Needs you.
+- Des vues en haut : All, Downloading, Seeding, Stopped, Needs you. **Seeding** montre tous les torrents terminés qui tournent, comme la liste de qBittorrent ; la recherche `state:seeding` laisse de côté ceux qui sont bloqués, qui n'envoient rien. **Needs you** montre ceux pour lesquels `qbit-ops explain torrent` donne l'alerte.
 - Une ligne par torrent : nom, taille, état, courbe de débit, ratio, seeds et catégorie.
 - En dessous, le torrent sous le curseur : ce qu'il fait, son tracker, son dossier et ses tags.
 

@@ -4,7 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
-<!-- translates: docs/FILTERS.md 75d3a0c6d3e8 -->
+<!-- translates: docs/FILTERS.md d4269b4f9c66 -->
 
 # Filtres
 
@@ -67,7 +67,7 @@ la sélection : votre bibliothèque a pu changer depuis l'aperçu.
 
 | Filtre | Exemple | Garde les torrents |
 | --- | --- | --- |
-| `--state` | `seeding` | `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped` ou `unknown` ; un torrent bloqué ou arrêté n'est ni `seeding` ni `downloading` |
+| `--state` | `seeding` | `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped` ou `unknown` ; un torrent bloqué ou arrêté n'est ni `seeding` ni `downloading`, mais la vue Seeding du [TUI](tui/torrents.md) montre un torrent terminé et bloqué |
 | `--exclude-state` | `stopped` | hors de ce groupe ; `seeding` ou `downloading` excluent ici aussi les torrents arrêtés dans le même sens (envoi ou téléchargement) |
 | `--completed` | | dont le téléchargement est terminé |
 | `--incomplete` | | dont le téléchargement n'est pas terminé |
