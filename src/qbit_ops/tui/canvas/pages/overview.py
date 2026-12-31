@@ -22,7 +22,6 @@ from qbit_ops.tui.canvas.figures import (
     plural,
     ratio,
     short_rate,
-    time_left,
 )
 from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
@@ -55,7 +54,7 @@ _QUIET_RATE = 256 * 1024
 _RATES_HOLD = 5
 _FADE = 0.6
 
-_NEEDS, _ARRIVING, _LIBRARY, _DISKS = 3, 13, 20, 27
+_NEEDS, _MOVING, _LIBRARY, _DISKS = 3, 13, 20, 27
 
 _NO_PEERS = PeerTraffic()
 
@@ -123,6 +122,7 @@ class OverviewPage(Page):
         ("Open", "enter"),
         ("Back to the Traffic", "esc"),
         None,
+        ("Arriving or Sending", "← →"),
         ("Alternative Limits", "space"),
     )
 
@@ -145,6 +145,8 @@ class OverviewPage(Page):
         self._peers: list[tuple[str, PeerTraffic]] = []
         self._merged: PeerTraffic | None = None
         self._data = OverviewData()
+        #: Whether "Sending" was asked for, or "Arriving". Neither at first.
+        self._asked: bool | None = None
         #: The unregistered torrents of each instance, and their sizing.
         self._lost: dict[str, tuple[str, ...]] = {}
         self._sizing = Sizing(self)
@@ -421,15 +423,18 @@ class OverviewPage(Page):
     def _entries(self) -> list[_Entry]:
         data, found = self._data, []
         needs = [partial(self._open_attention, one) for one in data.attention]
-        arriving = [
+        moving = [
             partial(self._open_torrent, one.torrent_hash)
-            for one in data.arrivals
+            for one in data.moving(self._sends)
         ]
+        if not moving and data.moving(not self._sends):
+            # The section stays in reach, to go back to its other side.
+            moving = [partial(self.stage.go_to, "Torrents")]
         if self._small:
-            return self._small_entries(needs, arriving)
+            return self._small_entries(needs, moving)
         for section, top, presses in (
             ("Needs you", _NEEDS, needs),
-            ("Arriving", _ARRIVING, arriving),
+            ("Arriving", _MOVING, moving),
         ):
             for number, press in enumerate(presses):
                 found.append(_Entry(section, top + 2 + 2 * number, 2, press))
@@ -439,6 +444,37 @@ class OverviewPage(Page):
             lines = 2 + self._disk_lines()
             found.append(_Entry("Disks", _DISKS, lines, space))
         return found
+
+    @property
+    def _sends(self) -> bool:
+        """Whether "Sending" is shown: asked for, or all there is."""
+        if self._asked is not None:
+            return self._asked
+        return not self._data.arriving and bool(self._data.sending)
+
+    def _show_side(self, sends: bool) -> None:
+        """The cursor stays in its section, whatever each side lists."""
+        spot = self._spot()
+        self._asked = sends
+        if spot:
+            self._line = self._top_of(*spot)
+
+    def _on_moving(self) -> bool:
+        spot = self._spot()
+        return spot is not None and spot[0] == "Arriving"
+
+    def _draw_sides(self, frame: Frame, x: int, y: int) -> list[Zone]:
+        """The titles of both sides, the one shown brighter: a click shows
+        the other."""
+        palette, zones = frame.palette, []
+        for sends, name in ((False, "Arriving"), (True, "Sending")):
+            lit = sends == self._sends
+            ink = palette.soft if lit else palette.faint
+            end = frame.write(x, y, name, ink, bold=lit)
+            press = partial(self._show_side, sends)
+            zones.append(Zone(x, y, end, y + 1, press))
+            x = end + 2
+        return zones
 
     def _open_attention(self, attention: Attention) -> None:
         if attention.tracker:
@@ -469,7 +505,7 @@ class OverviewPage(Page):
     def _line_of(self, top: int) -> int:
         """The line of the screen of what is placed at `top`: under four
         warnings, what follows them is a line lower, to stay apart."""
-        if top >= _ARRIVING and len(self._data.attention) == ATTENTION_SHOWN:
+        if top >= _MOVING and len(self._data.attention) == ATTENTION_SHOWN:
             return top + 1
         return top
 
@@ -481,10 +517,11 @@ class OverviewPage(Page):
         cursor = self._cursor(entries)
         here = entries[cursor] if cursor is not None else None
         x = layout.right_start
+        zones = self._draw_sides(frame, x, self._line_of(_MOVING))
         for number, (top, draw) in enumerate(
             (
                 (_NEEDS, self._draw_attention),
-                (_ARRIVING, self._draw_arrivals),
+                (_MOVING, self._draw_moving),
                 (_LIBRARY, self._draw_library),
                 (_DISKS, self._draw_disks),
             )
@@ -498,7 +535,6 @@ class OverviewPage(Page):
             frame.appear(x, line, layout.right, lines, part)
         if here is not None:
             frame.write(x - 2, self._line_of(here.top), "▎")
-        zones = []
         for one in entries:
             line = self._line_of(one.top)
             end = line + one.lines
@@ -534,23 +570,22 @@ class OverviewPage(Page):
             return None
         return freed_words(report, at_least=attention.partial)
 
-    def _draw_arrivals(
+    def _draw_moving(
         self, frame: Frame, x: int, top: int, here: int | None
     ) -> None:
-        palette, width = frame.palette, self._layout.right
-        frame.write(x, top, "Arriving", palette.faint)
-        if not self._data.arrivals:
+        palette, width, sends = frame.palette, self._layout.right, self._sends
+        moving = self._data.moving(sends)
+        if not moving:
             frame.write(x, top + 2, "nothing", palette.soft)
-        for number, one in enumerate(self._data.arrivals):
+        ramp = palette.upload if sends else palette.download
+        for number, one in enumerate(moving):
             y = top + 2 + 2 * number
-            left = time_left(one.seconds_left)
-            if one.limited:
-                left = "limited"
-            start = figure(frame, x + width, y, left, palette.text)
+            ink = ramp[1] if sends else palette.text
+            start = figure(frame, x + width, y, one.said, ink)
             ink = palette.text if y == here else palette.soft
             name = clipped(one.name, start - x - 1)
             frame.write(x, y, name, ink, bold=y == here)
-            bar(frame, x, y + 1, width, one.progress, palette.download)
+            bar(frame, x, y + 1, width, one.part, ramp)
 
     def _draw_library(
         self, frame: Frame, x: int, top: int, here: int | None
@@ -745,7 +780,7 @@ class OverviewPage(Page):
         return narrow.overview_sections(
             self._size[1],
             len(data.attention),
-            len(data.arrivals),
+            len(data.moving(self._sends)),
             len(data.disks),
             # The row above is the one that says the limits are on.
             spare=not data.limited,
@@ -754,12 +789,12 @@ class OverviewPage(Page):
     def _small_entries(
         self,
         needs: Sequence[Callable[[], object]],
-        arriving: Sequence[Callable[[], object]],
+        moving: Sequence[Callable[[], object]],
     ) -> list[_Entry]:
         found = []
         for section, top, lines in self._sections():
             if section in ("Needs you", "Arriving"):
-                presses = needs if section == "Needs you" else arriving
+                presses = needs if section == "Needs you" else moving
                 found += [
                     _Entry(section, y, 1, press)
                     for y, press in enumerate(presses, start=top + 1)
@@ -845,18 +880,26 @@ class OverviewPage(Page):
         entries = self._entries()
         cursor = self._cursor(entries)
         here = None if cursor is None else entries[cursor].top
-        width = narrow.OVERVIEW_COLUMN
+        width, zones = narrow.OVERVIEW_COLUMN, []
         in_all = together.shown(self.stage)
         for number, section in enumerate(self._sections()):
             overview_small.draw_section(
-                frame, self._data, section, here, self._brief, in_all
+                frame,
+                self._data,
+                section,
+                here,
+                self._brief,
+                self._sends,
+                in_all,
             )
-            _, top, lines = section
+            name, top, lines = section
+            if name == "Arriving":
+                zones = self._draw_sides(frame, 2, top)
             part = self._since(told, 0.3 * number)
             frame.appear(2, top, width - 2, max(1, lines) + 1, part)
         if here is not None:
             frame.write(0, here, "▎")
-        return [
+        return zones + [
             Zone(0, one.top, width + 2, one.top + one.lines, one.press)
             for one in entries
         ]
@@ -872,19 +915,20 @@ class OverviewPage(Page):
 
     def hints(self) -> Sequence[Hint | None]:
         camera = self._camera
-        inside = self._line is not None
+        inside, switch = self._line is not None, self._on_moving()
         away = camera.country or camera.by_hand or inside
         # With no country to choose, the arrows only move in the right column.
         arrows = inside or self.stage.peers_by_country
         return (
             *([Hint("↑↓", "Move" if inside else "Country")] if arrows else ()),
-            Hint("←→", "Turn"),
+            Hint("←→", "Switch" if switch else "Turn"),
             Hint(BOTH_TABS, "Section"),
             *([Hint("enter", "Open")] if inside else ()),
             *([Hint("enter", "Its Peers")] if self._peers_of() else ()),
             *([Hint("esc", "Back")] if away else ()),
             None,
-            *([Hint("o", "Instances")] if self._small else ()),
+            # The corner says this one too: it leaves the arrows their room.
+            *([Hint("o", "Instances")] if self._small and not switch else ()),
             Hint("+", "Add"),
             None,
             Hint("?", "Help"),
@@ -892,7 +936,9 @@ class OverviewPage(Page):
         )
 
     def press_key(self, key: str) -> bool:
-        if key in ("left", "right"):
+        if key in ("left", "right") and self._on_moving():
+            self._show_side(key == "right")
+        elif key in ("left", "right"):
             self._camera.turn(1 if key == "right" else -1)
         elif key in ("up", "down"):
             self._move(1 if key == "down" else -1)

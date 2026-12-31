@@ -13,7 +13,6 @@ from qbit_ops.tui.canvas.figures import (
     plural,
     ratio,
     short_rate,
-    time_left,
 )
 from qbit_ops.tui.canvas.flow import CountryFlow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped, width_of
@@ -122,10 +121,12 @@ def draw_section(
     section: tuple[str, int, int],
     here: int | None,
     suffix: Callable[[Attention], str],
+    sends: bool,
     in_all: bool,
 ) -> None:
     """One section of the column: its title, then a line per thing. `here`
-    is the row under the cursor; `in_all` says a disk is an instance."""
+    is the row under the cursor; `sends` says that what moves is sent,
+    `in_all` that a disk is an instance."""
     name, top, lines = section
     palette = frame.palette
     whole = here == top
@@ -141,20 +142,13 @@ def draw_section(
         for y, one in enumerate(data.attention, start=top + 1):
             _attention(frame, y, one, suffix(one), y == here)
     elif name == "Arriving":
-        for y, arrival in enumerate(data.arrivals, start=top + 1):
-            mine = y == here
-            left = time_left(arrival.seconds_left)
-            if arrival.limited:
-                left = "limited"
-            frame.write(
-                2,
-                y,
-                clipped(arrival.name, _END - 17),
-                palette.text if mine else palette.soft,
-                bold=mine,
-            )
-            bar(frame, _END - 14, y, 6, arrival.progress, palette.download)
-            figure(frame, _END, y, left, palette.text)
+        ramp = palette.upload if sends else palette.download
+        for y, one in enumerate(data.moving(sends), start=top + 1):
+            ink = palette.text if y == here else palette.soft
+            name = clipped(one.name, _END - 17)
+            frame.write(2, y, name, ink, bold=y == here)
+            bar(frame, _END - 14, y, 6, one.part, ramp)
+            figure(frame, _END, y, one.said, ramp[1] if sends else palette.text)
     elif name == "Library":
         _library(frame, data, top + 1)
     else:

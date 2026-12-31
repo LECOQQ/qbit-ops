@@ -20,7 +20,12 @@ from qbit_core.features.peers import (
 from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from qbit_core.features.status import InstanceStats
 from qbit_core.shared.torrent_states import TorrentSnapshot
-from qbit_ops.tui.canvas.figures import counted, plural, short_rate
+from qbit_ops.tui.canvas.figures import (
+    counted,
+    plural,
+    short_rate,
+    time_left,
+)
 from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
 from qbit_ops.tui.canvas.pages.history_data import (
     local_today,
@@ -33,7 +38,7 @@ from qbit_ops.tui.state import TuiState
 
 #: From this Web API, qBittorrent 5.2, a refusal has a status of its own.
 _REFUSAL_TOLD = Version("2.14.1")
-ARRIVALS_SHOWN = 2
+MOVING_SHOWN = 2
 ATTENTION_SHOWN = 4
 #: Cells a line of "Needs you" has on the narrowest screen.
 _ATTENTION_WIDTH = 24
@@ -62,15 +67,14 @@ class Attention:
     brief: str = ""
 
 
-@dataclass(frozen=True)
-class Arrival:
-    """A download close to its end. `limited` is that of its instance."""
+class Moving(NamedTuple):
+    """A line of "Arriving" or of "Sending": `said` is its time left or its
+    rate, `part` how far its bar goes."""
 
     torrent_hash: str
     name: str
-    progress: float
-    seconds_left: float
-    limited: bool = False
+    said: str
+    part: float
 
 
 class Source(NamedTuple):
@@ -104,8 +108,12 @@ class OverviewData:
     ratio: float | None = None
     limited: bool = False
     attention: tuple[Attention, ...] = ()
-    arrivals: tuple[Arrival, ...] = ()
+    arriving: tuple[Moving, ...] = ()
+    sending: tuple[Moving, ...] = ()
     disks: tuple[Disk, ...] = ()
+
+    def moving(self, sends: bool) -> tuple[Moving, ...]:
+        return self.sending if sends else self.arriving
 
 
 def read_overview(
@@ -165,7 +173,8 @@ def _summed(read: list[tuple[Source, InstanceStats]]) -> OverviewData:
         partial=today.partial,
         limited=all(stats.alternative_limits_enabled for _, stats in read),
         attention=_attention(read),
-        arrivals=_arrivals(read),
+        arriving=_arriving(read),
+        sending=_sending(read),
     )
 
 
@@ -403,25 +412,51 @@ def _why_stalled(seeds: Sequence[int | None]) -> str:
     return "nothing arrives" if None in seeds else "seeds do not answer"
 
 
-def _arrivals(
+def _arriving(
     read: Sequence[tuple[Source, InstanceStats]],
-) -> tuple[Arrival, ...]:
+) -> tuple[Moving, ...]:
     """The downloads closest to their end at the rate they have now."""
     coming = [
-        Arrival(
-            torrent_hash=key(source.instance, torrent.hash),
-            name=spelled(torrent.name),
-            progress=torrent.progress,
-            seconds_left=left,
-            limited=stats.alternative_limits_enabled,
-        )
+        (left, key(source.instance, torrent.hash), torrent, stats)
         for source, stats in read
         for torrent in source.library
         if torrent.is_downloading
         and (left := seconds_left(torrent)) is not None
     ]
-    coming.sort(key=lambda one: (one.seconds_left, one.torrent_hash))
-    return tuple(coming[:ARRIVALS_SHOWN])
+    coming.sort(key=lambda one: one[:2])
+    return tuple(
+        Moving(
+            name,
+            spelled(torrent.name),
+            "limited" if stats.alternative_limits_enabled else time_left(left),
+            torrent.progress,
+        )
+        for left, name, torrent, stats in coming[:MOVING_SHOWN]
+    )
+
+
+def _sending(
+    read: Sequence[tuple[Source, InstanceStats]],
+) -> tuple[Moving, ...]:
+    """The torrents which send the most now, each with its part of all that
+    is sent."""
+    going = [
+        (-torrent.upload_rate, key(source.instance, torrent.hash), torrent)
+        for source, _ in read
+        for torrent in source.library
+        if torrent.upload_rate > 0
+    ]
+    going.sort(key=lambda one: one[:2])
+    every = sum(torrent.upload_rate for *_, torrent in going)
+    return tuple(
+        Moving(
+            name,
+            spelled(torrent.name),
+            rate_words(torrent.upload_rate),
+            torrent.upload_rate / every,
+        )
+        for _, name, torrent in going[:MOVING_SHOWN]
+    )
 
 
 @lru_cache(maxsize=4)
