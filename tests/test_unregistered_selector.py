@@ -484,7 +484,7 @@ def test_explain_keeps_an_unknown_wording_a_failure() -> None:
     report = explain_torrent(client, DEAD)
 
     assert report is not None
-    assert report.findings[0].code == "TORRENT_STALLED_UP"
+    assert report.findings[0].code == "TORRENT_TRACKERS_FAILING"
     assert "unregistered" not in report.findings[0].explanation
 
 

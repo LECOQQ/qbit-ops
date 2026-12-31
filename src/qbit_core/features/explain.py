@@ -45,7 +45,6 @@ from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     TorrentVerdict,
     build_torrent_snapshot,
-    classify_torrent_state,
     judge_torrent,
     lacks_a_seed,
     listed_seed_count,
@@ -293,9 +292,9 @@ def read_queue_preferences(client: Any, torrent_item: Any) -> Any | None:
 
 
 def _read_connection_status(client: Any, torrent_item: Any) -> str | None:
-    """The same, for the connection status of a stalled torrent."""
-    state = get_field_as_string(torrent_item, "state")
-    if classify_torrent_state(state) != "stalled":
+    """The same, for the connection of a torrent which moves nothing."""
+    verdict = judge_torrent(build_torrent_snapshot(torrent_item))
+    if verdict not in (TorrentVerdict.STALLED, TorrentVerdict.IDLE):
         return None
     try:
         status = get_field_as_string(
@@ -952,6 +951,7 @@ def _still_finding(
     seen_evidence, seen = _last_seen_complete(snapshot)
     evidence += answer_evidence + _swarm_evidence(snapshot)
     firewalled = (connection_status or "").lower() == "firewalled"
+    offline = (connection_status or "").lower() == "disconnected"
     if connection_status:
         evidence += (
             Evidence(
@@ -980,6 +980,11 @@ def _still_finding(
             f"{name} is seeding, and nobody is asking for it right now."
         )
         next_step = _about(NextAction.INSPECT_TORRENT, snapshot)
+        if offline:
+            explanation = (
+                f"{name} is whole, but qBittorrent is offline: nobody can "
+                "ask for it."
+            )
         if firewalled:
             limitations += (
                 "qBittorrent reports its connection as firewalled: a closed "

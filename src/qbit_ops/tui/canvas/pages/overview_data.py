@@ -403,9 +403,11 @@ def _named(held: Sequence[tuple[Source, TorrentSnapshot]]) -> str:
 def _is_said(source: Source, torrent: TorrentSnapshot) -> bool:
     """Whether the trackers of `torrent` are among those said to fail."""
     trackers = source.state.trackers.current
-    return trackers is not None and all(
-        trackers.answers.get(host) is False
-        for host in trackers.hosts.get(torrent.hash, ())
+    if trackers is None:
+        return False
+    hosts = trackers.hosts.get(torrent.hash, ())
+    return bool(hosts) and all(
+        trackers.answers.get(host) is False for host in hosts
     )
 
 
