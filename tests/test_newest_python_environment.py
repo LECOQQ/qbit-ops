@@ -218,7 +218,8 @@ def test_the_checks_do_not_read_the_newest_python_environment(
 def test_a_template_update_looks_for_no_conflict_in_it(tmp_path: Path) -> None:
     project = _project(tmp_path)
     env = _isolated_env(tmp_path)
-    _write(project / ".gitignore", f"{NEWEST}/\n")
+    _write(project / ".gitignore", f"{NEWEST}/\n.copier-answers.yml\n")
+    _write(project / ".copier-answers.yml", "")
     author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     for arguments in (
         ["init", "--quiet"],
@@ -239,6 +240,26 @@ def test_a_template_update_looks_for_no_conflict_in_it(tmp_path: Path) -> None:
     )
 
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_template_update_stops_without_its_answers_file(
+    tmp_path: Path,
+) -> None:
+    project = _project(tmp_path)
+    started = tmp_path / "copier-started"
+
+    done = subprocess.run(
+        ["make", "template-update", f"COPIER=touch {started} && true"],
+        cwd=project,
+        env=_isolated_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode != 0
+    assert ".copier-answers.yml" in done.stderr
+    assert not started.exists()
 
 
 def test_clean_removes_it_and_keeps_the_usual_one(tmp_path: Path) -> None:
