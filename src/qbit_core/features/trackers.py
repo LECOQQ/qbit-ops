@@ -127,7 +127,8 @@ _WORD_PATTERN = re.compile(r"\S+")
 # A tracker key after its own name (`passkey:KEY`, `passkey is KEY`). Without
 # the name, a bare key cannot be told from an info hash or an ordinary word.
 _LABELLED_KEY_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9])((?:passkey|pass_key|rss[_-]?key|authkey|torrent_pass)"
+    r"(?<![A-Za-z0-9])"
+    r"((?:passkey|pass_key|rss[_-]?key|authkey|torrent_pass|api[_-]?key)"
     r"[\"']?(?:[ \t]{0,2}(?:[:=]|%3D)[ \t]{0,2}"
     r"|[ \t]{1,2}(?:is(?::[ \t]{0,2}|[ \t]{1,2}))?)[\"']?)"
     r"(?=[\w~-]{0,64}\d)[\w~-]{8,}",
