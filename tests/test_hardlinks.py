@@ -1395,6 +1395,18 @@ def test_a_folder_which_does_not_answer_keeps_no_other_from_being_read(
         answers.set()
 
 
+def test_a_mount_which_gives_up_by_itself_did_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def lstat(path: Any, **options: Any) -> os.stat_result:
+        raise TimeoutError
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    torrents = [_torrent("film", "/downloads/film.mkv")]
+
+    assert holds_known_torrent(torrents, "/downloads", str(tmp_path)) is None
+
+
 def test_a_folder_too_slow_to_be_read_whole_did_not_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
