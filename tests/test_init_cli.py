@@ -22,7 +22,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
-from qbit_core.errors import QbitConnectionError
+from qbit_core.errors import InvalidInputError, QbitConnectionError
 from qbit_core.features.connection_setup import (
     ENV_FILE_MODE,
     write_connection_env_file,
@@ -672,13 +672,22 @@ def test_a_locally_invalid_answer_is_asked_again(
 # --- a failed connection informs, it does not cancel ---------------------
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        QbitConnectionError("Connection refused."),
+        InvalidInputError("A setting of the file cannot be read."),
+    ],
+    ids=["refused", "setting"],
+)
 def test_a_failed_connection_offers_the_write_instead_of_cancelling_it(
     runner: CliRunner,
     isolated_target: Path,
     monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
 ) -> None:
     _answer_prompts(monkeypatch)
-    _connection(monkeypatch, error=QbitConnectionError("Connection refused."))
+    _connection(monkeypatch, error=error)
     asked: list[str] = []
 
     def _confirm(prompt: str) -> bool:

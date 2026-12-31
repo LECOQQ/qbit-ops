@@ -45,7 +45,8 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.config": """
         ANY_CREDENTIALS API_KEY_VARIABLE CONNECTION_VARIABLES HOST_VARIABLE
         PASSWORD_COMMAND_VARIABLE PASSWORD_VARIABLE QbitConfig USER_VARIABLE
-        credential_names normalize_value validate_api_key
+        certificate_check_off_by credential_names normalize_value
+        validate_api_key
     """,
     "qbit_core.errors": """
         AppError ErrorCategory InvalidInputError QbitAuthenticationError

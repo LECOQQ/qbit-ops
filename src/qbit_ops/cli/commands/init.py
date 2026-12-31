@@ -208,7 +208,7 @@ def _test_connection(config: QbitConfig) -> ConnectionAttempt:
         with settings_for_a_try(config.host):
             try:
                 attempt = try_connection(with_password(config))
-            except ConfigError as error:
+            except (ConfigError, InvalidInputError) as error:
                 attempt = ConnectionAttempt(ok=False, detail=str(error))
 
     if attempt.ok:

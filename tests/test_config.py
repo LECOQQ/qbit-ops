@@ -1355,6 +1355,8 @@ _SHELL_HOST = "http://shell.invalid:1"
 
 
 def _setting_value(name: str) -> str:
+    if name.endswith("_DO_NOT_VERIFY_WEBUI_CERTIFICATE"):
+        return "1"  # any other text is refused
     return f"UNMISTAKABLE-value-of-{name}"
 
 
@@ -1916,16 +1918,16 @@ def test_a_setting_of_a_file_does_not_outlive_the_file_that_set_it(
     monkeypatch.delenv("QBIT_HOST")
     connection = "QBIT_USER=u\nQBIT_PASSWORD=p\n"
     _write_lines(
-        user_file, f"QBIT_HOST=http://a.invalid\n{connection}{name}=first\n"
+        user_file, f"QBIT_HOST=http://a.invalid\n{connection}{name}=1\n"
     )
     load_qbit_config()
-    assert os.environ[name] == "first"
+    assert os.environ[name] == "1"
 
     _write_lines(
-        user_file, f"QBIT_HOST=http://b.invalid\n{connection}{name}=second\n"
+        user_file, f"QBIT_HOST=http://b.invalid\n{connection}{name}=0\n"
     )
     load_qbit_config()
-    assert os.environ[name] == "second"
+    assert os.environ[name] == "0"
 
     _write_lines(user_file, f"QBIT_HOST=http://c.invalid\n{connection}")
     load_qbit_config()
@@ -2072,7 +2074,7 @@ def _settings_state() -> tuple[object, ...]:
 )
 @pytest.mark.parametrize(
     ("before", "after"),
-    [(None, "new"), ("old", "new"), ("old", None)],
+    [(None, "1"), ("0", "1"), ("0", None)],
     ids=["added", "changed", "removed"],
 )
 def test_a_try_has_what_the_files_give_then_and_gives_the_rest_back(

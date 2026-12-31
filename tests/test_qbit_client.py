@@ -43,7 +43,12 @@ from urllib3.exceptions import LocationValueError, ProtocolError
 from urllib3.util import connection as urllib3_connection
 from urllib3.util import parse_url
 
-from qbit_core.config import HOST_VARIABLE, QbitConfig
+from qbit_core.config import (
+    HOST_VARIABLE,
+    PASSWORD_VARIABLE,
+    USER_VARIABLE,
+    QbitConfig,
+)
 from qbit_core.errors import (
     ErrorCategory,
     InvalidInputError,
@@ -81,6 +86,11 @@ from qbit_ops.cli.exit_codes import (
     DoctorExitCode,
     ExitCode,
     StatusExitCode,
+)
+from qbit_ops.config import (
+    ConfigError,
+    _forget_project_env_history,
+    load_qbit_config,
 )
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.support import all_imported_modules
@@ -2067,7 +2077,7 @@ def test_a_connection_checks_the_certificate_as_its_own_settings_say(
     config = _config(fakes.tls, "https")
     bundle = os.environ["REQUESTS_CA_BUNDLE"]
     trusting = _network(REQUESTS_CA_BUNDLE=bundle)
-    unchecked = _network(**{name: ""})
+    unchecked = _network(**{name: "1"})
 
     # The process trusts the server, then checks nothing.
     with pytest.raises(QbitConnectionError, match="certificate"):
@@ -2084,6 +2094,87 @@ def test_a_connection_checks_the_certificate_as_its_own_settings_say(
             warnings.simplefilter("error")
             create_qbit_client(replace(config, network=network))
     assert fakes.tls.requests.count(("POST", _LOGIN)) == 2
+
+
+_CHECK_KEPT = ("0", "false", "no", "off", "Off ", "")
+_CHECK_OFF = ("1", "true", "yes", "on", " TRUE")
+
+
+def _switched(
+    source: str,
+    name: str,
+    value: str,
+    config: QbitConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> QbitConfig:
+    """`config` with the certificate setting at `value`, as `source` has it."""
+    for each in ("REQUESTS_CA_BUNDLE", *_NETWORK[-2:]):
+        monkeypatch.setenv(each, "")
+        monkeypatch.delenv(each)
+    if source == "connection":
+        return replace(config, network=_network(**{name: value}))
+    for variable in (HOST_VARIABLE, USER_VARIABLE, PASSWORD_VARIABLE):
+        monkeypatch.delenv(variable, raising=False)
+    path = tmp_path / "settings"
+    line = f"{name}={value}\n" if source == "file" else ""
+    path.write_text(
+        f"{HOST_VARIABLE}={config.host}\n{USER_VARIABLE}={config.username}\n"
+        f"{PASSWORD_VARIABLE}={config.password}\n{line}"
+    )
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(path))
+    if source == "shell":
+        monkeypatch.setenv(name, value)
+    try:
+        return load_qbit_config()
+    finally:
+        _forget_project_env_history()
+
+
+@pytest.mark.parametrize("source", ["shell", "file", "connection"])
+@pytest.mark.parametrize("name", _NETWORK[-2:])
+@pytest.mark.parametrize("value", [*_CHECK_KEPT, *_CHECK_OFF])
+def test_the_certificate_is_checked_as_the_value_of_the_setting_says(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    source: str,
+    name: str,
+    value: str,
+) -> None:
+    config = _switched(
+        source, name, value, _config(fakes.tls, "https"), monkeypatch, tmp_path
+    )
+
+    if value in _CHECK_OFF:
+        create_qbit_client(config)
+        assert ("POST", _LOGIN) in fakes.tls.requests
+    else:
+        with pytest.raises(QbitConnectionError, match="certificate"):
+            create_qbit_client(config)
+        assert fakes.tls.requests == []
+
+
+@pytest.mark.parametrize("source", ["shell", "file", "connection"])
+@pytest.mark.parametrize("value", ["UNMISTAKABLE", "2"])
+def test_another_value_of_the_certificate_setting_is_refused(
+    fakes: _Fakes,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    source: str,
+    value: str,
+) -> None:
+    name = _NETWORK[-2]
+    config = _config(fakes.tls, "https")
+    refused = InvalidInputError if source == "connection" else ConfigError
+
+    with pytest.raises(refused, match=f"{name} must be 1") as raised:
+        create_qbit_client(
+            _switched(source, name, value, config, monkeypatch, tmp_path)
+        )
+
+    assert "UNMISTAKABLE" not in str(raised.value)
+    assert fakes.tls.requests == []
 
 
 @pytest.mark.parametrize("mode", ["password", "key"])
