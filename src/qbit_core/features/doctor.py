@@ -1,10 +1,10 @@
 """Collect and represent a qbit-ops diagnostic report.
 
 Callable without Typer or Rich. Performs a bounded, documented number of
-remote calls: the caller's connection attempt plus up to five read calls
-(`app_version`, `app_web_api_version`, `transfer_info`,
-`torrents_info`, and `sync_maindata` from Web API 2.16.0) -- never a
-per-torrent call.
+remote calls: the caller's connection attempt plus four read calls
+(`app_version`, `app_web_api_version`, `transfer_info`, and the library:
+`sync_maindata` from Web API 2.16.0, `torrents_info` before it or when that
+one fails) -- never a per-torrent call.
 """
 
 from __future__ import annotations
@@ -199,17 +199,17 @@ def collect_doctor_report(
     )
     checks.append(_capability_check(web_api_version))
 
+    engine_load_check, synced = _engine_load_check(
+        client=client, config=config, web_api_version=web_api_version
+    )
     torrents, runtime_listing_check = _torrents_listing_check(
-        client=client, client_ok=client_ok, config=config
+        client=client, client_ok=client_ok, config=config, synced=synced
     )
     checks.append(runtime_listing_check)
     checks.append(
         _transfer_info_check(client=client, client_ok=client_ok, config=config)
     )
     checks.append(_torrent_states_check(torrents))
-    engine_load_check = _engine_load_check(
-        client=client, config=config, web_api_version=web_api_version
-    )
     if engine_load_check is not None:
         checks.append(engine_load_check)
 
@@ -967,8 +967,10 @@ def _torrents_listing_check(
     client: Any | None,
     client_ok: bool,
     config: QbitConfig | None,
+    synced: list[Any] | None,
 ) -> tuple[list[Any] | None, DoctorCheck]:
-    """Build the torrent-listing runtime check."""
+    """Build the torrent-listing runtime check. `synced` is the library when
+    another check already read it: it is not asked for again."""
     if not client_ok or client is None:
         return (
             None,
@@ -981,7 +983,7 @@ def _torrents_listing_check(
         )
 
     try:
-        torrents = list(client.torrents_info())
+        torrents = list(client.torrents_info()) if synced is None else synced
     except Exception as error:
         return (
             None,
@@ -1086,20 +1088,21 @@ def _engine_load_check(
     client: Any | None,
     config: QbitConfig | None,
     web_api_version: str | None,
-) -> DoctorCheck | None:
+) -> tuple[DoctorCheck | None, list[Any] | None]:
     """Report what `read_engine_load` reads, without judging it: no
-    threshold is known.
+    threshold is known. Also returns the torrents the same answer holds,
+    `None` when they were not read.
 
-    One `sync_maindata()` call. `None`, without a call, before Web API
+    One `sync_maindata()` call. No check, without a call, before Web API
     2.16.0 or without a readable version: there is nothing to check.
     """
     if client is None:
-        return None
+        return None, None
     try:
         if Version(web_api_version or "") < Version("2.16.0"):
-            return None
+            return None, None
     except InvalidVersion:
-        return None
+        return None, None
 
     def _check(
         status: CheckStatus, message: str, detail: str | None = None
@@ -1119,9 +1122,13 @@ def _engine_load_check(
             maindata = client.sync_maindata()
         server_state = get_field(maindata, "server_state", None)
     except Exception as error:
-        return _check(CheckStatus.FAIL, failed, _redact(error, config))
+        check = _check(CheckStatus.FAIL, failed, _redact(error, config))
+        return check, None
     if not isinstance(server_state, Mapping):
-        return _check(CheckStatus.FAIL, failed)
+        return _check(CheckStatus.FAIL, failed), None
+    # Absent for an empty library.
+    synced = get_field(maindata, "torrents", {})
+    torrents = list(synced.values()) if isinstance(synced, Mapping) else None
 
     load = read_engine_load(server_state)
     values = []
@@ -1133,10 +1140,11 @@ def _engine_load_check(
         latency = load.request_latency_microseconds / 1000
         values.append(f"Disk read latency: {latency:.1f} ms.")
     if not values:
-        return _check(
+        check = _check(
             CheckStatus.SKIPPED, "qBittorrent reported no engine load."
         )
-    return _check(CheckStatus.PASS, " ".join(values))
+        return check, torrents
+    return _check(CheckStatus.PASS, " ".join(values)), torrents
 
 
 def _redact(error: Exception | None, config: QbitConfig | None) -> str | None:
