@@ -457,9 +457,7 @@ class AddWindow(SheetWindow):
         self.stage.refresh()
         (source,) = plan.plan.sources
         if outcome is not None and outcome.status != "failed":
-            self.stage.tell(_added(source, outcome))
-            if self.stage.window is self:
-                self.stage.close()
+            self._tell_added(_added(source, outcome))
             return
         said = None
         if error is not None:
@@ -467,6 +465,20 @@ class AddWindow(SheetWindow):
         elif outcome is not None:
             said = spelled(outcome.plain)
         self._not_added(_name(source), said)
+
+    def _unsaved(self) -> str:
+        """What the journal of changes could not keep of what was sent."""
+        journal = self._controller.journal_failure
+        return "" if journal is None else spelled(journal)
+
+    def _tell_added(self, told: str) -> None:
+        """Say that all was added, and close."""
+        if unsaved := self._unsaved():
+            self.stage.warn(f"{told}. {unsaved}")
+        else:
+            self.stage.tell(told)
+        if self.stage.window is self:
+            self.stage.close()
 
     def _take_result(
         self,
@@ -482,20 +494,12 @@ class AddWindow(SheetWindow):
             said = None if error is None else self._explained(error)
             self._not_added(_file_name(source), said)
             return
-        shows = self.stage.window is self
-        journal = self._controller.journal_failure
-        unsaved = "" if journal is None else spelled(journal)
         state = ", stopped" if stopped else ""
         pending = len(result.pending_hashes)
         if not result.failed and not pending:
-            told = f"Added {_many(plan.plan)}{state}"
-            if unsaved:
-                self.stage.warn(f"{told}. {unsaved}")
-            else:
-                self.stage.tell(told)
-            if shows:
-                self.stage.close()
+            self._tell_added(f"Added {_many(plan.plan)}{state}")
             return
+        shows, unsaved = self.stage.window is self, self._unsaved()
         added, asked = len(result.imported_hashes), len(plan.plan.ready)
         head = f"Added {added} of {asked} torrent{_s(asked)}{state}"
         unsent = sum(f.message == NOT_SENT_MESSAGE for f in result.failed)

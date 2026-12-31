@@ -15,6 +15,7 @@ from qbit_core.features.torrent_import import (
     parse_add_source,
 )
 from qbit_core.shared.bencode import decode_torrent
+from qbit_ops.changes_store import changes_directory, read_journal
 from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import Instance
@@ -302,6 +303,50 @@ def test_a_sheet_says_when_it_is_too_early_to_add() -> None:
 
     assert "another request" in screen(shell)
     assert "Try Again" in screen(shell)
+
+
+@pytest.mark.parametrize(
+    ("answer", "state"), [("Ok.", "applied"), ("Fails.", "unconfirmed")]
+)
+def test_the_journal_keeps_an_add_as_it_keeps_the_command_s(
+    client: FakeQbitClient,
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., Any],
+    answer: str,
+    state: str,
+) -> None:
+    client.torrents_add_answer = answer
+    configure_qbit_backend(client=client)
+    command = ["torrents", "add", MAGNET, "--no-dry-run", "--yes"]
+    runner.invoke(app, command)
+    shell = shell_on(client)
+    shell.paste(MAGNET)
+    wait(shell, 1)
+
+    _press(shell, "enter")
+
+    assert len(_sent(client)) == 2
+    mine, the_command_s = read_journal()
+    assert mine.state == the_command_s.state == state
+    assert mine.record == the_command_s.record
+    assert mine.record is not None
+    assert mine.record.action == "torrents_add"
+
+
+def test_an_add_the_journal_could_not_keep_says_so(
+    shell: Shell, client: FakeQbitClient, tmp_path: Path
+) -> None:
+    changes = changes_directory()
+    changes.parent.mkdir(parents=True, exist_ok=True)
+    changes.write_text("a file where the folder goes", encoding="utf-8")
+    shell.paste(MAGNET)
+    wait(shell, 1)
+
+    _press(shell, "enter")
+
+    assert len(_sent(client)) == 1
+    assert shell.stage.window is None
+    assert "not recorded" in screen(shell)
 
 
 def test_a_torrent_already_there_is_not_sent(client: FakeQbitClient) -> None:

@@ -18,8 +18,9 @@ qbit-ops undo 3f9c1a2b            # preview a change by its ID
 A change is a preview until `--no-dry-run`, and a riskier one then asks you to
 confirm.
 
-Every change applied by the CLI, the TUI or the MCP server is recorded.
-Changes made with another client are not, and neither is a reannounce.
+Every change to a torrent applied by the CLI, the TUI or the MCP server is
+recorded. Changes made with another client are not, and neither are a
+reannounce and the alternative speed limits.
 
 ## ↩️ What comes back
 

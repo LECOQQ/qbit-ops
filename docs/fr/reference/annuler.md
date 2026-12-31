@@ -4,7 +4,7 @@ description: "Remettez ce qu'un changement a modifié, grâce au journal que tie
 lang: fr
 translation: reference/undo/
 ---
-<!-- translates: docs/reference/undo.md 50563ac15bd4 -->
+<!-- translates: docs/reference/undo.md 39159f006370 -->
 
 # Annuler
 
@@ -20,8 +20,9 @@ qbit-ops undo 3f9c1a2b            # aperçu d'un changement par son identifiant
 Un changement reste un simple aperçu tant que vous n'ajoutez pas
 `--no-dry-run`, et un changement plus risqué demande alors votre confirmation.
 
-Tout changement appliqué par la CLI, la TUI ou le serveur MCP est noté. Ceux
-faits avec un autre client ne le sont pas, une réannonce non plus.
+Tout changement d'un torrent appliqué par la CLI, la TUI ou le serveur MCP est
+noté. Ceux faits avec un autre client ne le sont pas, une réannonce et les
+limites de vitesse alternatives non plus.
 
 ## ↩️ Ce qui revient
 
