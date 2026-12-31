@@ -10,7 +10,7 @@ import ipaddress
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol
+from typing import Any, ClassVar, Literal, Protocol
 
 from qbit_core.features.trackers import (
     HOST_KEY_LENGTH,
@@ -165,6 +165,8 @@ class UndoPlan:
     values that are back without help.
     """
 
+    operation: ClassVar = MutationOperation.UNDO
+
     changes: tuple[RecordedTorrent, ...]
     left: tuple[LeftUnchanged, ...] = ()
     gone: tuple[RecordedTorrent, ...] = ()
@@ -208,13 +210,14 @@ def irreversible_reason(operation: MutationOperation) -> str | None:
     return _IRREVERSIBLE.get(operation)
 
 
-def foretold_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
+def foretold_notes(plan: Any) -> tuple[str, ...]:
     """What a preview has to warn about before anything is applied: a
     change that cannot be undone, or a tracker URL that will not be recorded.
     An undo is itself the way back: nothing is added to its preview.
 
     Reads the plan only, never qBittorrent.
     """
+    operation: MutationOperation = plan.operation
     reason = irreversible_reason(operation)
     if reason and operation is not MutationOperation.UNDO:
         return (reason,)
@@ -413,9 +416,7 @@ class _Recorder:
         )
 
 
-def describe_change(
-    client: Any, operation: MutationOperation, plan: Any
-) -> ChangeRecord | None:
+def describe_change(client: Any, plan: Any) -> ChangeRecord | None:
     """Read the values `plan` is about to alter. Call before applying it.
 
     `None` for a reannounce, which alters no value. A bulk action or a
@@ -427,8 +428,8 @@ def describe_change(
     plan alone, to size it: the same torrents and keys, with stand-ins
     for the values in place.
     """
-    action = operation.value
-    notes = foretold_notes(operation, plan)
+    operation: MutationOperation = plan.operation
+    notes = foretold_notes(plan)
     recorder = _Recorder(unread=client is None)
     match operation:
         case MutationOperation.TORRENTS_REANNOUNCE:
@@ -443,7 +444,9 @@ def describe_change(
                     ValueChange("present", True, False),
                 )
         case MutationOperation.TORRENTS_ADD:
-            return recorder.record(action, notes, count=len(plan.sources))
+            return recorder.record(
+                operation.value, notes, count=len(plan.sources)
+            )
         case MutationOperation.TORRENTS_IMPORT:
             for candidate in plan.ready:
                 recorder.torrent(
@@ -466,20 +469,18 @@ def describe_change(
             MutationOperation.TRACKERS_REMOVE
             | MutationOperation.TRACKERS_REPLACE
         ):
-            _record_tracker_removals(client, operation, plan, recorder)
+            _record_tracker_removals(client, plan, recorder)
         case MutationOperation.BACKUP_RESTORE:
             _record_restore(client, plan, recorder)
         case _:
-            _record_bulk_action(client, operation, plan, recorder)
-    record = recorder.record(
-        action, (*notes, *_creation_notes(operation, plan))
-    )
+            _record_bulk_action(client, plan, recorder)
+    record = recorder.record(operation.value, (*notes, *_creation_notes(plan)))
     return with_outcome(record, plan)
 
 
-def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
+def _creation_notes(plan: Any) -> tuple[str, ...]:
     """What the change creates, which `undo` leaves."""
-    match operation:
+    match plan.operation:
         case MutationOperation.TORRENTS_CATEGORY_SET:
             if plan.category_needs_creation:
                 return (_CATEGORY_STAYS,)
@@ -492,12 +493,8 @@ def _creation_notes(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
     return ()
 
 
-def _record_bulk_action(
-    client: Any,
-    operation: MutationOperation,
-    plan: Any,
-    recorder: _Recorder,
-) -> None:
+def _record_bulk_action(client: Any, plan: Any, recorder: _Recorder) -> None:
+    operation: MutationOperation = plan.operation
     live = _read(client, [change.hash for change in plan.changes])
     for change in plan.changes:
         recorder.torrent(change.hash, change.name)
@@ -552,12 +549,9 @@ def _record_bulk_action(
 
 
 def _record_tracker_removals(
-    client: Any,
-    operation: MutationOperation,
-    plan: Any,
-    recorder: _Recorder,
+    client: Any, plan: Any, recorder: _Recorder
 ) -> None:
-    replacing = operation is MutationOperation.TRACKERS_REPLACE
+    replacing = plan.operation is MutationOperation.TRACKERS_REPLACE
     for change in plan.changes:
         recorder.torrent(change.hash, change.name)
         if replacing:
@@ -827,7 +821,7 @@ def describe_undo(plan: UndoPlan) -> ChangeRecord:
     """The record of the undo itself, which cannot be undone."""
     reason = irreversible_reason(MutationOperation.UNDO)
     return ChangeRecord(
-        action=MutationOperation.UNDO.value,
+        action=plan.operation.value,
         torrents=plan.changes,
         count=len(plan.changes),
         kept=(reason,) if reason else (),

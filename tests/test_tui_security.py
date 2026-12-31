@@ -223,19 +223,22 @@ def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
     assert asked == {"collect_delete_plans"}
 
     source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
-    recording = [
-        function
+    applying = {
+        function.name: function
         for function in ast.walk(ast.parse(source))
         if isinstance(function, ast.FunctionDef)
         and any(
-            isinstance(node, ast.Attribute) and node.attr == "TORRENTS_DELETE"
+            isinstance(node, ast.Name)
+            and node.id == "apply_bulk_torrent_action"
             for node in ast.walk(function)
         )
-    ]
-    assert [function.name for function in recording] == ["apply_delete_plan"]
+    }
+    # `apply_bulk_plan` refuses a delete; `send` is the closure
+    # `apply_delete_plan` hands to the journal.
+    assert set(applying) == {"apply_bulk_plan", "apply_delete_plan", "send"}
     assert "says_the_same" in {
         node.attr
-        for node in ast.walk(recording[0])
+        for node in ast.walk(applying["apply_delete_plan"])
         if isinstance(node, ast.Attribute)
     }
 

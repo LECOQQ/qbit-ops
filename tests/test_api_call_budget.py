@@ -63,7 +63,6 @@ from qbit_core.features.transfer import (
     restore_transfer_settings,
 )
 from qbit_core.features.undo import describe_change, plan_undo
-from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.selection import (
     Range,
     SelectionRequest,
@@ -304,7 +303,7 @@ def test_recording_a_change_costs_at_most_one_library_read(
     plan = _plan(client, action)
     client.calls.clear()
 
-    describe_change(client, MutationOperation(f"torrents_{action}"), plan)
+    describe_change(client, plan)
 
     unread = ("reannounce", "delete")
     assert [name for name, _, _ in client.calls] == (
@@ -316,9 +315,7 @@ def test_recording_a_change_costs_at_most_one_library_read(
 def test_undoing_reads_the_library_and_categories_once(torrents: int) -> None:
     client = _client("category_clear", torrents=torrents)
     plan = _plan(client, "category_clear")
-    record = describe_change(
-        client, MutationOperation.TORRENTS_CATEGORY_CLEAR, plan
-    )
+    record = describe_change(client, plan)
     assert record is not None
     apply_bulk_torrent_action(client, plan)
     client.calls.clear()

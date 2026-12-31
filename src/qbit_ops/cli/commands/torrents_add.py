@@ -11,7 +11,6 @@ from qbit_core.features.torrent_import import (
     parse_add_sources,
     plan_torrent_add,
 )
-from qbit_core.shared.execution import MutationOperation
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
     exit_if_no_targeted_matches,
@@ -122,7 +121,6 @@ def add_torrents(
 
     quiet = output_format == OutputFormat.json
     applied = run_mutation(
-        operation=MutationOperation.TORRENTS_ADD,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=len(plan.ready),

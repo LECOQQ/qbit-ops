@@ -1,11 +1,24 @@
 """Test the shared mutation risk classification and execution policy."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from typer.main import get_command
 
+from qbit_core.features.backup import BackupRestorePlan
+from qbit_core.features.torrent_import import TorrentAddPlan, TorrentImportPlan
+from qbit_core.features.torrents import (
+    TorrentBulkAction,
+    plan_bulk_torrent_action,
+)
+from qbit_core.features.trackers import (
+    PasskeyReplacementPlan,
+    TrackerAdditionPlan,
+    TrackerRemovalPlan,
+    TrackerReplacementPlan,
+)
+from qbit_core.features.undo import UndoPlan
 from qbit_core.shared.execution import (
     MUTATION_RISK,
     ExecutionDecision,
@@ -16,6 +29,7 @@ from qbit_core.shared.execution import (
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands._shared import CLI_COMMAND_PATH
 from qbit_ops.cli.wording import CONFIRM_REMEDY
+from tests.support import FakeQbitClient
 
 COMMANDS_DOC = Path(__file__).resolve().parent.parent / "docs" / "COMMANDS.md"
 
@@ -47,6 +61,27 @@ HIGH_RISK_OPERATIONS = [
 
 def test_mutation_risk_covers_every_mutation_operation() -> None:
     assert set(MUTATION_RISK) == set(MutationOperation)
+
+
+def test_each_operation_is_the_one_of_a_single_plan() -> None:
+    plans: list[Any] = [
+        plan_bulk_torrent_action(FakeQbitClient(), action, select_all=True)
+        for action in get_args(TorrentBulkAction)
+    ]
+    plans += [
+        BackupRestorePlan,
+        PasskeyReplacementPlan,
+        TorrentAddPlan,
+        TorrentImportPlan,
+        TrackerAdditionPlan,
+        TrackerRemovalPlan,
+        TrackerReplacementPlan,
+        UndoPlan,
+    ]
+
+    said = [plan.operation for plan in plans]
+
+    assert sorted(said) == sorted(MutationOperation)
 
 
 @pytest.mark.parametrize("operation", LOW_RISK_OPERATIONS)
