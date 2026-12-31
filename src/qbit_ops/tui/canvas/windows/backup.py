@@ -240,6 +240,7 @@ _ROWS = (
 class RestoreWindow(_WarnedSheet):
     """What a backup would bring back to one instance, before it does."""
 
+    names_instance = True
     width = 66
     note_width = 66 - 10
     note_lines = 2

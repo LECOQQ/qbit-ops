@@ -17,6 +17,7 @@ from qbit_ops.tui.canvas.frame import (
     Cell,
     Frame,
     clipped,
+    spelled,
     wrapped,
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
@@ -97,6 +98,8 @@ class Window:
     watches_instances: ClassVar[bool] = False
     #: Holds back the confirmation of a window which changes something.
     arming: Arming | None = None
+    #: Whether its text says which instance it changes.
+    names_instance: ClassVar[bool] = False
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
@@ -177,7 +180,18 @@ class Window:
         if self.shades:
             frame.shade(x, y - 1, width, height + 2)
         draw_box(frame, x, y - 1, width, height, frame.palette.border)
+        if self.arming is not None and not self.names_instance:
+            self._name_instance(frame, x + width - 2, y - 1, width - 4)
         self.body(frame, x, y, width)
+
+    def _name_instance(self, frame: Frame, end: int, y: int, room: int) -> None:
+        """On its edge, the instance on screen when there are several: the
+        name in the corner is pushed back with the page."""
+        rows = self.stage.instances()
+        shown = next((each.name for each in rows if each.current), "")
+        if len(rows) > 1 and shown:
+            said = clipped(f"on {spelled(shown)}", room - 2)
+            frame.write_right(end, y, f" {said} ", frame.palette.soft)
 
     # -- the parts of a sheet ----------------------------------------------
 

@@ -4,7 +4,7 @@ description: "qbit-ops tui montre un qBittorrent ou tous ensemble : une seedbox
 lang: fr
 translation: tui/instances/
 ---
-<!-- translates: docs/tui/instances.md 234f0c5b1b55 -->
+<!-- translates: docs/tui/instances.md 378950df9a00 -->
 
 # Plusieurs instances
 
@@ -18,7 +18,7 @@ Chaque instance, avec ce qu'elle envoie et reçoit en ce moment. **All Together*
 
 ## 🎯 Ce que vous pouvez faire
 
-Passez d'une instance à l'autre, ou voyez-les toutes à la fois. Dans All Together, un changement va à l'instance qui porte chaque torrent. Les limites de vitesse se basculent une instance à la fois.
+Passez d'une instance à l'autre, ou voyez-les toutes à la fois. Dans All Together, un changement va à l'instance qui porte chaque torrent. Avec une seule à l'écran parmi plusieurs, la fenêtre d'un changement la nomme sur son bord. Les limites de vitesse se basculent une instance à la fois.
 
 Appuyez encore sur `o` pour ajouter une instance, la modifier, sauvegarder ses torrents ou les restaurer. Avec une seule instance, `o` ouvre cette fenêtre tout de suite.
 
