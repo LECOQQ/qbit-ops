@@ -365,7 +365,7 @@ def _sort_row(shell: Shell, order: Any) -> str:
     (row,) = (
         line.strip()
         for line in _sort_menu(shell)
-        if line.lstrip(" ✓").startswith(f"{order.label}  ")
+        if line.lstrip(" ▎✓").startswith(f"{order.label}  ")
     )
     return row
 
@@ -390,7 +390,7 @@ def test_the_first_seven_orders_stand_apart(shell: Shell) -> None:
 
     rules = [at for at, row in enumerate(rows) if set(row.strip()) == {"─"}]
     assert rules[:2] == [1, 9]
-    assert rows[2].lstrip(" ✓").startswith(ORDERS[0].label)
+    assert rows[2].lstrip(" ▎✓").startswith(ORDERS[0].label)
     assert rows[10].lstrip().startswith(ORDERS[7].label)
 
 
@@ -416,7 +416,7 @@ def _click_in_sort_menu(shell: Shell, order: Any, written: str) -> None:
     (row,) = (
         n
         for n in range(top, len(lines))
-        if lines[n][left:].lstrip("│ ✓").startswith(f"{order.label}  ")
+        if lines[n][left:].lstrip("│ ▎✓").startswith(f"{order.label}  ")
     )
     shell.press(lines[row].index(written, left), row)
 
@@ -1094,7 +1094,7 @@ def test_tab_writes_the_key_then_its_values_one_after_the_other() -> None:
     shell.press_key("tab")
     assert _page(shell).text == "category:"
     films = next(
-        line for line in screen(shell).split("\n") if "│  films" in line
+        line for line in screen(shell).split("\n") if "│▎ films" in line
     )
     assert films.rstrip(" │").endswith("2 torrents")
 

@@ -419,7 +419,7 @@ def test_the_page_fades_as_it_nears_a_window(
 
 @pytest.mark.parametrize(
     ("keys", "shown"),
-    [(["enter"], "Last Active"), ([*"/category:"], "│  films")],
+    [(["enter"], "Last Active"), ([*"/category:"], "│▎ films")],
     ids=["detail", "suggestions"],
 )
 def test_nothing_fades_around_a_part_of_the_page(

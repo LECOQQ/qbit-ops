@@ -16,7 +16,8 @@ Press `4` in `qbit-ops tui`.
 - A tile per torrent, as large as its size. The smallest ones share a tile.
 - The filled part of a tile is what is already on disk.
 - The colour gives the state: failing, lost or stalled, sending, receiving,
-  quiet or stopped. The line under the map adds up each one.
+  quiet or stopped. The line under the map adds up each one. A tile that
+  needs you also has a sign: `×` for failing, `!` for lost or stalled.
 - Bottom left: the torrent under the cursor, what it is doing, its size,
   ratio, seeds and age. Once the files are read, whether it is hardlinked.
 - Bottom right: the free space now, what a delete would free, and what you

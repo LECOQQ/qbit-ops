@@ -744,8 +744,8 @@ def _inks(shell: Shell, label: str) -> tuple[object, object]:
     """How the entry named `label` and its key are inked."""
     frame = shell.draw(120, 36)
     for row, line in zip(frame.rows, frame.text().splitlines(), strict=True):
-        if f"│  {label}" in line:
-            at = line.index(f"│  {label}") + 3
+        if found := re.search(f"│[ ▎] {label}", line):
+            at = found.start() + 3
             return row[at].ink, row[line.index("│", at) - 3].ink
     raise AssertionError(f"no entry: {label!r}")
 

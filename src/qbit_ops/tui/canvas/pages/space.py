@@ -82,6 +82,8 @@ _GAUGE = 10
 _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
+#: What needs someone, said with its sign on the block.
+_SIGNED = (Kind.FAILING, Kind.LOST)
 _NOT_HERE = "files not found here"
 _SOME_NOT_HERE = "some not found here"
 #: Seconds the files wait for the free space of the folders, then are read
@@ -803,13 +805,15 @@ class SpacePage(Page):
                     frame, block, shared.get(name or "", ""), moi, part
                 )
                 said_here = said_here or (moi and said)
-            if block.unread:
-                # A name leaves the first row free.
-                mark = block.tile.x + max(0, block.tile.width - 2)
-                frame.write(mark, block.tile.y, UNREAD[0], bold=True)
-            if chosen:
-                frame.write(block.tile.x, block.tile.y, "✓", bold=True)
             x, y, width, height = block.tile
+            marks = "✓" if chosen else ""
+            if self._kinds[number] in _SIGNED and (part is None or part.count):
+                marks += LEGEND[self._kinds[number]][0]
+            # A name leaves the first row free.
+            if block.unread:
+                far = max(len(marks), width - 2)
+                frame.write(x + far, y, UNREAD[0][: width - far], bold=True)
+            frame.write(x, y, marks[:width], bold=True)
             zones.append(
                 Zone(x, y, x + width, y + height, self._pointer(block))
             )

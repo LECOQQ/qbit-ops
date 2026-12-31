@@ -366,6 +366,7 @@ def draw_group(
 
 
 def highlight(frame: Frame, x: int, y: int, width: int) -> None:
-    """The line under the cursor of a menu."""
+    """The line under the cursor of a menu, with the edge of a list."""
     frame.clear(x, y, width, 1)
     frame.paint(x, y, width, frame.palette.hover)
+    frame.put(x, y, "▎", frame.palette.text)
