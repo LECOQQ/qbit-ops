@@ -1876,6 +1876,26 @@ def test_each_fact_names_its_instance_and_is_new_by_its_own_visit() -> None:
     assert re.search(r"example-2\.iso  attic +new", lines["example-2.iso"])
 
 
+def test_an_arrival_keeps_up_with_its_torrent_on_its_own_instance() -> None:
+    there = torrent(1, added_on=_at(1), ratio=1.0)
+    both = _Together(
+        home=library_client(torrents=[torrent(1, ratio=9.0)]),
+        attic=library_client(torrents=[there]),
+    )
+    history = _sent(1)
+    history.events = [_arrived(1, "example-1.iso")]
+    _recorded(both, "home", _sent(1))
+    _recorded(both, "attic", history)
+    before = both.press("5", "down")
+
+    there.update(ratio=2.5)
+    both.read()
+    after = both.press()
+
+    assert re.search(r" 1\.00 +none", before)
+    assert re.search(r" 2\.50 +none", after)
+
+
 def test_leaving_the_history_marks_it_read_on_each_instance() -> None:
     both = _Together()
     for name in both.clients:
