@@ -1440,6 +1440,12 @@ def test_no_share_is_drawn_from_a_total_that_is_only_a_minimum() -> None:
     assert _fact(shell, "Of Library") == "unknown"
 
 
+def test_a_torrent_beside_another_is_never_said_the_whole_library() -> None:
+    shell = _space(library_client(torrents=[_held(1, 9999), _held(2, 1)]))
+
+    assert _fact(shell, "Of Library") == "99.9%"
+
+
 async def test_the_application_ties_a_failed_read_to_its_torrents(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

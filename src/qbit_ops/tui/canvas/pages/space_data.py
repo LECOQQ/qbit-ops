@@ -28,7 +28,7 @@ from qbit_core.features.space import (
     free_space_of,
     split_smallest,
 )
-from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.parsers import format_bytes, format_percentage
 from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.torrent_states import TorrentSnapshot, TorrentVerdict
 from qbit_ops.tui.canvas import together
@@ -931,7 +931,7 @@ def card(
         facts.append(Fact("Fewer Than 3 Seeds", counted(rare), Tone.WARNING))
     share = UNKNOWN
     if size is not None and library.size:
-        share = f"{size / library.size:.1%}"
+        share = format_percentage(size / library.size, 1)
     facts.append(Fact("Of Library", share))
     return Card(name, brief, selected, mood, phrase, tuple(facts))
 
