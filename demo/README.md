@@ -123,10 +123,9 @@ make demo-record-cli  demo/output/cli-<story>.mp4   one video per recipe, from d
 The command-line tapes share `demo/cli-common.tape`. The published videos
 are filmed from the same tapes at a larger size, then placed in a window on a
 desktop, with a camera that follows the typing and pulls back for the result.
-The posters, the two README animations, the Overview screenshot and the social
-card show the same desktop, without the camera; the other stills are framed. All
-of this is done outside these targets, and the files are copied to
-`docs/assets/`.
+The posters, the two README animations, the TUI screenshots and the social card
+show a window on a desktop too, without the camera. All of this is done outside
+these targets, and the files are copied to `docs/assets/`.
 
 ## Troubleshooting
 
