@@ -73,6 +73,60 @@ def test_every_pattern_finds_a_dependency_in_its_real_file(
         assert found, f"{pattern!r} matches nothing in {files}"
 
 
+def _said_of(**dependency: str) -> dict[str, Any]:
+    """What the rules of the project set on a dependency: all of those that
+    match it apply, the last one wins. A name after `!` is left out."""
+
+    def matches(key: str, names: list[str]) -> bool:
+        value = dependency.get(key, "")
+        wanted = [name for name in names if not name.startswith("!")]
+        return f"!{value}" not in names and (not wanted or value in wanted)
+
+    said: dict[str, Any] = {}
+    for rule in CONFIG["packageRules"]:
+        if all(matches(k, v) for k, v in rule.items() if k.startswith("match")):
+            said |= rule
+    return said
+
+
+@pytest.mark.parametrize(
+    ("manager", "asked"),
+    [
+        ("dockerfile", True),
+        ("docker-compose", True),
+        ("github-actions", True),
+        ("pyenv", False),
+    ],
+)
+def test_a_digest_is_asked_for_only_where_it_can_be_written(
+    manager: str, asked: bool
+) -> None:
+    """`.python-version` holds a bare version: an update that asks for a digest
+    there fails, and the image digest of the same branch with it."""
+    said = _said_of(
+        matchManagers=manager, matchDatasources="docker", matchDepNames="python"
+    )
+
+    assert said.get("pinDigests", False) is asked
+
+
+def test_a_homebrew_action_is_read_with_its_four_numbers_and_once() -> None:
+    workflow = REPO_ROOT / ".github" / "workflows" / "publish.yml"
+    text = workflow.read_text(encoding="utf-8")
+    manager = next(m for m in MANAGERS if "Homebrew" in m["description"])
+    (pattern,) = manager["matchStrings"]
+    found = [
+        (match["depName"], match["currentValue"])
+        for match in _regex(pattern).finditer(text)
+    ]
+
+    assert len(found) == text.count("uses: Homebrew/") > 0
+    for name, tag in found:
+        assert re.fullmatch(r"\d{4}\.\d\d\.\d\d\.\d+", tag), tag
+        said = _said_of(matchManagers="github-actions", matchDepNames=name)
+        assert said["enabled"] is False
+
+
 def test_each_sast_rule_source_is_found_and_nothing_else() -> None:
     """The comments and the `exclude` line carry the same words as a source.
 
