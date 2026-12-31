@@ -139,10 +139,9 @@ to keep only what was altered. It keeps every value when the change was
 interrupted or a call left unanswered, as qBittorrent may still carry it out,
 and when the login was refused, as it then reads nothing more. A journal that
 cannot be written never stops the change. A reannounce, which alters no value,
-leaves no record; neither do two calls of the TUI, `apply_add_plan`, which adds
-one torrent, and `switch_alternative_limits`, which alters none. `undo` builds
-its plan again after its question, and applies only a plan equal to the one
-shown.
+leaves no record; neither does `switch_alternative_limits` of the TUI, which
+alters no torrent. `undo` builds its plan again after its question, and applies
+only a plan equal to the one shown.
 
 A TUI preview runs SELECT again: its plan is built from a complete
 `torrents_info()` read taken for it, never from the listing the screen
