@@ -20,6 +20,7 @@ os.environ.setdefault("_TYPER_FORCE_DISABLE_TERMINAL", "1")
 # and across xdist workers -- an ambient `COLUMNS` must not leak in.
 os.environ["COLUMNS"] = "200"
 
+import functools
 import shutil
 import tempfile
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import typer.testing
 from typer.testing import CliRunner
 
 import qbit_ops.app_services
@@ -149,6 +151,21 @@ def _forget_readers_left_behind() -> None:
     test reads no file at all.
     """
     hardlinks._given_up.clear()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _keep_the_command_tree() -> Any:
+    """`CliRunner.invoke` builds the tree of commands again at each call,
+    which costs more than most commands. A test that alters the application
+    puts `typer.main.get_command` back for itself: it would get the kept one.
+    """
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            typer.testing,
+            "_get_command",
+            functools.cache(typer.main.get_command),
+        )
+        yield
 
 
 @pytest.fixture

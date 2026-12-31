@@ -17,7 +17,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import typer.testing
+from typer.testing import CliRunner
 
+from qbit_ops.cli.app import app
 from tests import conftest
 from tests.support import without_comments
 
@@ -1374,6 +1377,17 @@ def test_a_part_that_does_not_exist_is_refused(wanted: str) -> None:
 
     with pytest.raises(pytest.UsageError, match="no such part"):
         conftest.pytest_collection_modifyitems(config, [])
+
+
+def test_the_suite_builds_the_command_tree_once(runner: CliRunner) -> None:
+    runner.invoke(app, ["--version"])
+    kept: Any = vars(typer.testing)["_get_command"]
+    before = kept.cache_info()
+
+    assert runner.invoke(app, ["--version"]).exit_code == 0
+    after = kept.cache_info()
+
+    assert (after.hits, after.misses) == (before.hits + 1, before.misses)
 
 
 def test_the_installer_check_runs_wherever_the_image_check_runs() -> None:
