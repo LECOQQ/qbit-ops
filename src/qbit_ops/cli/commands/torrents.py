@@ -826,12 +826,7 @@ def list_qbit_torrents(
             tracker_counts=tracker_counts,
             limit=limit,
             freed=freed,
-            sorted_by_seeds=bool(
-                resolved_sort and resolved_sort[0] is TorrentSortField.SEEDS
-            ),
-            sorted_by_wasted=bool(
-                resolved_sort and resolved_sort[0] is TorrentSortField.WASTED
-            ),
+            sorted_by=resolved_sort[0] if resolved_sort else None,
             instances=instances,
         )
     if instances is None:

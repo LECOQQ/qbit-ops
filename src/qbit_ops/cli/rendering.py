@@ -137,6 +137,7 @@ from qbit_core.shared.selection import (
     format_category_label,
     torrent_filter_to_dict,
 )
+from qbit_core.shared.sorting import TorrentSortField
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.cli.usage_errors import hide_magnets
 
@@ -1794,6 +1795,37 @@ def _add_metric_columns(
             row.append(_format_wasted(torrent["wasted"]))
 
 
+#: The fields `torrents list` sorts by that no other column shows.
+_SORTED_COLUMNS: dict[
+    TorrentSortField | None, tuple[str, Callable[[TorrentSnapshot], str]]
+] = {
+    TorrentSortField.SIZE: (
+        "Size",
+        lambda torrent: _format_optional_bytes(torrent.size),
+    ),
+    TorrentSortField.ADDED_ON: (
+        "Added",
+        lambda torrent: _format_optional_date(torrent.added_at),
+    ),
+    TorrentSortField.SEEDING_TIME: (
+        "Seeded",
+        lambda torrent: (
+            UNKNOWN_METRIC_LABEL
+            if torrent.seeding_time is None
+            else format_duration(torrent.seeding_time)
+        ),
+    ),
+    TorrentSortField.DOWN: (
+        "Down",
+        lambda torrent: format_byte_rate(torrent.download_rate),
+    ),
+    TorrentSortField.UP: (
+        "Up",
+        lambda torrent: format_byte_rate(torrent.upload_rate),
+    ),
+}
+
+
 def _add_freed_column(
     columns: list[str],
     rows: list[list[str]],
@@ -1834,8 +1866,7 @@ def print_torrent_selection(
     tracker_counts: Mapping[str, int] | None = None,
     limit: int = 0,
     freed: FreedEstimate | None = None,
-    sorted_by_seeds: bool = False,
-    sorted_by_wasted: bool = False,
+    sorted_by: TorrentSortField | None = None,
     instances: list[dict[str, Any]] | None = None,
 ) -> None:
     """Print a torrent selection, one shared shape for every filter.
@@ -1858,9 +1889,9 @@ def print_torrent_selection(
     `freed` adds the table column `Frees`, and under the table why a shown
     value is unknown.
 
-    The table columns `Seeds` and `Wasted` need a wide terminal, unless the
-    selection is sorted or filtered on them. Machine formats always carry
-    both.
+    The table always has a column for the field the selection is sorted by.
+    `Seeds` and `Wasted` show too in a wide terminal, or when the selection
+    is filtered on them. Machine formats always carry both.
     """
     inspected = tracker_counts is not None
     matched = selection.matched
@@ -1933,9 +1964,20 @@ def print_torrent_selection(
             columns,
             rows,
             torrents,
-            seeds=sorted_by_seeds or not filters.swarm_seeds.is_unset,
-            wasted=sorted_by_wasted or not filters.wasted.is_unset,
+            seeds=(
+                sorted_by is TorrentSortField.SEEDS
+                or not filters.swarm_seeds.is_unset
+            ),
+            wasted=(
+                sorted_by is TorrentSortField.WASTED
+                or not filters.wasted.is_unset
+            ),
         )
+        if sorted_by in _SORTED_COLUMNS:
+            column, cell = _SORTED_COLUMNS[sorted_by]
+            columns.append(column)
+            for row, snapshot in zip(rows, shown, strict=True):
+                row.append(cell(snapshot))
         if freed is not None:
             _add_freed_column(columns, rows, freed, freed_keys)
         if instances is not None:

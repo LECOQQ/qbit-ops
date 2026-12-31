@@ -4,7 +4,7 @@ description: "Agissez sur un torrent, une liste de hashes ou tout, retrouvez un 
 lang: fr
 translation: reference/lists-and-search/
 ---
-<!-- translates: docs/reference/lists-and-search.md 4a658a6c892a -->
+<!-- translates: docs/reference/lists-and-search.md a69afe9355cb -->
 
 # Listes et recherche
 
@@ -112,7 +112,7 @@ qbit-ops torrents list --sort added_on                 # les plus anciens en tê
 `ratio`, `seeds`, `wasted`, `category`, `size`, `added_on`, `seeding_time` ou
 `freed`. `--desc` inverse l'ordre. Le tri passe avant `--limit` et ne change
 jamais la sélection. Les torrents sans valeur pour le champ trié viennent en
-dernier.
+dernier. Le tableau montre toujours le champ de tri.
 
 `--sort freed` ajoute une colonne `Frees` : la place que
 `torrents delete --with-data` libérerait pour chaque torrent pris seul. La
