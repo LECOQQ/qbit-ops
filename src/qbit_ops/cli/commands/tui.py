@@ -33,7 +33,10 @@ from qbit_ops.tui_preferences import (
 
 def has_terminal() -> bool:
     """Whether Textual can read keys and draw: on stderr, or on the stdout
-    of Windows."""
+    of Windows. A driver named in `TEXTUAL_DRIVER` needs none, as the one
+    `textual serve` sets."""
+    if os.environ.get("TEXTUAL_DRIVER"):
+        return True
     drawn_on = 1 if sys.platform == "win32" else 2
     return os.isatty(0) and os.isatty(drawn_on)
 
