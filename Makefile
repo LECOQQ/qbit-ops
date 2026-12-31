@@ -419,15 +419,16 @@ ci: ## qa: Run CI checks (install, lint, tests, CLI entrypoint)
 	@$(MAKE) check
 	@$(MAKE) ci-entrypoint
 
-# The two halves of `make ci`, for the jobs of ci.yml that share it.
+# The two halves of `make ci`, for the jobs of ci.yml that share it: the gates
+# run on one Python, the tests and the entrypoint on each.
 ci-gates: ## qa: Run the CI checks other than the tests
 	@poetry install --extras "tui mcp" --no-interaction --no-ansi
 	@$(MAKE) $(CHECK_TARGETS)
-	@$(MAKE) ci-entrypoint
 
-ci-tests: ## qa: Run the CI tests (TEST_SLICE=1/2 for the first of two parts)
+ci-tests: ## qa: Run the CI tests and the CLI entrypoint (TEST_SLICE=1/2 for the first of two parts)
 	@poetry install --extras "tui mcp" --no-interaction --no-ansi
 	@$(MAKE) test
+	@$(MAKE) ci-entrypoint
 
 ci-entrypoint: ## qa: Verify the CLI entrypoint responds
 	@$(PY) qbit-ops --help

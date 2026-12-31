@@ -74,10 +74,13 @@ jobs:
         # newest end of the short one. The ruleset requires only `Check`, so
         # the job names may change.
         python-version: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && '["3.12", "3.13", "3.14", "3.15"]' || '["3.12", "3.15"]') }}
-        # `make ci` in three jobs side by side: the gates, then each half of
-        # the tests. The Windows job, about as long as a half, sets the pace:
-        # a third part would hold more runners for no time gained.
-        part: [gates, tests 1/2, tests 2/2]
+        # Each half of the tests. The Windows job, about as long as a half,
+        # sets the pace: a third part would hold more runners for no time
+        # gained.
+        part: [tests 1/2, tests 2/2]
+        # The gates run once: they judge the code for the oldest Python,
+        # whichever one runs them.
+        include: [{ part: gates, python-version: "3.12" }]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

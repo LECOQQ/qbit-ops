@@ -87,9 +87,10 @@ make check
 The same gates as `make check-fast`, then every hermetic test and the
 complete TUI suite. Never touches Docker. This is exactly what CI runs on
 every push and pull request -- run it before you push. `make ci` adds the
-install and the CLI entrypoint; CI plays it in three jobs side by side, the
-gates (`make ci-gates`) and each half of the tests (`make ci-tests
-TEST_SLICE=1/2`, then `2/2`).
+install and the CLI entrypoint; CI plays it in jobs side by side, the gates
+once, on the oldest supported Python (`make ci-gates`), and on each Python the
+entrypoint and each half of the tests (`make ci-tests TEST_SLICE=1/2`, then
+`2/2`).
 
 CI also has a Windows job, on the oldest supported Python: the gates of
 `make check-fast` except ShellCheck and the agent checks, with the types of
