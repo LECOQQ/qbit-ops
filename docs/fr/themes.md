@@ -75,9 +75,9 @@ réglages. Vous pouvez aussi choisir un thème dans les réglages : touche `,`.
 
 ## 🌈 Garder toutes les couleurs par SSH
 
-Par SSH, un thème peut paraître plus grossier que sur cette page : la connexion
+Par SSH, un thème peut paraître plus grossier que sur cette page : la connexion
 ne dit pas quelles couleurs votre terminal affiche, et `qbit-ops tui` s'en
-tient alors à 256. Dites-le-lui :
+tient alors à 256. Dites-le-lui :
 
 ```bash
 COLORTERM=truecolor qbit-ops tui
