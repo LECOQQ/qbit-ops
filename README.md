@@ -89,8 +89,8 @@ trust.
 ![Terminal recording: a passkey replaced on 10 torrents, previewed then applied](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
 
 ```bash
-# every night, from cron: pause what no working tracker carries any more
-qbit-ops torrents pause --tracker-health critical --no-dry-run
+# every night, from cron: tag what no tracker knows any more
+qbit-ops torrents tag add gone --unregistered --no-dry-run
 
 # pick by hand with fzf, then preview the change on what you picked
 qbit-ops torrents list --format lines | fzf --multi \

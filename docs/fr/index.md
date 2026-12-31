@@ -157,11 +157,11 @@ fuité est remplacée sur dix torrents : un aperçu, puis le changement.
   <a href="../assets/cli-passkey.mp4">Enregistrement : une passkey remplacée sur 10 torrents, en aperçu puis appliquée.</a>
 </video>
 
-- **Chaque nuit, depuis cron.** Mettez en pause ce qu'aucun tracker ne porte plus.
+- **Chaque nuit, depuis cron.** Marquez ce qu'aucun tracker ne connaît plus.
 
     ```bash
-    qbit-ops torrents pause \
-      --tracker-health critical --no-dry-run
+    qbit-ops torrents tag add gone \
+      --unregistered --no-dry-run
     ```
 
 - **À la main, avec fzf.** Puis regardez ce que le changement donnerait.

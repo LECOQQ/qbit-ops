@@ -1,4 +1,4 @@
-<!-- translates: README.md 5c11f072d50d -->
+<!-- translates: README.md 7ccc18605128 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -90,8 +90,8 @@ fiables.
 ![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
 
 ```bash
-# chaque nuit, depuis cron : mettre en pause ce qu'aucun tracker ne porte plus
-qbit-ops torrents pause --tracker-health critical --no-dry-run
+# chaque nuit, depuis cron : marquer ce qu'aucun tracker ne connaît plus
+qbit-ops torrents tag add gone --unregistered --no-dry-run
 
 # choisir à la main avec fzf, puis voir ce que donnerait le changement
 qbit-ops torrents list --format lines | fzf --multi \
