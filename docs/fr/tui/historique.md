@@ -4,7 +4,7 @@ description: "La page History de qbit-ops tui dessine ce que vous envoyez chaque
 lang: fr
 translation: tui/history/
 ---
-<!-- translates: docs/tui/history.md 9e9b108f72cf -->
+<!-- translates: docs/tui/history.md 117395bd35a4 -->
 
 # History
 
@@ -14,7 +14,7 @@ Appuyez sur `5` dans `qbit-ops tui`.
 
 ## 👀 Ce que vous voyez
 
-- Un an, une marque par jour : plus la marque est pleine, plus vous avez envoyé. Un jour que personne n'a mesuré se lit comme inconnu.
+- Un an, une marque par jour : plus la marque est pleine, plus vous avez envoyé. Un jour que personne n'a mesuré se lit comme inconnu, et un jour mesuré en partie le dit.
 - Les totaux : envoyé, reçu, meilleur jour.
 - Les événements, le plus récent d'abord : torrents arrivés ou partis, trackers qui ne répondent plus, changements que vous avez faits.
 - En dessous, le jour ou l'événement sous le curseur.

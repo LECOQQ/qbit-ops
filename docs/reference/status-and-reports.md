@@ -71,8 +71,8 @@ category and tag filters narrow it.
 
 - `qbit-ops tui` records the history while it is open; cron can do it
   [with the TUI closed](#with-the-tui-closed).
-- A day with no reading is `unknown`, never zero. Daily detail per torrent is
-  kept 31 days, then by month.
+- A day with no reading is `unknown`, never zero; a day read in part says
+  `at least`. Daily detail per torrent is kept 31 days, then by month.
 - A torrent on two trackers or with two tags counts in each, so rows can add
   up to more than the total.
 - The file is in `$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` by

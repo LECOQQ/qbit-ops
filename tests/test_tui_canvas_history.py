@@ -289,7 +289,20 @@ def test_a_partial_day_says_so() -> None:
 
     image = screen(_shell(history))
 
-    assert "More moved while nothing was read." in image
+    assert "Only part of this day was read." in image
+
+
+def test_a_day_read_for_a_minute_says_so() -> None:
+    history = _recorded(d0=2, d1=2)
+    history.first = _ago(1)
+    shell = _shell(history)
+
+    today = screen(shell)
+    shell.press_key("left")
+    yesterday = screen(shell)
+
+    assert "Only part of this day was read." not in today
+    assert "Only part of this day was read." in yesterday
 
 
 @pytest.mark.parametrize(

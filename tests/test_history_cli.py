@@ -123,7 +123,7 @@ def test_two_runs_give_the_day_its_amount(
             "day": "2026-06-20",
             "sent_bytes": 250,
             "received_bytes": 0,
-            "partial": False,
+            "partial": True,
         }
     ]
 

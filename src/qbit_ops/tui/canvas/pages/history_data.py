@@ -163,7 +163,7 @@ def sums_of(day: HistoryDay) -> DaySums:
     gain = "Buffer gained" if net >= 0 else "Buffer spent"
     note = ""
     if day.partial:
-        note = "More moved while nothing was read."
+        note = "Only part of this day was read."
     return DaySums(
         (
             ("Sent", amount(day.sent)),

@@ -880,6 +880,7 @@ def _encode(history: RecordedHistory, mark: str | None = None) -> str:
             "state": None if state is None else _state_shape(state, names),
         }
         | _events_shape(history.events)
+        | ({"first": history.first.isoformat()} if history.first else {})
         | ({"carried": carried} if carried else {})
         | ({} if mark is None else {"journal": mark}),
         separators=(",", ":"),
@@ -947,19 +948,22 @@ def _decode(found: Any) -> RecordedHistory:
     names = {key: _text(name) for key, name in found["names"].items()}
     saved = found["state"]
     state = None if saved is None else _decode_state(saved, names)
+    days = {
+        date.fromisoformat(day): bucket_of(*values)
+        for day, values in found["days"].items()
+    }
+    away = {
+        (
+            date.fromisoformat(since),
+            date.fromisoformat(until),
+        ): bucket_of(*values)
+        for since, until, *values in found["away"]
+    }
+    first = found.get("first")
     return RecordedHistory(
         state=state,
-        days={
-            date.fromisoformat(day): bucket_of(*values)
-            for day, values in found["days"].items()
-        },
-        away={
-            (
-                date.fromisoformat(since),
-                date.fromisoformat(until),
-            ): bucket_of(*values)
-            for since, until, *values in found["away"]
-        },
+        days=days,
+        away=away,
         months={
             _month(key): _amounts(amounts)
             for key, amounts in found["months"].items()
@@ -970,6 +974,12 @@ def _decode(found: Any) -> RecordedHistory:
             for key, index in found.get("carried", {}).items()
         },
         events=_events(found),
+        # An earlier version did not write it: the oldest day it kept.
+        first=(
+            min([*days, *(since for since, _ in away)], default=None)
+            if first is None
+            else date.fromisoformat(first)
+        ),
     )
 
 

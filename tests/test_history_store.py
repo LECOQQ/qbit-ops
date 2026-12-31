@@ -498,9 +498,28 @@ def test_one_reading_at_a_time_all_day_leaves_nothing_without_a_day(
     report = report_history(history, until=date(2026, 3, 13), zone=PARIS)
 
     assert history.away == {}
-    assert not any(day.partial for day in report.days)
+    # Read from noon only, the first day is a part of one.
+    assert [day.partial for day in report.days] == [True, False, False, False]
     assert report.sent == 10 * (72 * 60 - every)
     assert abs(history.days[date(2026, 3, 11)].sent - 10 * 24 * 60) <= 600
+
+
+def test_the_oldest_day_kept_is_not_taken_for_the_first_one_read() -> None:
+    path = history_path(HOST)
+    for turn in range(4 * 24 * 4):
+        recorder = _recorder()
+        at = NOON + timedelta(minutes=15 * turn)
+        recorder.observe(_read(at, _torrent(uploaded=turn)))
+        recorder.close()
+    history = load_history(path)
+
+    history_store._forget(history, date(2026, 3, 12), PARIS)
+    kept = history_store._decode(json.loads(history_store._encode(history)))
+    report = report_history(kept, until=date(2026, 3, 14), zone=PARIS)
+
+    assert kept.first == date(2026, 3, 10)
+    assert [day.day.day for day in report.days] == [12, 13, 14]
+    assert not any(day.partial for day in report.days)
 
 
 def test_off_writes_nothing_and_leaves_what_was_there() -> None:
@@ -905,7 +924,10 @@ def test_a_file_written_before_the_journal_is_read_without_loss() -> None:
 
     history = load_history(path)
 
-    assert json.loads(history_store._encode(history)) == json.loads(before)
+    written = json.loads(history_store._encode(history))
+    # Not in that file: the oldest day it kept.
+    assert written.pop("first") == "2026-01-09"
+    assert written == json.loads(before)
     sent = _sent(path)
     recorder = _recorder(keep=None)
     for minute, uploaded in ((6, 1900), (7, 1950)):

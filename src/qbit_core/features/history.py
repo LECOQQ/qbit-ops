@@ -243,7 +243,8 @@ class RecordedHistory:
     `days` holds the days something was measured on: a day absent from it
     is unknown, never zero. `away` holds what happened between two days
     with nothing read. `months` holds the per-torrent amounts of days old
-    enough to have lost theirs, keyed `YYYY-MM`.
+    enough to have lost theirs, keyed `YYYY-MM`. `first` is the day the
+    readings began on, `None` until two of them were compared.
     """
 
     state: RecorderState | None = None
@@ -254,6 +255,7 @@ class RecordedHistory:
     #: The label each torrent last sent or received under.
     labels: dict[str, Label] = field(default_factory=dict)
     events: list[HistoryEvent] = field(default_factory=list)
+    first: date | None = None
 
 
 def add_amount(
@@ -271,6 +273,7 @@ def record(history: RecordedHistory, step: Step) -> None:
     history.events.extend(step.events)
     if not step.measured or step.since is None or step.until is None:
         return
+    history.first = history.first or step.since
     if step.day is not None:
         bucket = history.days.setdefault(step.day, Bucket())
     elif step.transfers:
@@ -319,7 +322,7 @@ class HistoryRow:
 @dataclass(frozen=True)
 class HistoryDay:
     """One day. The amounts are `None` when unknown, never zero; `partial`
-    says more was sent or received while nothing was read.
+    says they are a minimum: part of the day was not read.
     """
 
     day: date
@@ -429,7 +432,7 @@ def report_history(
     return HistoryReport(
         since=since,
         until=until,
-        days=_days(history, known, since, until),
+        days=_days(history, known, since, until, zone),
         sent=sent,
         received=received,
         away_sent=sum(bucket.sent for bucket in away),
@@ -548,8 +551,11 @@ def _days(
     known: Mapping[date, Bucket],
     since: date,
     until: date,
+    zone: tzinfo | None,
 ) -> tuple[HistoryDay, ...]:
     """Every day of the period, the unknown ones included."""
+    counted_at = history.state and history.state.counted_at
+    stopped = None if counted_at is None else local_day(counted_at, zone)
     spans = sorted(history.away)
     reached = date.min
     started = 0
@@ -560,10 +566,15 @@ def _days(
             reached = max(reached, spans[started][1])
             started += 1
         bucket = known.get(day)
+        partial = (
+            day <= reached
+            or day == history.first
+            or (day == stopped and day < until)
+        )
         days.append(
             HistoryDay(day)
             if bucket is None
-            else HistoryDay(day, bucket.sent, bucket.received, day <= reached)
+            else HistoryDay(day, bucket.sent, bucket.received, partial)
         )
     return tuple(days)
 

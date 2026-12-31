@@ -610,7 +610,7 @@ def test_a_sum_of_the_day_is_short_of_an_instance_without_a_record(
     if size == (80, 24):
         assert "↑ ≥ 4.0 GiB" in history
     else:
-        assert "More moved while" in history
+        assert "Only part of this day was read." in history
         year = r"↑ Sent ≥ 20\.0 GiB +↓ Received ≥ 2\.0 GiB"
         assert re.search(year, history)
 
