@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from tests.support import make_torrent
 
@@ -19,6 +19,7 @@ class FakeWebApi:
     """A path in `broken`, or every path once `down`, answers 200 with a page,
     as a proxy or a captive portal does."""
 
+    # A function is given the parameters of the request, whichever way sent.
     ANSWERS: dict[str, object] = {
         "auth/login": "Ok.",
         "app/version": "v5.0.0",
@@ -44,9 +45,13 @@ class FakeWebApi:
 
         class _Handler(BaseHTTPRequestHandler):
             def _answer(self) -> None:
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                path = urlsplit(self.path).path.removeprefix("/api/v2/")
+                size = int(self.headers.get("Content-Length") or 0)
+                form = self.rfile.read(size).decode(errors="replace")
+                url = urlsplit(self.path)
+                path = url.path.removeprefix("/api/v2/")
                 body = web.answers.get(path, "")
+                if callable(body):
+                    body = body(dict(parse_qsl(form or url.query)))
                 text = body if isinstance(body, str) else json.dumps(body)
                 if web.down or path in web.broken:
                     text = f"<html>{BODY_MARKER}</html>"

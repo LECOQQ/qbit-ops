@@ -7,6 +7,7 @@ import re
 import ssl
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -98,6 +99,8 @@ _PROBED_PATH = "/api/v2/"
 # Seconds, and the library asks twice: a front end answers at once, and an API
 # that does not is asked again by the login.
 _PROBE_TIMEOUT = 1.0
+# Seconds the version of the Web API is kept for.
+_API_VERSION_SECONDS = 60.0
 # What answered the login of the current thread: whether one is running,
 # whether the last answer is a page, whether it is a 401.
 _login_watch = threading.local()
@@ -290,6 +293,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
+    _keep_the_api_version(client)
     _watch_what_is_sent(client, guard, config.network, verify)
     if send_while is not None:
         _hear_writes()
@@ -310,6 +314,47 @@ def create_qbit_client(
         raise _connection_failure(error, config, guard) from _shown_cause(error)
 
     return client
+
+
+def _keep_the_api_version(client: Any) -> None:
+    """Ask for the version of the Web API once per connection.
+
+    The library asks again before each call that older servers lack. The
+    answer is dropped when the connection starts over (a login, a request
+    sent again), when the server gives another application version, and after
+    a minute: with an API key, a server updated between two requests may show
+    no other sign.
+    """
+    # Asked of the class: asking the client would call a test double.
+    if not hasattr(type(client), "_initialize_context"):
+        return
+    kept: dict[str, Any] = {}
+    start_over = client._initialize_context
+    ask_application = client.app_version
+    ask_api = client.app_web_api_version
+
+    def started_over() -> None:
+        nonlocal kept
+        kept = {}
+        start_over()
+
+    def application_version(**kwargs: Any) -> str:
+        nonlocal kept
+        said = ask_application(**kwargs)
+        if kept.setdefault("application", said) != said:
+            kept = {"application": said}
+        return said
+
+    def api_version(**kwargs: Any) -> str:
+        # Whatever drops `kept` during the request drops its answer too.
+        known, now = kept, time.monotonic()
+        if "api" not in known or now - known["at"] >= _API_VERSION_SECONDS:
+            known.update(api=ask_api(**kwargs), at=now)
+        return known["api"]
+
+    client._initialize_context = started_over
+    client.app_version = application_version
+    client.app_web_api_version = api_version
 
 
 def _goes_direct(url: str, network: Mapping[str, str | None]) -> bool:
