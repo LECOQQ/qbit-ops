@@ -4,7 +4,7 @@ description: "Voyez ce que porte chaque tracker et lequel a un problème, ajoute
 lang: fr
 translation: reference/trackers-and-passkeys/
 ---
-<!-- translates: docs/reference/trackers-and-passkeys.md 9b85561d314d -->
+<!-- translates: docs/reference/trackers-and-passkeys.md 344a25447d5a -->
 
 # Trackers et passkeys
 
@@ -34,7 +34,7 @@ qbit-ops trackers list --verbose --format json
 
 | Colonne | Signification |
 | --- | --- |
-| `Tracker` | `host[:port]`, jamais une URL d'annonce |
+| `Tracker` | `host[:port]`, jamais une URL d'annonce ; une partie qui ressemble à une clé s'affiche `<key>`, mais reste entière en `json`, `jsonl` et `csv` |
 | `Torrents`, `Size` | Les torrents qui s'y annoncent, et leur taille |
 | `Uploaded` | Ce qu'ils ont envoyé |
 | `Buffer` | Envoyé moins téléchargé, négatif quand vous avez téléchargé davantage |
@@ -49,8 +49,9 @@ qbit-ops trackers list --verbose --format json
 - Un torrent présent sur trois trackers compte dans chacun : la somme des
   colonnes dépasse donc votre bibliothèque. Un tracker désactivé compte quand
   même dans `Excl`.
-- Un total auquel un seul torrent ne fournit pas de valeur est `unknown`, tout
-  comme son ratio et son buffer.
+- Un total envoyé ou téléchargé auquel un seul torrent ne fournit pas de
+  valeur est `unknown`, tout comme le ratio et le buffer. Une taille qui manque
+  compte pour 0.
 - La santé des trackers ne change jamais le code de sortie de cette commande.
 
 ## 🩺 Quel tracker a un problème
@@ -63,7 +64,10 @@ enregistrés (`Unreg` dans le tableau), ses vitesses actuelles et `answering` :
 
 Sur un serveur plus ancien (API Web antérieure à la 2.11.4), un rapport lit
 500 torrents au plus : il affiche alors un avertissement et ne dit jamais
-`healthy`, et l'absence d'un tracker n'est pas prouvée.
+`healthy`, et l'absence d'un tracker n'est pas prouvée. `trackers status` sort
+alors avec le code `1`, `2` pour un tracker critique ou `3` quand aucun des 500
+n'a pu être lu ; `explain tracker` sort avec le code `3` pour un tracker qu'il
+n'a pas rencontré.
 
 ## 🏷️ Ajouter, retirer ou remplacer un tracker
 

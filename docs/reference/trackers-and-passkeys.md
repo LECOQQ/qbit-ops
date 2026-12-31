@@ -31,7 +31,7 @@ qbit-ops trackers list --verbose --format json
 
 | Column | Meaning |
 | --- | --- |
-| `Tracker` | `host[:port]`, never an announce URL |
+| `Tracker` | `host[:port]`, never an announce URL; a part that looks like a key reads `<key>`, but stays whole in `json`, `jsonl` and `csv` |
 | `Torrents`, `Size` | The torrents that announce to it, and their size |
 | `Uploaded` | What they uploaded |
 | `Buffer` | Uploaded minus downloaded, negative when you downloaded more |
@@ -45,8 +45,8 @@ qbit-ops trackers list --verbose --format json
 
 - A torrent on three trackers counts in each, so the columns add up to
   more than your library. A disabled tracker still counts in `Excl`.
-- A total that one torrent lacks is `unknown`, and so are its ratio and
-  buffer.
+- A total sent or received that one torrent lacks is `unknown`, and so are
+  the ratio and the buffer. A size it lacks counts as 0.
 - Tracker health never changes the exit code of this command.
 
 ## 🩺 Which tracker is in trouble
@@ -58,7 +58,9 @@ current rates, and `answering`: `false` when no announce got a reply.
 
 On an older server (Web API before 2.11.4), a report reads 500 torrents at
 most: it then warns and never says `healthy`, and a missing tracker is not
-proven absent.
+proven absent. `trackers status` then exits `1`, `2` for a critical tracker or
+`3` when none of the 500 could be read; `explain tracker` exits `3` for a
+tracker it did not meet.
 
 ## 🏷️ Add, remove or replace a tracker
 
