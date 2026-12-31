@@ -103,14 +103,17 @@ def _fail(*_args: Any, **_fields: Any) -> Any:
     raise OSError("connection lost")
 
 
-def _come_back(both: _Together) -> dict[str, FakeQbitClient]:
+def _come_back(
+    both: _Together, server: str | None = None
+) -> dict[str, FakeQbitClient]:
     """Every instance goes away for one refresh, and comes back with another
-    client. The clients left."""
+    client, on `server` when given. The clients left."""
     left = dict(both.clients)
     for name, client in left.items():
         client.sync_maindata = _fail  # type: ignore[method-assign]
         fresh = _client(name)
         fresh.torrents = [dict(one) for one in client.torrents]
+        fresh.host = server or fresh.host  # type: ignore[attr-defined]
         both.clients[name] = fresh
     both.read()
     screen(both.shell)
@@ -154,6 +157,35 @@ def test_a_window_open_through_an_outage_reads_its_preview_again(
     for name, client in both.clients.items():
         assert sent in _calls(client), name
         assert sent not in _calls(left[name])
+
+
+@_every_window
+def test_a_window_open_as_the_address_changes_sends_nothing_there(
+    window: str, instances: str, tmp_path: Path
+) -> None:
+    both, sent = _several(instances, window), _WINDOWS[window][2]
+    _open(both, window, tmp_path)
+
+    left = _come_back(both, server="https://another.example")
+    said = _pass_time(both)
+    _confirm(both, window)
+
+    assert "The address of qBittorrent changed" in said
+    for client in (*left.values(), *both.clients.values()):
+        assert sent not in _calls(client)
+
+
+def test_a_delete_read_again_forgets_what_was_chosen() -> None:
+    both = _several("one")
+    both.press(*_ALL, "d", "down")
+    _pass_time(both)
+
+    _come_back(both)
+    _pass_time(both)
+    both.press("enter")
+
+    assert both.shell.stage.window is not None
+    assert "torrents_delete" not in _calls(both.clients["home"])
 
 
 #: What the windows read before anything is sent.

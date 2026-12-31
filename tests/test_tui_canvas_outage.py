@@ -236,6 +236,9 @@ def test_each_way_of_losing_the_instance_says_its_own_words() -> None:
 
     assert all(said.values())
     assert len(set(said.values())) == len(shells)
+    # Nothing to check yet: one login more decides.
+    ended = screen(shells[ConnectionState.SESSION_ENDED])
+    assert "Signing in again" in ended and "QBIT_" not in ended
     assert set(shells) == set(ConnectionState) - {
         ConnectionState.CONNECTED,
         ConnectionState.CONNECTING,

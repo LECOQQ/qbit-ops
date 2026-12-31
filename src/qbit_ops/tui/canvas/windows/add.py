@@ -141,6 +141,9 @@ class AddWindow(SheetWindow):
 
     # -- what would be added -------------------------------------------------
 
+    def changes(self) -> Sequence[TuiController]:
+        return (self._controller,)
+
     @property
     def _controller(self) -> TuiController:
         """The connection of the instance which receives."""

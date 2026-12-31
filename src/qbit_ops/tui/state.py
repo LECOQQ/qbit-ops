@@ -163,6 +163,7 @@ from qbit_ops.app_services import (
 )
 from qbit_ops.changes_store import (
     JournalEntry,
+    address_keys,
     foretold,
     instance_keys,
     mark_if_back,
@@ -868,6 +869,7 @@ class TuiController:
         self._client_identity = 0
         # The client that read the listing on screen.
         self._listed_client_identity = 0
+        self._listed_server = ""
         self._remote_lock = threading.Lock()
         # Held while waiting for `_remote_lock`, see `_remote_turn`.
         self._next_in_line = threading.Lock()
@@ -983,6 +985,13 @@ class TuiController:
     def listed_client_identity(self) -> int:
         """The client that read the listing on screen."""
         return self._listed_client_identity
+
+    @property
+    def listed_server(self) -> str:
+        """Names the server which gave the listing on screen, empty when its
+        address does not tell. Reconnecting reads the settings again, and
+        they may lead to another one."""
+        return self._listed_server
 
     @property
     def instance_name(self) -> str | None:
@@ -1198,6 +1207,7 @@ class TuiController:
         self._raw_torrents = result.raw_torrents
         self._snapshots = result.snapshots
         self._listed_client_identity = result.client_identity
+        self._listed_server = address_keys(result.host or "")[0]
         self._refresh_cache = result.cache
         self.state.status = result.status
         self.state.instance_stats = result.instance_stats

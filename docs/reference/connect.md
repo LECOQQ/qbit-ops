@@ -151,7 +151,8 @@ While it runs, a line at the bottom says what is wrong:
 - **No answer from qBittorrent**: it is tried again.
 - **Session ended**: it logs in again, once.
 - **Not configured**: your settings cannot be used. Correct the file: it is
-  read again until it can be, and the TUI connects without a restart.
+  read again until it can be, and the TUI connects without a restart. A
+  password command that failed is run again once you save the connection.
 - **Internal error**: the refreshing stops and nothing more is sent. Restart qbit-ops.
   The line gives the type of the error.
 
