@@ -678,9 +678,6 @@ def list_torrents_with_trackers(
     ):
         torrent_hash = get_field_as_string(torrent, "hash")
         trackers = _get_tracker_details(raw_trackers)
-        active_tracker_count = sum(
-            1 for tracker in trackers if not tracker["disabled"]
-        )
         torrents.append(
             {
                 "hash": torrent_hash,
@@ -697,7 +694,9 @@ def list_torrents_with_trackers(
                 ),
                 "trackers": trackers,
                 "peer_discovery": get_peer_discovery_details(raw_trackers),
-                "active_tracker_count": active_tracker_count,
+                "active_tracker_count": len(
+                    get_active_tracker_urls(raw_trackers)
+                ),
             }
         )
         if on_progress is not None:
@@ -1735,7 +1734,6 @@ def _build_torrent_details(
     URL may reach it.
     """
     trackers = get_safe_tracker_details(raw_trackers)
-    active_tracker_count = sum(1 for tracker in trackers if tracker["enabled"])
     snapshot = build_torrent_snapshot(torrent)
 
     return {
@@ -1750,7 +1748,7 @@ def _build_torrent_details(
         "category": snapshot.category,
         "added_on": _epoch_seconds(snapshot.added_at),
         "trackers": trackers,
-        "active_tracker_count": active_tracker_count,
+        "active_tracker_count": len(get_active_tracker_urls(raw_trackers)),
     }
 
 
