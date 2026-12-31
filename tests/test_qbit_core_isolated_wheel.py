@@ -33,9 +33,11 @@ from qbit_core.features.transfer import (
     SpeedLimits,
     TransferSettings,
     read_transfer_settings,
+    set_alternative_limits,
     set_alternative_mode,
 )
 from qbit_core.instances import QbitInstance, instances_from_environment
+from qbit_core.qbit.client import is_qbit_error
 from qbit_core.qbit.protocols import (
     QbitTransferSettingsMutator,
     QbitTransferSettingsReader,
@@ -44,9 +46,11 @@ from qbit_core.features.torrents import (
     BulkHashActionResult,
     HashActionOutcome,
     HashActionStatus,
+    list_torrent_snapshots,
     pause_torrents_by_hash,
     resume_torrents_by_hash,
 )
+from qbit_core.shared.torrent_states import TorrentSnapshot
 
 assert issubclass(QbitConnectionError, QbitCoreError)
 assert issubclass(QbitAuthenticationError, QbitCoreError)
@@ -85,6 +89,9 @@ class _Client:
         "alt_up_limit": -1,
     }
 
+    def torrents_info(self):
+        return [{"hash": "a" * 40, "name": "One", "state": "uploading"}]
+
     def transfer_speed_limits_mode(self):
         return "1" if self.alt else "0"
 
@@ -109,6 +116,13 @@ assert set_alternative_mode(fake, True) is True
 assert fake.alt is True
 assert set_alternative_mode(fake, snapshot.alternative_mode) is True
 assert fake.alt is False
+set_alternative_limits(fake, SpeedLimits(2048, 4096))
+assert (fake.prefs["alt_dl_limit"], fake.prefs["alt_up_limit"]) == (2048, 4096)
+
+(listed,) = list_torrent_snapshots(fake)
+assert isinstance(listed, TorrentSnapshot)
+assert (listed.hash, listed.name) == ("a" * 40, "One")
+assert is_qbit_error(ConnectionError()) is False
 
 # Typer/Rich/Textual aren't asserted absent here: the dev interpreter
 # has them installed regardless -- see tests/test_layering.py for that.

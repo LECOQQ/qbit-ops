@@ -39,6 +39,7 @@ __all__ = [
     "VALUE_KINDS",
     "ChangeRecord",
     "LeftUnchanged",
+    "QbitUndoClient",
     "RecordedTorrent",
     "UndoPlan",
     "ValueChange",
