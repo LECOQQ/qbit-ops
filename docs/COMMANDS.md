@@ -23,6 +23,8 @@ qbit-ops
 ├── doctor
 ├── version
 ├── report
+├── history
+│   └── record
 ├── tui
 ├── undo
 ├── connection
@@ -75,6 +77,7 @@ qbit-ops
 | `init`, `connection` | set up and check the connection | [Connect](reference/connect.md) |
 | `status`, `doctor`, `version` | say whether all is well | [Status](reference/status-and-reports.md) |
 | `torrents stats`, `report`, `peers` | count what you hold, sent and exchange | [Status and reports](reference/status-and-reports.md#-library-statistics) |
+| `history record` | adds a reading to what `report` shows | [Status and reports](reference/status-and-reports.md#-what-was-sent-and-received) |
 | `torrents list`, `inspect`, `search`, `categories` | find torrents | [Lists and search](reference/lists-and-search.md) |
 | `torrents pause`, `resume`, `start`, `reannounce` | change what they do | [Filters](FILTERS.md) |
 | `torrents delete` | remove torrents and free space | [Deleting](reference/deleting-and-space.md) |

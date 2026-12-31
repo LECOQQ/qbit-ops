@@ -33,6 +33,8 @@ from qbit_ops.changes_store import foretold, record_and_apply
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.wording import CONFIRM_REMEDY, cli_message
+from qbit_ops.history_store import HistoryFileError
+from qbit_ops.tui_preferences import tui_preferences_path
 
 # The CLI's own spelling for each `MutationOperation` -- the literal
 # Typer command path an operator types. `qbit_core.shared.execution`
@@ -268,6 +270,29 @@ def _apply_now(
             step.details(True)
         rendering.print_applied()
     return True
+
+
+def keep_history_remedy() -> str:
+    """How to have a history kept again."""
+    return (
+        'Set "keep_history" to "3months", "1year" or "3years" in '
+        f"{tui_preferences_path()}."
+    )
+
+
+def unusable_history(error: HistoryFileError) -> str:
+    """Why a history file is not read, and what to do about it."""
+    if error.reason == "newer":
+        return (
+            f"A later qbit-ops wrote {error.path}: upgrade to read it. "
+            "It is left as it is."
+        )
+    if error.reason == "damaged":
+        return (
+            f"{error.path} is damaged. The next recording sets it aside "
+            "and starts a new history."
+        )
+    return f"{error.path} cannot be read."
 
 
 def exit_if_no_targeted_matches(match_count: int) -> None:

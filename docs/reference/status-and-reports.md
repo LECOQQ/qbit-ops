@@ -69,7 +69,8 @@ A long total reads in `1y` (365 days) and `1mo` (30 days).
 `--calendar` gives one line per day, without `--by`. The tracker,
 category and tag filters narrow it.
 
-- `qbit-ops tui` records the history while it is open.
+- `qbit-ops tui` records the history while it is open, and
+  `qbit-ops history record` adds one reading, then exits.
 - A day with no reading is `unknown`, never zero. Daily detail per torrent is
   kept 31 days, then by month.
 - A torrent on two trackers or with two tags counts in each, so rows can add

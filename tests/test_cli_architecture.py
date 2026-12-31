@@ -21,6 +21,7 @@ from qbit_ops.cli.commands import (
     connection,
     doctor,
     explain,
+    history,
     status,
     torrents,
     trackers,
@@ -74,6 +75,7 @@ def test_every_command_group_sub_app_is_registered_on_the_root_app() -> None:
         "torrents": torrents.torrents_app,
         "trackers": trackers.trackers_app,
         "explain": explain.explain_app,
+        "history": history.history_app,
     }
 
     registered_by_name: dict[str, list[typer.Typer]] = {}

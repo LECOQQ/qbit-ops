@@ -399,6 +399,11 @@ class LentTrackerReads:
         self._listed: list[Any] = []
         self._looked_up: dict[str, list[Any]] = {}
 
+    @property
+    def listed(self) -> list[Any]:
+        """The library, as last read."""
+        return self._listed
+
     def torrents_info(self, **kwargs: Any) -> list[Any]:
         with self._lend() as client:
             self._listed = list(client.torrents_info(**kwargs))

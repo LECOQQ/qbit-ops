@@ -27,7 +27,10 @@ from qbit_core.features.trackers import (
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_active_tracker_urls
 from qbit_core.shared.selection import TorrentFilter
-from qbit_ops.app_services import classify_recoverable_qbit_failure
+from qbit_ops.app_services import (
+    classify_recoverable_qbit_failure,
+    tracker_answers,
+)
 from qbit_ops.changes_store import (
     JournalEntry,
     changes_directory,
@@ -131,15 +134,7 @@ def read_trackers(
     # History's own reading of that listing: the hosts it may write, and
     # the torrents its trackers no longer register.
     listed = library_reading(reads.with_trackers(), at=report.generated_at)
-    hosts = {host for each in listed.torrents or () for host in each.trackers}
-    partial = bool(report.unread_torrents or report.collection_errors)
-    answers = {
-        tracker.identity: tracker.answering
-        for tracker in report.trackers
-        if tracker.answering is not None
-        and tracker.identity in hosts
-        and (tracker.answering or not partial)
-    }
+    answers = tracker_answers(report, listed)
     complete = {
         each.hash: each.trackers
         for each in listed.torrents or ()

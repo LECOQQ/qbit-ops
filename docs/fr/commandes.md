@@ -4,7 +4,7 @@ description: "Lister, chercher, taguer, brider, importer et supprimer des torren
 lang: fr
 translation: COMMANDS/
 ---
-<!-- translates: docs/COMMANDS.md 6848ca1c4f1f -->
+<!-- translates: docs/COMMANDS.md 158347be7024 -->
 
 # Commandes
 
@@ -26,6 +26,8 @@ qbit-ops
 ├── doctor
 ├── version
 ├── report
+├── history
+│   └── record
 ├── tui
 ├── undo
 ├── connection
@@ -78,6 +80,7 @@ qbit-ops
 | `init`, `connection` | règlent et vérifient la connexion | [Connexion](reference/connexion.md) |
 | `status`, `doctor`, `version` | disent si tout va bien | [État](reference/etat-et-rapports.md) |
 | `torrents stats`, `report`, `peers` | comptent ce que vous gardez, avez envoyé et échangez | [État et rapports](reference/etat-et-rapports.md#-les-statistiques-de-la-bibliothèque) |
+| `history record` | ajoute un relevé à ce que montre `report` | [État et rapports](reference/etat-et-rapports.md#-ce-qui-a-été-envoyé-et-reçu) |
 | `torrents list`, `inspect`, `search`, `categories` | trouvent des torrents | [Listes et recherche](reference/listes-et-recherche.md) |
 | `torrents pause`, `resume`, `start`, `reannounce` | changent ce que font les torrents | [Filtres](filtres.md) |
 | `torrents delete` | retirent des torrents et libèrent de la place | [Suppression](reference/suppression-et-espace.md) |
