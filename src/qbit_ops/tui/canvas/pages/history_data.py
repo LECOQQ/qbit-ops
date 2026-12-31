@@ -7,7 +7,7 @@ without a reading is unknown, never zero.
 
 from __future__ import annotations
 
-from collections.abc import Container, Iterable, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -60,17 +60,12 @@ def report_of(history: RecordedHistory, today: date) -> HistoryReport:
     return report_history(history, since=since, until=today)
 
 
-def _leaves_out(same: Sequence[HistoryDay], unread: int) -> bool:
-    """Whether one of the instances has no record of that day."""
-    return bool(unread) or any(day.sent is None for day in same)
-
-
 def _day_together(same: Sequence[HistoryDay], unread: int) -> HistoryDay:
     """One day of several instances as one, partial when one of them has no
     record of it. With nothing sent by the others, such a day is unknown
     rather than a day of nothing."""
     known = [day for day in same if day.sent is not None]
-    short = _leaves_out(same, unread)
+    short = bool(unread) or len(known) < len(same)
     sent = sum(day.sent or 0 for day in known)
     if not known or (short and not sent):
         return HistoryDay(same[0].day)
@@ -132,13 +127,9 @@ class Total(NamedTuple):
 
 
 def totals_of(
-    report: HistoryReport,
-    *,
-    short: bool = False,
-    lacking: Container[date] = (),
+    report: HistoryReport, *, short: bool = False
 ) -> tuple[Total, ...]:
-    """The year in four figures. `short`: an instance is left out of it.
-    `lacking`: the days which leave one out."""
+    """The year in four figures. `short`: an instance is left out of it."""
     known = [day for day in report.days if day.sent is not None]
     best = max(known, key=lambda day: day.sent or 0, default=None)
     least = "≥ " if short else ""
@@ -148,7 +139,7 @@ def totals_of(
     )
     totals = [Total("↑", "Sent", sent), Total("↓", "Received", received)]
     if best is not None and best.sent:
-        of = "≥ " if best.day in lacking else ""
+        of = "≥ " if best.partial else ""
         said = f"{of}{amount(best.sent)}, {best.day:%b} {best.day.day}"
         totals.append(Total("●", "Best Day", said))
     said = f"{report.days_known} of {len(report.days)}"
@@ -504,7 +495,7 @@ def _silent(
         figures.append(("Lasting", span(now - event.at)))
         phrase = "It still does not answer."
     elif still:
-        phrase = "It already did not answer at the first reading."
+        phrase = "It still does not answer. qbit-ops did not see it stop."
     return _fact(
         event.at,
         Kind.PROBLEM,
@@ -1029,18 +1020,16 @@ class InstanceHistory(NamedTuple):
 
 def history_together(
     readings: Sequence[InstanceHistory], unread: int, today: date, now: float
-) -> tuple[HistoryReport, tuple[Fact, ...], bool, frozenset[date]]:
+) -> tuple[HistoryReport, tuple[Fact, ...], bool]:
     """The history of several instances as one: their days add up, their
     facts go by date, each naming its instance. `unread` counts those not
-    read yet. The last values say whether one of them is left out of the
-    year, and on which days one of them is.
+    read yet. The last value says one of them is left out of the year.
     """
     reports = [report_of(one.history, today) for one in readings]
-    by_day = list(zip(*(report.days for report in reports), strict=True))
-    days = [_day_together(same, unread) for same in by_day]
-    lacking = frozenset(
-        same[0].day for same in by_day if _leaves_out(same, unread)
-    )
+    days = [
+        _day_together(same, unread)
+        for same in zip(*(report.days for report in reports), strict=True)
+    ]
     sent_of = [one.sent for one in reports if one.sent is not None]
     received_of = [one.received for one in reports if one.received is not None]
     report = replace(
@@ -1061,4 +1050,4 @@ def history_together(
         facts += found
     facts.sort(key=lambda fact: fact.at, reverse=True)
     short = bool(unread) or len(sent_of) < len(reports)
-    return report, tuple(facts), short, lacking
+    return report, tuple(facts), short
