@@ -14,9 +14,13 @@ from __future__ import annotations
 import ast
 import inspect
 from pathlib import Path
+from typing import get_type_hints
+
+import pytest
 
 import qbit_core
 import qbit_ops
+from qbit_core.features import trackers
 from qbit_core.qbit.protocols import (
     QbitAppInfoReader,
     QbitBulkTorrentMutator,
@@ -251,6 +255,17 @@ def test_bulk_torrent_mutator_covers_every_action_apply_bulk_can_reach() -> (
         if not name.startswith("_"):
             assert hasattr(QbitBulkTorrentMutator, name)
     assert hasattr(QbitBulkTorrentMutator, "torrents_delete")
+
+
+@pytest.mark.parametrize(
+    "name", [name for name in trackers.__all__ if name.startswith("apply_")]
+)
+def test_a_tracker_writer_is_typed_against_the_tracker_mutator(
+    name: str,
+) -> None:
+    hints = get_type_hints(getattr(trackers, name))
+
+    assert hints["client"] is QbitTrackerMutator
 
 
 def test_transfer_settings_reader_cannot_write() -> None:

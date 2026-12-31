@@ -36,6 +36,7 @@ from qbit_core.qbit.fields import (
     is_pseudo_tracker_marker,
     pseudo_tracker_label,
 )
+from qbit_core.qbit.protocols import QbitTrackerMutator
 from qbit_core.shared.inspection import (
     InspectedTorrent,
     Inspection,
@@ -1298,7 +1299,9 @@ def plan_tracker_addition(
     )
 
 
-def apply_tracker_addition(client: Any, plan: TrackerAdditionPlan) -> None:
+def apply_tracker_addition(
+    client: QbitTrackerMutator, plan: TrackerAdditionPlan
+) -> None:
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
         try:
@@ -1357,7 +1360,9 @@ def plan_tracker_removal(
     )
 
 
-def apply_tracker_removal(client: Any, plan: TrackerRemovalPlan) -> None:
+def apply_tracker_removal(
+    client: QbitTrackerMutator, plan: TrackerRemovalPlan
+) -> None:
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
         try:
@@ -1467,7 +1472,7 @@ def plan_tracker_replacement(
 
 
 def apply_tracker_replacement(
-    client: Any, plan: TrackerReplacementPlan
+    client: QbitTrackerMutator, plan: TrackerReplacementPlan
 ) -> None:
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
@@ -2062,7 +2067,7 @@ def plan_tracker_passkey_replacement(
 
 
 def apply_tracker_passkey_replacement(
-    client: Any,
+    client: QbitTrackerMutator,
     plan: PasskeyReplacementPlan,
 ) -> None:
     """Apply a previously built plan. Mutates exactly `plan.changes`.
