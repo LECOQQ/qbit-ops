@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 9711c0e1696b -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 3c07d4fc9c66 -->
 
 # Erreurs et codes de sortie
 
@@ -154,8 +154,11 @@ Des identifiants refusés ne sont pas réessayés, pour que votre adresse ne soi
 pas bannie. Une commande tente une seule identification, le serveur MCP une
 par processus (redémarrez-le après la correction), `status --watch` une par
 surveillance, et la TUI une seule jusqu'à ce que vous régliez de nouveau la
-connexion. Un serveur injoignable ou une session expirée sont réessayés une
-fois.
+connexion. Quand une session a expiré, qbit-ops s'identifie de nouveau et refait
+la requête, même celle d'un changement. Une lecture restée sans réponse est
+réessayée une fois. **Un changement resté sans réponse ne l'est pas** : il a
+peut-être été fait quand même, et l'erreur le dit. Vérifiez avant de relancer la
+commande.
 
 | Cause | Que faire |
 |---|---|

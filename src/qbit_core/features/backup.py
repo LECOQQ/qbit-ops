@@ -23,6 +23,7 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
 )
 from qbit_core.qbit.client import (
+    failed_change_text,
     failure_text,
     is_qbit_error,
     went_unanswered,
@@ -1115,7 +1116,7 @@ def apply_backup_restore(
                     hash="",
                     name=category,
                     action="create_category",
-                    message=failure_text(error),
+                    message=failed_change_text(error),
                     unanswered=went_unanswered(error),
                 )
             )
@@ -1136,7 +1137,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="set_category",
-                    message=failure_text(error),
+                    message=failed_change_text(error),
                     unanswered=went_unanswered(error),
                 )
             )
@@ -1157,7 +1158,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="add_tags",
-                    message=failure_text(error),
+                    message=failed_change_text(error),
                     unanswered=went_unanswered(error),
                 )
             )
@@ -1178,7 +1179,7 @@ def apply_backup_restore(
                     hash=change.hash,
                     name=change.name,
                     action="add_trackers",
-                    message=sanitize_tracker_text(failure_text(error)),
+                    message=sanitize_tracker_text(failed_change_text(error)),
                     unanswered=went_unanswered(error),
                 )
             )
@@ -1270,7 +1271,7 @@ def _add_rules(
             except Exception as error:
                 _failed(
                     change,
-                    failure_text(error),
+                    failed_change_text(error),
                     unanswered=went_unanswered(error),
                 )
 

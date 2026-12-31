@@ -441,7 +441,7 @@ def test_a_failed_first_call_is_a_plain_failure(
         apply_bulk_torrent_action(client, _plan(client, *selected))
 
     assert not isinstance(raised.value, PartialDeleteError)
-    assert "not confirmed" in str(raised.value)
+    assert "timed out. The change may still have been made" in str(raised.value)
 
 
 def test_without_data_no_file_is_judged() -> None:

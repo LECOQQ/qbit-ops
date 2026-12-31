@@ -68,8 +68,7 @@ def _in_full(error: Exception) -> str:
     status = failure_text(refused).rstrip(".")
     if said.rstrip(".").endswith(status):
         return said.replace(status, failure.message.rstrip("."))
-    # What a send says next, such as a removal not confirmed, stays ahead:
-    # a short window cuts the end.
+    # What a send says next stays ahead: a short window cuts the end.
     return f"{said} {failure.message}"
 
 

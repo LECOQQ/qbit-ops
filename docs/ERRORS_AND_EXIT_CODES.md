@@ -142,7 +142,10 @@ read, never an empty library. The command exits `1`; `status` exits `3`;
 A refused login is not retried, so that your address is not banned. A command
 sends one login, the MCP server one per process (restart it after the fix),
 `status --watch` one per watch, and the TUI one until you set up the connection
-again. An unreachable server or an expired session is retried once.
+again. When a session has expired, qbit-ops logs in again and repeats the
+request, a change included. A read that gets no answer is retried once. **A
+change that gets none is not**: it may have been made all the same, and the
+error says so. Check before you run the command again.
 
 | Cause | What to do |
 |---|---|

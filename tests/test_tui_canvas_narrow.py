@@ -2194,7 +2194,7 @@ def test_a_small_delete_no_journal_kept_can_still_be_confirmed(
     said = screen(both.shell, 80, 24)
     assert _whole(both.shell, 80, 24)
     assert "enter Confirm" in said
-    assert "Failed on 1 instance." in said
+    assert "On box-0: Failed to delete" in said
     assert "Not recorded on 3 instances." in said
     assert "On box-0: Files kept" in said
 

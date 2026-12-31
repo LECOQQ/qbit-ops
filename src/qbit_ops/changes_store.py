@@ -41,7 +41,7 @@ from qbit_core.features.undo import (
     with_outcome,
 )
 from qbit_core.instances import validate_instance_name
-from qbit_core.qbit.client import went_unanswered
+from qbit_core.qbit.client import send_once, went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import close_to_others, write_private_text
 from qbit_ops.config import (
@@ -182,6 +182,9 @@ def record_and_apply(
 
     `recorded` is given the entry as kept, whether the change was carried
     out whole or not.
+
+    Every change `apply_fn` sends goes out once (`send_once`): sent again,
+    one that was carried out could be refused, and read as not made.
     """
     entry = _open_entry(client, operation, plan, warn, name)
     if not still_wanted():
@@ -189,7 +192,8 @@ def record_and_apply(
             _drop_entry(entry, warn)
         return False
     try:
-        applied = apply_fn()
+        with send_once(client, reads=False):
+            applied = apply_fn()
     except BaseException as error:
         if entry is None:
             raise

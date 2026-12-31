@@ -23,7 +23,6 @@ from qbit_core.features.trackers import (
     normalize_tracker_host,
     sanitize_tracker_text,
 )
-from qbit_core.qbit.client import send_once
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, parse_rate
 from qbit_core.shared.selection import TorrentFilter, normalize_tags
@@ -447,16 +446,12 @@ def apply(
     }
     warnings: list[str] = []
 
-    def _send() -> None:
-        with send_once(client):
-            apply_bulk_torrent_action(client, planned)
-
     try:
         record_and_apply(
             client,
             _OPERATIONS[planned.action],
             planned,
-            _send,
+            lambda: apply_bulk_torrent_action(client, planned),
             warn=warnings.append,
         )
     except Exception as error:

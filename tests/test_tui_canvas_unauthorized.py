@@ -66,7 +66,13 @@ def _says_whole(drawn: str) -> bool:
 
 @pytest.mark.parametrize(
     ("entry", "when"),
-    [("p", "preview"), ("p", "send"), ("d", "preview"), ("t", "send")],
+    [
+        ("p", "preview"),
+        ("p", "send"),
+        ("d", "preview"),
+        ("d", "send"),
+        ("t", "send"),
+    ],
 )
 def test_a_401_names_the_host_check_on_a_small_terminal(
     entry: str, when: str
@@ -75,18 +81,6 @@ def test_a_401_names_the_host_check_on_a_small_terminal(
 
     assert _says_whole(drawn), drawn
     assert _QUOTED not in drawn
-
-
-def test_a_401_to_a_delete_keeps_what_is_not_confirmed_ahead() -> None:
-    shell = _asked("d", "send", qbittorrentapi.HTTP401Error)
-
-    small = screen(shell, 80, 24)
-    large = screen(shell, 130, 44)
-
-    # The small window has no room for both: what was removed goes first.
-    assert "not confirmed" in small
-    assert _says_whole(large), large
-    assert _QUOTED not in large
 
 
 @pytest.mark.parametrize(

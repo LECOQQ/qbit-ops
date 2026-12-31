@@ -25,7 +25,7 @@ from qbit_core.features.trackers import (
     safe_server_text,
     sanitize_tracker_text,
 )
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failure_text, send_once
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import (
@@ -1088,14 +1088,15 @@ def apply_torrent_add(
             else {"torrent_files": [source.torrent_bytes]}
         )
         try:
-            answer = client.torrents_add(
-                **content,
-                save_path=save_path,
-                category=category,
-                tags=list(tags) or None,
-                is_stopped=stopped,
-                use_auto_torrent_management=automatic,
-            )
+            with send_once(client, reads=False):
+                answer = client.torrents_add(
+                    **content,
+                    save_path=save_path,
+                    category=category,
+                    tags=list(tags) or None,
+                    is_stopped=stopped,
+                    use_auto_torrent_management=automatic,
+                )
         except Exception as error:
             why, raised = _add_error(error), type(error).__name__
             outcomes.append(AddOutcome(source.position, "failed", why, raised))

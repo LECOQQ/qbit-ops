@@ -29,7 +29,11 @@ from urllib.parse import (
 )
 
 from qbit_core.errors import InvalidInputError, RefusalCode
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import (
+    failed_change,
+    failed_change_text,
+    went_unanswered,
+)
 from qbit_core.qbit.fields import (
     get_field_as_string,
     get_raw_tracker_status,
@@ -186,8 +190,8 @@ def safe_server_text(text: str) -> str:
 
 
 def _failure_text(error: Exception) -> str:
-    """Return a server error as one safe line, fit for a failure message."""
-    return safe_server_text(failure_text(error))
+    """Return why a change failed as one safe line."""
+    return safe_server_text(failed_change_text(error))
 
 
 def _carries_a_key(address: str) -> bool:
@@ -2105,7 +2109,7 @@ def apply_tracker_passkey_replacement(
     says how many torrents were updated. A `KeyboardInterrupt` carries the
     same count.
     """
-    failure: str | None = None
+    failure: RuntimeError | None = None
     for updated, change in enumerate(plan.changes):
         try:
             for source_url, target_url in change.stale_urls:
@@ -2144,11 +2148,14 @@ def apply_tracker_passkey_replacement(
                 f"{_failure_text(error)} -- {updated} of {len(plan.changes)} "
                 f"torrent(s) were updated before it. {advice}"
             )
-            failure = _hide_passkeys(message, plan.passkeys)
+            failure = failed_change(
+                _hide_passkeys(message, plan.passkeys),
+                unanswered=went_unanswered(error),
+            )
         # Raised out of the handler: the library's own error can quote the
         # URL, keys included, and must not stay as this one's context.
         if failure is not None:
-            raise RuntimeError(failure)
+            raise failure
 
 
 def _get_matching_tracker_urls(
