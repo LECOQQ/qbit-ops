@@ -47,7 +47,13 @@ from qbit_ops.tui.state import ConnectionState, TuiController, TuiState
 _SILENT = dict(
     zip(
         LOST,
-        ("no answer", "login refused", "not configured", "stopped"),
+        (
+            "no answer",
+            "session ended",
+            "login refused",
+            "not configured",
+            "stopped",
+        ),
         strict=True,
     )
 )

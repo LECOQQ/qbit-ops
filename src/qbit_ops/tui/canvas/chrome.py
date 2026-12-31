@@ -29,6 +29,7 @@ _GIVE_WAY = (
 #: The states in which an instance gives nothing, said as the page says them.
 LOST: Mapping[ConnectionState, str] = {
     ConnectionState.RECONNECTING: "No answer from qBittorrent",
+    ConnectionState.SESSION_ENDED: "Session ended",
     ConnectionState.AUTH_FAILED: "Login refused",
     ConnectionState.CONFIG_FAILED: "Not configured",
     ConnectionState.HALTED: "Internal error",

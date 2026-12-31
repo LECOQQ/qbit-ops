@@ -16,7 +16,7 @@ from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.canvas_app import SIZE, app_on, screen_of, settled, until
-from tests.canvas_library import HOST, library_client, screen, wait
+from tests.canvas_library import HOST, library_client, screen, shell_on, wait
 from tests.fake_web_api import BODY_MARKER, FakeWebApi, fake_web_api
 from tests.support import make_config
 
@@ -210,9 +210,18 @@ def _halted() -> Shell:
     return shell
 
 
+def _ended() -> Shell:
+    shell = shell_on(library_client())
+    controller = shell.stage.controller
+    controller.apply_refresh_failure(QbitAuthenticationError("no"))
+    wait(shell, 1)
+    return shell
+
+
 def test_each_way_of_losing_the_instance_says_its_own_words() -> None:
     shells = {
         ConnectionState.RECONNECTING: _lost(ConnectionError("refused")),
+        ConnectionState.SESSION_ENDED: _ended(),
         ConnectionState.AUTH_FAILED: _lost(QbitAuthenticationError("no")),
         ConnectionState.CONFIG_FAILED: _lost(ConfigError("Missing host")),
         ConnectionState.HALTED: _halted(),

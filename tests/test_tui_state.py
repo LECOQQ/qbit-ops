@@ -420,16 +420,19 @@ def test_a_login_overtaken_by_a_new_configuration_is_not_reused(
 
     # The new session ends: an old refusal does not take its login away.
     controller.apply_refresh_failure(QbitAuthenticationError("ended"))
-    assert controller.login_owed
+    assert controller.state.connection is ConnectionState.SESSION_ENDED
     controller.collect_refresh()
     assert len(logins) == 3
 
 
-def test_authentication_failure_becomes_blocking() -> None:
+def test_a_session_refused_twice_becomes_blocking() -> None:
     client = FlakyQbitClient(torrents=[make_torrent()])
     controller = _controller(client)
     controller.refresh()
 
+    client.next_refresh_error = QbitAuthenticationError("bad credentials")
+    controller.refresh()
+    assert controller.state.connection is ConnectionState.SESSION_ENDED
     client.next_refresh_error = QbitAuthenticationError("bad credentials")
     controller.refresh()
 
@@ -443,8 +446,8 @@ def test_a_key_refused_on_an_open_session_is_a_refusal_not_an_outage(
     status: int,
 ) -> None:
     """A key revoked mid-session answers a read 401 or 403, with no login
-    to refuse: it must stop the refresh, not read as an unreachable host
-    retried for ever."""
+    to refuse: after one login more it must stop the refresh, not read as
+    an unreachable host retried for ever."""
     server_text = "the server's own words"
     refused = {
         401: qbittorrentapi.HTTP401Error,
@@ -460,9 +463,10 @@ def test_a_key_refused_on_an_open_session_is_a_refusal_not_an_outage(
 
     controller = TuiController(client_factory=factory)
     controller.refresh()
-    client.next_refresh_error = refused
 
-    controller.refresh()
+    for _ in range(2):
+        client.next_refresh_error = refused
+        controller.refresh()
     controller.refresh()
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
@@ -470,7 +474,7 @@ def test_a_key_refused_on_an_open_session_is_a_refusal_not_an_outage(
     assert controller.state.last_error.category is ErrorCategory.AUTHENTICATION
     assert "QBIT_API_KEY" in controller.state.last_error.message
     assert server_text not in controller.state.last_error.message
-    assert logins == 1
+    assert logins == 2
 
 
 def test_authentication_failure_on_first_refresh_also_blocks() -> None:
@@ -756,28 +760,31 @@ def test_configuration_failure_becomes_blocking() -> None:
     assert controller.state.last_error.category is ErrorCategory.CONFIGURATION
 
 
-def test_blocking_states_never_retry() -> None:
-    calls = {"count": 0}
+def test_a_configuration_is_read_until_it_can_be_used() -> None:
+    settings = [ConfigError("QBIT_HOST is not set")] * 2
 
-    def _raise_config() -> Any:
-        calls["count"] += 1
-        raise ConfigError("QBIT_HOST is not set")
+    def factory() -> FakeQbitClient:
+        if settings:
+            raise settings.pop()
+        return FakeQbitClient(torrents=[make_torrent()])
 
-    controller = TuiController(client_factory=_raise_config)
+    controller = TuiController(client_factory=factory)
 
     controller.refresh()
     controller.refresh()
+    assert controller.state.connection is ConnectionState.CONFIG_FAILED
     controller.refresh()
 
-    assert calls["count"] == 1
+    assert controller.state.connection is ConnectionState.CONNECTED
 
 
 def test_auth_failure_never_retries() -> None:
     client = FlakyQbitClient(torrents=[make_torrent()])
     controller = _controller(client)
     controller.refresh()
-    client.next_refresh_error = QbitAuthenticationError("bad creds")
-    controller.refresh()
+    for _ in range(2):
+        client.next_refresh_error = QbitAuthenticationError("bad creds")
+        controller.refresh()
     calls_before = len(client.calls)
 
     controller.refresh()

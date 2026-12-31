@@ -694,8 +694,7 @@ class CanvasApp(SafeTraceApp):
         if self._first_run:
             return
         for controller in self._watched():
-            policy = connection_policy(controller.state.connection)
-            if policy.logs_in or controller.login_owed:
+            if connection_policy(controller.state.connection).logs_in:
                 self._start("refresh", controller.collect_refresh, controller)
 
     def _apply_refresh(

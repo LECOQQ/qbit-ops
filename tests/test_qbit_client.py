@@ -3245,7 +3245,7 @@ def test_the_tui_sends_a_refused_key_once_and_never_logs_in(
     assert _non_probe(fake) == [_VERSION]
 
 
-def test_a_key_revoked_on_an_open_session_stops_the_tui_at_one_refusal(
+def test_a_key_revoked_on_an_open_session_is_checked_once_then_kept(
     fakes: _Fakes,
 ) -> None:
     fake = fakes.plain_front
@@ -3253,16 +3253,17 @@ def test_a_key_revoked_on_an_open_session_stops_the_tui_at_one_refusal(
     with controller._remote_operation():
         pass  # the key is accepted and the session is open
     fake.revoked = True
-    before = len(fake.received)
+    fake.received.clear()
 
-    for _ in range(3):
+    for _ in range(4):
         controller.refresh()
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
     assert controller.state.last_error is not None
     assert controller.state.last_error.category is ErrorCategory.AUTHENTICATION
-    refused = fake.received[before:]
-    assert len(refused) == 1
+    # the request that finds the key revoked, then the one check that refuses
+    # it again
+    assert len(_non_probe(fake)) == 2
     assert _no_login(fake)
 
 
@@ -3879,7 +3880,6 @@ def test_the_tui_stops_at_a_login_refused_on_an_open_session(
     controller.refresh()
 
     assert controller.state.connection is ConnectionState.AUTH_FAILED
-    assert not controller.login_owed
     with pytest.raises(refusal):
         controller.collect_refresh()
     assert fake.logins == 2
