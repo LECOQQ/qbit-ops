@@ -398,6 +398,22 @@ def test_several_hashes_are_refused_over_several_instances(
     assert servers.asked == []
 
 
+def test_an_instance_given_twice_reads_both(
+    runner: CliRunner, servers: _Servers
+) -> None:
+    both = ["--instance", "main", "--instance", "box"]
+
+    listed = runner.invoke(app, ["torrents", "list", *both])
+    asked = len(servers.asked)
+    refused = runner.invoke(app, ["torrents", "inspect", "aa", *both])
+
+    assert listed.exit_code == ExitCode.SUCCESS, listed.output
+    assert asked == 2
+    assert refused.exit_code == ExitCode.INVALID_USAGE, refused.output
+    assert "one instance at a time" in " ".join(refused.stderr.split())
+    assert len(servers.asked) == asked
+
+
 def test_a_hash_list_is_refused_over_several_instances(
     runner: CliRunner, servers: _Servers, tmp_path: Path
 ) -> None:
