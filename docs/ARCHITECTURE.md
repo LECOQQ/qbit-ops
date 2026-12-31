@@ -243,6 +243,11 @@ answer: the watch then reads `torrents_info()` alone, and the wasted total,
 which only `sync/maindata` serves, is unavailable there. A one-shot `status`
 takes that one full answer to have it.
 
+The watch reads the free space every 5 minutes, as the TUI does: a call per
+path in use. A path new in use is read at once, a missing figure after 60
+seconds. Before Web API 2.15.2 the only figure comes with `sync/maindata`, at
+every cycle.
+
 The client library asks for the version of the Web API before many of its
 calls. `create_qbit_client` keeps the answer until a new login, a request sent
 again, another application version or 60 seconds, whichever comes first. The

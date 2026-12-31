@@ -98,7 +98,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         judge_delete_files_lent FileLists estimate_freed_bytes_lent
     """,
     "qbit_core.features.space": """
-        MAX_FREE_SPACE_READS DiskFreeSpace
+        FREE_SPACE_SECONDS MAX_FREE_SPACE_READS DiskFreeSpace
         SpaceDisk SpaceFolder SpaceRest SpaceTorrent SpaceUsage
         build_space_usage disk_path free_space_by_disk free_space_of
         read_free_space read_free_space_lent split_smallest
