@@ -676,10 +676,11 @@ class TrackerReplacementChange:
 class TrackerReplacementPlan:
     """Plan for `plan_tracker_replacement`.
 
-    `match` governs only whether `target_tracker` is already present on
-    a torrent (`TrackerReplacementChange.already_had_target`) --
-    `source_tracker` is always matched by host or by '{passkey}' shape
-    (see `_resolve_source_matcher`), never by `match`.
+    `match` governs only whether `target_tracker` is already among the
+    trackers a torrent keeps
+    (`TrackerReplacementChange.already_had_target`) -- `source_tracker`
+    is always matched by host or by '{passkey}' shape (see
+    `_resolve_source_matcher`), never by `match`.
     """
 
     source_tracker: str = field(repr=False)
@@ -1405,17 +1406,14 @@ def plan_tracker_replacement(
         if not matching_source_urls:
             continue
 
-        target_already_present = has_tracker(
-            trackers,
-            target_tracker,
-            match_mode,
+        # Among what stays only: a source that reads like the target must not
+        # pass for it, or it would go with nothing written in its place.
+        staying = [url for url in trackers if url not in matching_source_urls]
+        already_there = _get_matching_tracker_urls(
+            staying, target_tracker, match_mode
         )
         # A target already there is not written again: what stays counts.
-        left_in_place = (
-            _get_matching_tracker_urls(trackers, target_tracker, match_mode)
-            if target_already_present
-            else [target_tracker]
-        )
+        left_in_place = already_there or [target_tracker]
         loses_key = any(map(_url_holds_a_key, matching_source_urls)) and not (
             any(
                 _url_holds_a_key(url)
@@ -1427,7 +1425,7 @@ def plan_tracker_replacement(
             )
         )
 
-        if target_already_present:
+        if already_there:
             changes.append(
                 TrackerReplacementChange(
                     hash=torrent_hash,
