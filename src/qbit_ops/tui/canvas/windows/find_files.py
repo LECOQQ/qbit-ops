@@ -83,6 +83,7 @@ class FolderField(TextField):
         self.torrents = torrents
         #: What the settings say, empty when they say nothing.
         self.saved = saved
+        self._found = found and not saved
         self.value = self._offered = saved or (there if found else "")
         #: The path in which no torrent was found.
         self.missed = ""
@@ -90,6 +91,11 @@ class FolderField(TextField):
     @property
     def here(self) -> str:
         return self.value.strip()
+
+    @property
+    def settled(self) -> bool:
+        """Found where qBittorrent says: nothing to look for, nor to write."""
+        return self._found and self.here == self.there
 
     @property
     def lost(self) -> bool:
@@ -106,7 +112,7 @@ class FolderField(TextField):
 
     def mistake(self) -> str:
         """Why the path cannot be saved, seen without looking for it."""
-        if not self.here:
+        if not self.here or self.settled:
             return ""
         if any(mark in f"{self.there}{self.here}" for mark in ",="):
             return _UNWRITABLE
@@ -279,7 +285,11 @@ class FindFilesWindow(SheetWindow):
     # -- the check and the writing ---------------------------------------------
 
     def confirm(self) -> None:
-        asked = [(each, each.here) for each in self._folders if each.here]
+        asked = [
+            (each, each.here)
+            for each in self._folders
+            if each.here and not each.settled
+        ]
         self._said = None
         if not asked:
             self._save()
