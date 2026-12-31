@@ -235,7 +235,8 @@ _FROZEN_SURFACE: dict[str, str] = {
         Inspection has_seed_report select_and_inspect
     """,
     "qbit_core.shared.parsers": """
-        format_byte_rate format_bytes format_exact_duration parse_duration
+        format_byte_rate format_bytes format_exact_duration format_percentage
+        parse_duration
         parse_duration_window parse_percentage parse_rate parse_ratio
         parse_seed_count parse_size UNLIMITED_RATE
     """,

@@ -10,7 +10,11 @@ from functools import lru_cache
 from typing import Any, NamedTuple
 
 from qbit_core.features.shared_files import SharedFiles, SharedReason
-from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.parsers import (
+    format_byte_rate,
+    format_bytes,
+    format_percentage,
+)
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas.figures import (
     counted,
@@ -27,7 +31,7 @@ from qbit_ops.tui.canvas.frame import (
     width_of,
     wrapped,
 )
-from qbit_ops.tui.canvas.pages.torrents_data import percent, since
+from qbit_ops.tui.canvas.pages.torrents_data import since
 from qbit_ops.tui.canvas.pages.trackers_data import answer_words
 from qbit_ops.tui.canvas.strokes import wave
 from qbit_ops.tui.canvas.window import Value, draw_box
@@ -262,7 +266,11 @@ def _draw_head(
         frame.write(x, line, text, palette.text, bold=True)
     y += len(name)
     size = format_bytes(torrent.size) if torrent.size > 0 else ""
-    of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
+    of = (
+        f"{format_percentage(torrent.progress)} of {size}"
+        if size
+        else "Size unknown"
+    )
     frame.write(x, y, of, palette.faint)
     frame.write_right(x + width, y, age, palette.faint)
     return y + 1

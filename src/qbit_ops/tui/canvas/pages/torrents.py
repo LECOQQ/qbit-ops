@@ -13,7 +13,11 @@ from typing import Any
 from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.features.trackers import normalize_tracker_host
-from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.parsers import (
+    format_byte_rate,
+    format_bytes,
+    format_percentage,
+)
 from qbit_core.shared.query import Query, parse_query
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
@@ -67,7 +71,6 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     hidden_measure,
     known_values,
     offerable,
-    percent,
     seconds_left,
     since,
     suggestions,
@@ -926,7 +929,7 @@ class TorrentsPage(Page):
         palette, x = frame.palette, columns.state
         if state.word == "Downloading":
             bar(frame, x, y, 9, torrent.progress, palette.download)
-            frame.write_right(x + 14, y, percent(torrent.progress))
+            frame.write_right(x + 14, y, format_percentage(torrent.progress))
             left = seconds_left(torrent)
             if left is not None:
                 said = short_time_left(left)

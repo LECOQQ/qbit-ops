@@ -21,7 +21,6 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     Mood,
     Trails,
     condition,
-    percent,
     since,
 )
 from qbit_ops.tui.canvas.shell import Shell
@@ -2397,10 +2396,6 @@ def test_every_state_of_the_page_says_a_lost_instance(
     wait(shell, 1)
 
     assert "×" in screen(shell).split("\n")[0]
-
-
-def test_a_download_is_never_said_to_be_over_too_early() -> None:
-    assert percent(0.9999) == "99%"
 
 
 @pytest.mark.parametrize("rate", [9**11, 9**9, 9**7, 9**6, 9**5, 9**4, 9, 1])

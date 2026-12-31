@@ -129,6 +129,7 @@ from qbit_core.shared.parsers import (
     format_byte_rate,
     format_bytes,
     format_exact_duration,
+    format_percentage,
 )
 from qbit_core.shared.search import SearchHit, SearchMode, SearchResults
 from qbit_core.shared.selection import (
@@ -956,7 +957,7 @@ def format_cumulative_duration(seconds: int) -> str:
 
 
 def _format_percentage(value: float) -> str:
-    return f"{value * 100:.1f}%"
+    return format_percentage(value, 1)
 
 
 @dataclass(frozen=True)
