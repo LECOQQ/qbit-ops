@@ -2381,7 +2381,7 @@ def test_a_tracker_change_reaches_each_instance_with_its_own_torrents(
 
 
 @pytest.mark.parametrize("change", ["replace", "add", "passkey", "remove"])
-def test_a_change_one_instance_alone_receives_counts_no_instance(
+def test_a_change_one_instance_alone_receives_names_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str
 ) -> None:
     both = _tracked(monkeypatch, tmp_path)
@@ -2402,7 +2402,7 @@ def test_a_change_one_instance_alone_receives_counts_no_instance(
         paste = "" if change == "remove" else _NEW
         said = _on_alpha(both, "a", keys, paste=paste, host="bravo.example")
 
-    assert not re.search(r"On attic: \d", said)
+    assert "On attic: 1 torrent" in said and "On home" not in said
     if change == "remove":
         both.press("down")
         _read_through(both)
@@ -2420,8 +2420,7 @@ def test_an_instance_not_read_is_said_when_one_alone_receives(
 
     said = _on_alpha(both, "a", "d")
 
-    assert "On home: no answer" in said
-    assert not re.search(r"On attic: \d", said)
+    assert "On home: no answer" in said and "On attic: 1 torrent" in said
 
     both.press("down")
     _read_through(both)

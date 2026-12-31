@@ -529,7 +529,7 @@ def _unread(
 
 
 def _per_instance(shown: FreshTrackerPlan, ink: Colour) -> Sequence[Ranked]:
-    """What each instance receives, when more than one does."""
+    """What each instance receives."""
     if not isinstance(shown, _Across):
         return ()
     received = [
@@ -537,8 +537,6 @@ def _per_instance(shown: FreshTrackerPlan, ink: Colour) -> Sequence[Ranked]:
         for part in shown.parts
         if part.shown is not None and part.shown.plan.changes
     ]
-    if len(received) < 2:
-        return ()
     return [
         Ranked(
             Rank.RECEIVES,
