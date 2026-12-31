@@ -18,7 +18,8 @@ them up: one globe, one list of torrents, one history.
 ## 🎯 What you can do
 
 Switch from one instance to another, or see all of them at once. In All
-Together, a change goes to the instance that holds each torrent. Speed limits
+Together, a change goes to the instance that holds each torrent. With one of
+several on screen, the window of a change names it on its edge. Speed limits
 are switched one instance at a time.
 
 Press `o` again to add an instance, edit it, back up its torrents or restore

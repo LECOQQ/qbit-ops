@@ -53,9 +53,12 @@ def _client(name: str) -> FakeQbitClient:
 
 
 def _several(instances: str, window: str = "") -> _Together:
-    """One instance or two on screen, with something `window` changes."""
+    """One instance, one of two or both on screen, with something `window`
+    changes."""
     names = ("home",) if instances == "one" else ("home", "attic")
     both = _Together(**{name: _client(name) for name in names})
+    if instances != "all":
+        both.current = "home"
     for controller in both.controllers.values():
         controller.apply_trackers(controller.collect_trackers())
     if window == "undo":
@@ -184,6 +187,27 @@ def test_a_preview_not_read_says_why_and_is_tried_again(
     assert both.shell.stage.window is None, screen(both.shell)
     for client in both.clients.values():
         assert sent in _calls(client)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (120, 36)])
+@pytest.mark.parametrize("window", _WINDOWS)
+def test_a_window_which_sends_names_its_instance_when_there_are_two(
+    window: str, size: tuple[int, int], tmp_path: Path
+) -> None:
+    both = _several("one of two", window)
+    _open(both, window, tmp_path)
+
+    said = screen(both.shell, *size).split("\n")
+
+    # The name in the corner is pushed back with the page.
+    assert any("home" in line for line in said[1:]), "\n".join(said)
+
+
+@pytest.mark.parametrize("instances", ["one", "all"])
+def test_a_window_names_no_instance_alone_on_its_edge(
+    instances: str, tmp_path: Path
+) -> None:
+    assert "─ on " not in _open(_several(instances), "delete", tmp_path)
 
 
 def test_a_delete_whose_client_left_as_it_was_read_says_so() -> None:
