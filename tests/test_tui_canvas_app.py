@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -16,9 +17,11 @@ from typing import Any
 
 import pytest
 from qbittorrentapi import APIConnectionError, NotFound404Error
-from rich.console import Console
+from rich.console import Console, RenderableType
 from textual import events
+from textual._compositor import CompositorUpdate
 from textual.pilot import Pilot
+from textual.screen import Screen
 from typer.testing import CliRunner, Result
 
 from qbit_core.features.history import LibraryReading
@@ -34,8 +37,10 @@ from qbit_ops.history_store import (
 )
 from qbit_ops.tui import state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
+from qbit_ops.tui.canvas.frame import Frame, width_of
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.torrents_data import ORDERS
+from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
@@ -176,6 +181,83 @@ def test_it_opens_in_a_terminal_that_asks_for_less(
 
     assert b"United States" in shown, shown[-2000:]
     assert code == 0, shown[-2000:]
+
+
+class _Terminal:
+    """The characters a terminal holds, and the cells sent to it."""
+
+    _TOKEN = re.compile(r"\x1b\[(\d+);(\d+)H|\x1b\[[\d;]*m|(.)", re.S)
+
+    def __init__(self) -> None:
+        self.cells: dict[tuple[int, int], str] = {}
+        self.sent: list[tuple[int, int]] = []
+        self._row = self._column = 0
+
+    def feed(self, data: str) -> None:
+        for row, column, character in self._TOKEN.findall(data):
+            if row:
+                self._row, self._column = int(row) - 1, int(column) - 1
+            elif character == "\n":
+                self._row += 1
+            elif character:
+                size = width_of(character)
+                for part, held in enumerate((character, "")[:size]):
+                    self.cells[self._row, self._column + part] = held
+                    self.sent.append((self._row, self._column + part))
+                self._column += size
+
+    def line(self, row: int) -> str:
+        return "".join(self.cells[row, column] for column in range(SIZE[0]))
+
+
+class _ShownApp(CanvasApp):
+    """The application, what it writes kept in a terminal of its own."""
+
+    terminal: _Terminal
+
+    def _display(
+        self, screen: Screen[Any], renderable: RenderableType | None
+    ) -> None:
+        if isinstance(renderable, CompositorUpdate):
+            self.terminal.feed(renderable.render_segments(self.console))
+        super()._display(screen, renderable)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("1.0 MiB", "2.0 MiB"), ("日本語", "語日本"), ("a日b", "日ab")],
+    ids=["figures", "wide", "wide moved"],
+)
+async def test_a_line_changed_in_several_places_is_sent_once(
+    monkeypatch: pytest.MonkeyPatch, before: str, after: str
+) -> None:
+    app = _ShownApp(
+        client_factory=library_client,
+        refresh_interval=60.0,
+        clock=lambda: 100.0,
+    )
+    app.terminal = _Terminal()
+    images = []
+    for said in (before, after):
+        image = Frame(*SIZE, PALETTES[DEFAULT_PALETTE])
+        for column in (4, 40, 90):
+            image.write(column, 7, said)
+        images.append(image)
+    async with app.run_test(size=SIZE) as pilot:
+        for image in images:
+            monkeypatch.setattr(app.shell, "draw", lambda *size, i=image: i)
+            app.terminal.sent.clear()
+            app.canvas.paint()
+            await _until(
+                pilot,
+                lambda i=image: (
+                    app.terminal.line(7).rstrip() == i.text().split("\n")[7]
+                ),
+            )
+        sent = app.terminal.sent
+
+    assert len(sent) == len(set(sent))
+    assert {row for row, _ in sent} == {7}
 
 
 async def test_a_search_is_typed_and_pasted() -> None:
