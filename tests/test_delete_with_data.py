@@ -392,17 +392,27 @@ def test_the_override_names_only_what_outside_torrents_use() -> None:
 
 
 class _FailingCall(FakeQbitClient):
-    """The nth `torrents_delete` times out."""
+    """The nth `torrents_delete` fails, timed out by default."""
 
     failing = 2
+    failure: Exception = ConnectionError("Read timed out")
 
     def torrents_delete(self, *args: Any, **kwargs: Any) -> None:
         if len(self.deleted_hashes) == self.failing - 1:
-            raise ConnectionError("Read timed out")
+            raise self.failure
         super().torrents_delete(*args, **kwargs)
 
 
-def test_a_failed_second_call_says_what_left_and_what_is_unconfirmed() -> None:
+@pytest.mark.parametrize(
+    ("failure", "unconfirmed", "refused"),
+    [
+        (ConnectionError("Read timed out"), [C], []),
+        (Forbidden403Error("no"), [], [C]),
+    ],
+)
+def test_a_failed_second_call_says_what_left_and_what_did_not(
+    failure: Exception, unconfirmed: list[str], refused: list[str]
+) -> None:
     client = _FailingCall(
         torrents=[
             _torrent(A, "/data/film"),
@@ -410,6 +420,7 @@ def test_a_failed_second_call_says_what_left_and_what_is_unconfirmed() -> None:
             _torrent(C, "/data/other"),
         ]
     )
+    client.failure = failure
     plan = _plan(client, A, C)
 
     with pytest.raises(PartialDeleteError) as raised:
@@ -417,7 +428,8 @@ def test_a_failed_second_call_says_what_left_and_what_is_unconfirmed() -> None:
 
     error = raised.value
     assert [change.hash for change in error.removed] == [A]
-    assert [change.hash for change in error.unconfirmed] == [C]
+    assert [change.hash for change in error.unconfirmed] == unconfirmed
+    assert [change.hash for change in error.refused] == refused
     assert error.plan.files is not None
     assert [entry.hash for entry in error.plan.files.shared] == [A]
     assert error.plan.files.freed_bytes is None

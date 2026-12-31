@@ -345,9 +345,13 @@ def _stopped(outcome: DeleteOutcome) -> tuple[str, list[str]]:
             cause = error.__cause__
             if isinstance(cause, Exception):
                 why = reason(cause)
+        rest = (
+            f"Not removed: {named(error.refused)}"
+            if error.refused
+            else f"Not confirmed for {named(error.unconfirmed)}"
+        )
         said = (
-            f"Removed {named(error.removed)}, files kept. Not "
-            f"confirmed for {named(error.unconfirmed)}: "
+            f"Removed {named(error.removed)}, files kept. {rest}: "
             f"{why.rstrip('.')}. Nothing was sent again."
         )
         return said, [one.hash for one in error.removed]

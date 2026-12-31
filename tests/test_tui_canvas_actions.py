@@ -1919,8 +1919,18 @@ def test_a_file_list_that_cannot_be_read_is_said_and_keeps_the_files(
     assert any(note.ink == warning for note in window.lines())
 
 
-def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (qbittorrentapi.Forbidden403Error("no"), "Not removed: example-1.iso"),
+        (
+            qbittorrentapi.APIConnectionError("cut"),
+            "Not confirmed for example-1.iso",
+        ),
+    ],
+)
+def test_a_delete_sent_in_part_says_so_and_keeps_the_rest_chosen(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, said: str
 ) -> None:
     client = _files_client()
     send = client.torrents_delete
@@ -1928,7 +1938,7 @@ def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
     def refuse(delete_files: bool, torrent_hashes: list[str]) -> None:
         send(delete_files=delete_files, torrent_hashes=torrent_hashes)
         if delete_files:
-            raise qbittorrentapi.Forbidden403Error("no")
+            raise error
 
     monkeypatch.setattr(client, "torrents_delete", refuse)
     shell, window = _asked_to_delete(client, 1, 2)
@@ -1939,8 +1949,8 @@ def test_a_delete_with_a_part_refused_says_so_and_keeps_the_rest_chosen(
     assert _deleted(client) == [([_hash(2)], False), ([_hash(1)], True)]
     assert shell.stage.window is window
     assert window.cursor is None
-    assert "example-1.iso" in window.change.failure
-    assert "example-2.iso" in window.change.failure
+    assert said in window.change.failure
+    assert "Removed example-2.iso" in window.change.failure
     assert _page(shell).selected == {_hash(1)}
     # What the window asks now is about what is left, and nothing else.
     assert "Delete example-1.iso?" in screen(shell)
