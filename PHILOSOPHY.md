@@ -46,7 +46,7 @@ This leads to a few project rules:
 - an empty selector never means "everything";
 - ambiguous targeting fails before mutation;
 - unknown data must not silently broaden a selection;
-- what you preview is what gets applied.
+- what you confirm is exactly what gets applied.
 
 Safety is a part of the execution model, not an optional mode.
 

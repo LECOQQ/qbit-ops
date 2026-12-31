@@ -1,4 +1,4 @@
-<!-- translates: README.md c9ce729e3dbf -->
+<!-- translates: README.md 09b607bd5e87 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -179,8 +179,8 @@ Une page par besoin, pas à pas, dans les
 
 ## 🛡️ Sûr par défaut
 
-- 🧪 **L'aperçu d'abord.** Aucun torrent ne change sans `--no-dry-run`, ou un oui
-  dans la TUI. Ce que vous avez vu est exactement ce qui s'applique.
+- 🧪 **Un aperçu d'abord.** Rien ne change sans votre accord, et ce que vous
+  confirmez est **exactement** ce qui s'applique.
 - 🚫 **Jamais « tout » en silence.** Une action groupée exige un hash, un filtre
   ou `--all`.
 - ❔ **L'inconnu ne correspond jamais.** Une valeur que qBittorrent n'a pas
