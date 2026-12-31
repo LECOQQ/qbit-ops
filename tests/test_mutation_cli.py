@@ -36,39 +36,53 @@ def _client_with_tracker(tracker_url: str) -> FakeQbitClient:
 # --- Dry-run is the default for every mutation command ------------------
 
 
-@pytest.mark.parametrize(
-    "argv",
+_PREVIEWS = [
+    ["torrents", "pause", "--all"],
+    ["torrents", "delete", "--all", "--verbose"],
+    ["torrents", "resume", "--all"],
+    ["torrents", "start", "--all"],
+    ["torrents", "reannounce", "--all"],
     [
-        ["torrents", "pause", "--all"],
-        ["torrents", "resume", "--all"],
-        ["torrents", "start", "--all"],
-        ["torrents", "reannounce", "--all"],
-        [
-            "trackers",
-            "add-if-present",
-            "--source",
-            "https://tracker.example/announce",
-            "--target",
-            "https://other.example/announce",
-        ],
-        ["trackers", "remove", "--tracker", "https://tracker.example/announce"],
-        [
-            "trackers",
-            "replace",
-            "--source",
-            "https://tracker.example/announce",
-            "--target",
-            "https://other.example/announce",
-        ],
-        [
-            "trackers",
-            "replace-passkey",
-            "--tracker",
-            "https://tracker.example/announce/{passkey}",
-            "--passkey-stdin",
-        ],
+        "trackers",
+        "add-if-present",
+        "--source",
+        "https://tracker.example/announce",
+        "--target",
+        "https://other.example/announce",
     ],
-)
+    ["trackers", "remove", "--tracker", "https://tracker.example/announce"],
+    [
+        "trackers",
+        "replace",
+        "--source",
+        "https://tracker.example/announce",
+        "--target",
+        "https://other.example/announce",
+    ],
+    [
+        "trackers",
+        "replace-passkey",
+        "--tracker",
+        "https://tracker.example/announce/{passkey}",
+        "--passkey-stdin",
+    ],
+]
+
+
+@pytest.mark.parametrize("argv", _PREVIEWS)
+def test_a_preview_ends_on_how_to_apply_it(
+    runner: CliRunner, configure_qbit_backend, argv: list[str]
+) -> None:
+    client = _client_with_tracker("https://tracker.example/announce")
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, argv, input="new\n")
+
+    said = "--no-dry-run to apply" in result.stdout.splitlines()[-1]
+    assert said is ("PREVIEW" in result.stdout)
+
+
+@pytest.mark.parametrize("argv", _PREVIEWS)
 def test_mutation_defaults_to_dry_run_and_performs_no_mutation(
     runner: CliRunner,
     configure_qbit_backend,

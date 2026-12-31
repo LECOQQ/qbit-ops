@@ -1019,7 +1019,8 @@ def test_delete_preview_ends_with_the_space_freed(
     assert said in preview
     assert preview.endswith(
         "selected. Hardlinks are not detected: a file linked elsewhere "
-        "frees no space."
+        "frees no space. Nothing was changed. Run again with --no-dry-run to "
+        "apply."
     )
 
 

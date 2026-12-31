@@ -74,10 +74,13 @@ def test_restore_defaults_to_dry_run_and_performs_no_mutation(
     )
     configure_qbit_backend(client=client)
 
-    result = runner.invoke(app, ["backup", "restore", str(export_file)])
+    result = runner.invoke(
+        app, ["backup", "restore", str(export_file), "--verbose"]
+    )
 
     assert result.exit_code == ExitCode.SUCCESS
     assert "PREVIEW" in result.stdout
+    assert "--no-dry-run to apply" in result.stdout.splitlines()[-1]
     assert client.set_categories == []
     assert client.added_tags == []
     assert client.added_trackers == []

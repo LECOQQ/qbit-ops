@@ -341,6 +341,16 @@ def restore_backup(
         # `details` is skipped then, and a question may still follow.
         _note_rules()
 
+    def _tell(applied: bool) -> None:
+        if output_format == OutputFormat.table:
+            # For a plan with nothing to add, which lists no details.
+            _note_rules()
+            rendering.print_backup_restore_failures(result)
+        if verbose:
+            rendering.print_backup_restore_details(
+                plan, applied=applied, result=result
+            )
+
     applied = run_mutation(
         operation=MutationOperation.BACKUP_RESTORE,
         dry_run=dry_run,
@@ -362,17 +372,8 @@ def restore_backup(
             and any(failure.unanswered for failure in result.failures)
         ),
         details=_note_rules,
+        then=_tell,
     )
-
-    if output_format == OutputFormat.table:
-        # For a plan with nothing to add, which lists no details.
-        _note_rules()
-        rendering.print_backup_restore_failures(result)
-
-    if verbose:
-        rendering.print_backup_restore_details(
-            plan, applied=applied, result=result
-        )
 
     if output_format == OutputFormat.json:
         fleet.emit_json(

@@ -653,7 +653,8 @@ def test_with_no_figure_to_prove_the_listed_one_keeps_its_warning(
     assert f"Frees {SIZE} B" in table.stdout
     assert "Shared between them" not in table.stdout
     assert "held by hardlinks" not in table.stdout
-    assert "nothing" not in table.stdout.lower()
+    claimed = table.stdout.replace("Nothing was changed.", "")
+    assert "nothing" not in claimed.lower()
 
 
 @pytest.mark.parametrize(

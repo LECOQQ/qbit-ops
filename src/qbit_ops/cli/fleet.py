@@ -434,6 +434,8 @@ def _apply(
                 except typer.Exit as stop:
                     if stop.exit_code != ExitCode.NO_MATCH:
                         _mark_failed(batch, step.instance)
+    if decision is ExecutionDecision.PREVIEW_ONLY and not machine_readable:
+        rendering.print_how_to_apply()
 
 
 def _confirm(

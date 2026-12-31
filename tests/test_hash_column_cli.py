@@ -93,8 +93,9 @@ def _hash_column(out: str) -> str:
     lines = out.splitlines()
     header = next(i for i, line in enumerate(lines) if "Hash" in line)
     start = lines[header].index("Hash")
-    # Some tables are followed by a summary, which is not part of the column.
-    rows = takewhile(lambda line: "Summary" not in line, lines[header:])
+    # What follows some tables is not part of the column.
+    after = re.compile("Summary|Nothing was changed")
+    rows = takewhile(lambda line: not after.search(line), lines[header:])
     pieces = (re.match(r"[0-9a-f]*", line[start:]) for line in rows)
     return "".join(piece.group() for piece in pieces if piece)
 

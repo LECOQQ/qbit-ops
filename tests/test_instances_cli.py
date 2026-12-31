@@ -122,6 +122,8 @@ def test_a_preview_names_each_instance_and_sends_nothing(
 
     assert result.exit_code == ExitCode.SUCCESS, result.output
     assert "main" in result.output and "box" in result.output
+    assert result.stdout.count("--no-dry-run to apply") == 1
+    assert "--no-dry-run to apply" in result.stdout.splitlines()[-1]
     assert _writes(servers.main) == [] and _writes(servers.box) == []
 
 
