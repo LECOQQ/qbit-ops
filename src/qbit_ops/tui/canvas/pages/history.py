@@ -15,6 +15,7 @@ from qbit_core.features.history import (
     HistoryReport,
     RecordedHistory,
 )
+from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import BOTH_TABS, Hint, Zone
@@ -41,9 +42,9 @@ from qbit_ops.tui.canvas.pages.history_data import (
     Kind,
     cannot_undo,
     day_name,
+    days_together,
     detailed,
-    facts_of,
-    history_together,
+    facts_together,
     is_new,
     local_today,
     nothing_on,
@@ -51,6 +52,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     report_of,
     shown_facts,
     sums_of,
+    told_by,
     totals_of,
     why_nothing,
 )
@@ -91,12 +93,17 @@ class HistoryPage(Page):
         self._fact: str | None = None
         #: The day last chosen by hand: another view goes back to it.
         self._wanted: date | None = None
-        #: What the facts below were read from, of whom and on which day.
+        #: What the days and the facts below were read from, of whom and on
+        #: which day.
         self._seen: tuple[object, ...] = ()
         self._of: tuple[str, ...] = ()
         self._today: date | None = None
         self._report: HistoryReport | None = None
+        #: What the facts were made of: they stay while it is the same.
+        self._told: tuple[object, ...] = ()
         self._facts: tuple[Fact, ...] = ()
+        #: The torrents there now, by the line an arrival opens.
+        self._torrents: dict[str, TorrentSnapshot] = {}
         self._short = False
         self._peak = 0
         #: How many facts each view has, and on which days this one does.
@@ -116,8 +123,9 @@ class HistoryPage(Page):
     # -- what is shown -------------------------------------------------------
 
     def _read(self) -> None:
-        """Read the facts again once what they come from, or the day, has
-        changed. Only drawing and keys ask: a hidden tab computes nothing."""
+        """Read the days again after each reading, and the facts once what
+        they are made of has changed. Only drawing and keys ask: a hidden tab
+        computes nothing."""
         members, today = together.members(self.stage), local_today()
         of = tuple(member.name for member in members)
         seen = tuple(
@@ -152,33 +160,37 @@ class HistoryPage(Page):
                 )
             )
         if not readings:
-            self._report, self._shown = None, ()
+            self._report, self._told, self._shown = None, (), ()
             return
-        if of == ("",):
-            _, history, changes, library = readings[0]
-            report = report_of(history, today)
-            self._facts = facts_of(report, history.state, changes, library, now)
-            self._short = False
-        else:
-            report, self._facts, self._short = history_together(
-                readings, len(members) - len(readings), today, now
-            )
-        self._report = report
+        told = (today, *map(told_by, readings))
+        same, self._told = told == self._told, told
+        self._torrents = {
+            together.key(one.instance, torrent.hash): torrent
+            for one in readings
+            for torrent in one.torrents
+        }
+        reports = [
+            report_of(one.history, today, events=not same) for one in readings
+        ]
+        unread = len(members) - len(readings)
+        self._report, self._short = days_together(reports, unread)
+        if same:
+            return
+        self._facts = facts_together(readings, reports, now)
         kinds = [fact.kind for fact in self._facts]
         self._counts = [sum(map(kinds.count, view.kinds)) for view in VIEWS]
         self._filter()
 
+    def _detailed(self, fact: Fact) -> Fact:
+        return detailed(fact, self._torrents, time.time())
+
     def _filter(self) -> None:
         """What the chosen view shows of the facts read."""
-        report = self._report
-        if report is None:
+        if self._report is None:
             return
         self._shown = shown_facts(self._facts, self._view)
         if self._view:
             self._marks = Counter(fact.day for fact in self._shown)
-            self._peak = max(self._marks.values(), default=0)
-        else:
-            self._peak = max((d.sent or 0 for d in report.days), default=0)
 
     @property
     def _chosen(self) -> date:
@@ -368,6 +380,10 @@ class HistoryPage(Page):
             x = 2 if left > 6 else 1
             frame.write(x, months + 1 + row, name, palette.faint)
         month, free = 0, 0
+        sent = (day.sent or 0 for day in report.days)
+        self._peak = max(
+            self._marks.values() if self._view else sent, default=0
+        )
         for day in report.days:
             weekday = day.day.weekday()
             week = day.day - timedelta(days=weekday)
@@ -503,7 +519,7 @@ class HistoryPage(Page):
                 frame.write(2, y, name, ink, bold=here)
             visit = seen.get(fact.instance)
             new = visit is not None and is_new(fact, visit)
-            _draw_line(frame, y, detailed(fact), current, large, new)
+            _draw_line(frame, y, self._detailed(fact), current, large, new)
             zones.append(
                 Zone(
                     0,
@@ -534,7 +550,7 @@ class HistoryPage(Page):
             return
         said = clipped(fact.text, sums - 4)
         frame.write(2, y, said, palette.text, bold=True)
-        fact = detailed(fact)
+        fact = self._detailed(fact)
         when = f"{day_name(fact.day, report.until)} at {fact.clock}."
         x = frame.write(2, y + 1, when, palette.soft) + 1
         ink = palette.warning if fact.ongoing else palette.soft
@@ -556,7 +572,7 @@ class HistoryPage(Page):
             frame.write(2, y + 1, said, palette.soft)
             return
         frame.write(2, y, clipped(fact.text, large), palette.text, bold=True)
-        fact = detailed(fact)
+        fact = self._detailed(fact)
         when = f"{day_name(fact.day, report.until)} at {fact.clock}."
         x = frame.write(2, y + 1, when, palette.soft)
         ink = palette.warning if fact.ongoing else palette.soft

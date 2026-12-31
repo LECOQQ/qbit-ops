@@ -7,7 +7,7 @@ without a reading is unknown, never zero.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from enum import Enum
@@ -54,9 +54,14 @@ def local_today() -> date:
     return datetime.now().astimezone().date()
 
 
-def report_of(history: RecordedHistory, today: date) -> HistoryReport:
-    """What `history` says of the year that ends `today`."""
+def report_of(
+    history: RecordedHistory, today: date, *, events: bool = True
+) -> HistoryReport:
+    """What `history` says of the year that ends `today`. Without `events`,
+    none of them is read."""
     since = today - timedelta(days=DAYS - 1)
+    if not events:
+        history = replace(history, events=[])
     return report_history(history, since=since, until=today)
 
 
@@ -207,8 +212,8 @@ class Fact:
 
     `key` names it from one reading to the next. `target` is the tab that
     Enter opens, on the line `line`. `entry` is its change in the journal.
-    `torrent` is the one an arrival brought and that is still there: its
-    figures are written by `detailed`, for the lines that are drawn.
+    `torrent` is the one an arrival brought and that is still there, as it
+    was when the facts were read: `detailed` writes what it is now.
     """
 
     at: int
@@ -262,10 +267,21 @@ def is_new(fact: Fact, visit: Visit) -> bool:
     return since is not None and bool(fact.clock) and fact.at > since
 
 
-def detailed(fact: Fact) -> Fact:
-    """`fact` with the figures of the torrent it brought."""
-    torrent = fact.torrent
-    if torrent is not None and not fact.figures:
+_LASTING = "Lasting"
+
+
+def detailed(
+    fact: Fact, torrents: Mapping[str, TorrentSnapshot], now: float
+) -> Fact:
+    """`fact` with what moves while it stays: the figures of the torrent it
+    brought, as `torrents` has it, and how long a silence has lasted."""
+    if fact.ongoing:
+        fact.figures = tuple(
+            (title, span(now - fact.at) if title == _LASTING else value)
+            for title, value in fact.figures
+        )
+    if fact.torrent is not None:
+        torrent = torrents.get(fact.line, fact.torrent)
         size = amount(torrent.size) if torrent.size > 0 else ""
         figures = [("Size", size)] if size else []
         figures.append(("Ratio", f"{torrent.ratio:.2f}"))
@@ -494,7 +510,7 @@ def _silent(
         figures.append(("Torrents", counted(event.torrents)))
     phrase = ""
     if still and dated:
-        figures.append(("Lasting", span(now - event.at)))
+        figures.append((_LASTING, span(now - event.at)))
         phrase = "It still does not answer."
     elif still:
         phrase = "It still does not answer. qbit-ops did not see it stop."
@@ -1020,14 +1036,31 @@ class InstanceHistory(NamedTuple):
     torrents: Iterable[TorrentSnapshot]
 
 
-def history_together(
-    readings: Sequence[InstanceHistory], unread: int, today: date, now: float
-) -> tuple[HistoryReport, tuple[Fact, ...], bool]:
-    """The history of several instances as one: their days add up, their
-    facts go by date, each naming its instance. `unread` counts those not
-    read yet. The last value says one of them is left out of the year.
-    """
-    reports = [report_of(one.history, today) for one in readings]
+def told_by(one: InstanceHistory) -> tuple[object, ...]:
+    """All that `facts_of` reads of `one`: while it is equal, so are the
+    facts, but for what `detailed` writes."""
+    state = one.history.state
+    silences = None
+    if state is not None:
+        silences = (
+            state.silence and state.silence.since,
+            {
+                host: (silence.since, state.saw_start(host))
+                for host, silence in state.silent_trackers.items()
+            },
+        )
+    torrents = [
+        (torrent.hash, torrent.name, torrent.added_at, torrent.size)
+        for torrent in one.torrents
+    ]
+    return one.instance, silences, torrents, one.journal, one.history.events
+
+
+def days_together(
+    reports: Sequence[HistoryReport], unread: int
+) -> tuple[HistoryReport, bool]:
+    """The years of several instances as one. `unread` counts those not read
+    yet. The last value says one of them is left out of it."""
     days = [
         _day_together(same, unread)
         for same in zip(*(report.days for report in reports), strict=True)
@@ -1041,6 +1074,15 @@ def history_together(
         received=sum(received_of) if received_of else None,
         events=(),
     )
+    return report, bool(unread) or len(sent_of) < len(reports)
+
+
+def facts_together(
+    readings: Sequence[InstanceHistory],
+    reports: Sequence[HistoryReport],
+    now: float,
+) -> tuple[Fact, ...]:
+    """The facts of several instances by date, each naming its own."""
     facts: list[Fact] = []
     for one, own in zip(readings, reports, strict=True):
         found = facts_of(own, one.history.state, one.journal, one.torrents, now)
@@ -1051,5 +1093,4 @@ def history_together(
                 fact.line = together.key(one.instance, fact.line)
         facts += found
     facts.sort(key=lambda fact: fact.at, reverse=True)
-    short = bool(unread) or len(sent_of) < len(reports)
-    return report, tuple(facts), short
+    return tuple(facts)

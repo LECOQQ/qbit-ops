@@ -58,7 +58,6 @@ from qbit_ops.changes_store import (
 from qbit_ops.history_store import Visit, history_path, load_history
 from qbit_ops.tui import state as tui_state
 from qbit_ops.tui.canvas.frame import width_of, wrapped
-from qbit_ops.tui.canvas.pages import history as history_page
 from qbit_ops.tui.canvas.pages import history_data
 from qbit_ops.tui.canvas.pages.history import HistoryPage
 from qbit_ops.tui.canvas.pages.history_data import (
@@ -986,7 +985,7 @@ def test_the_facts_are_read_for_the_tab_shown_and_not_again_for_a_view(
         reads.append(1)
         return facts_of(*args)
 
-    monkeypatch.setattr(history_page, "facts_of", counting)
+    monkeypatch.setattr(history_data, "facts_of", counting)
     shell = shell_on(library_client(torrents=[torrent(1)]))
     state = shell.stage.controller.state
     state.history = Reading(_events())
@@ -1004,12 +1003,17 @@ def test_the_facts_are_read_for_the_tab_shown_and_not_again_for_a_view(
     assert shown("tab", "escape") == 1
     assert shown("1") == 1
     state.history = Reading(_events())
+    assert shown("5") == 1
+    assert shown("1") == 1
+    later = _events()
+    later.events.append(_arrived(0, "example-2.iso"))
+    state.history = Reading(later)
     assert shown() == 1
     assert shown("5") == 2
 
 
 @pytest.mark.parametrize("events", [300, 1200])
-@pytest.mark.parametrize("page", ["2"], ids=["torrents"])
+@pytest.mark.parametrize("page", ["5", "2"], ids=["history", "torrents"])
 def test_a_refresh_with_nothing_new_reads_no_event(
     page: str, events: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1041,6 +1045,46 @@ def test_a_refresh_with_nothing_new_reads_no_event(
     screen(shell)
 
     assert read == []
+
+
+def test_a_silence_gets_longer_with_nothing_new(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell = _shell(_still_silent(_at(0, 9, 58)))
+
+    def lasting(hours: int) -> str:
+        monkeypatch.setattr(time, "time", lambda: _at(0, 10) + hours * 3600.0)
+        shell.stage.controller.refresh()
+        return dict(_current(shell).figures)["Lasting"]
+
+    assert [lasting(hours) for hours in (2, 3)] == ["2 hours", "3 hours"]
+
+    # Another reading of the same event may say that it is over.
+    history = replace(_still_silent(None), state=None)
+    shell.stage.controller.state.history = Reading(history)
+    assert not _current(shell).ongoing
+
+
+def test_an_arrival_shows_its_torrent_as_it_is_now() -> None:
+    there = torrent(1, added_on=_at(1), size=3 * _GIB, ratio=1.0)
+    shell = shell_on(library_client(torrents=[there]))
+    history = RecordedHistory(events=[_arrived(1, "example-1.iso")])
+    shell.stage.controller.state.history = Reading(history)
+    shell.press_key("5")
+    shell.press_key("down")
+    figures = [dict(_current(shell).figures)]
+
+    for changed in ({"ratio": 2.5}, {"size": 5 * _GIB}, {"name": "other.iso"}):
+        there.update(changed)
+        shell.stage.controller.refresh()
+        figures.append(dict(_current(shell).figures))
+
+    assert figures == [
+        {"Size": "3.0 GiB", "Ratio": "1.00", "Category": "none"},
+        {"Size": "3.0 GiB", "Ratio": "2.50", "Category": "none"},
+        {"Size": "5.0 GiB", "Ratio": "2.50", "Category": "none"},
+        {},  # no longer found by the name it arrived under
+    ]
 
 
 # -- undoing -----------------------------------------------------------------
