@@ -4390,17 +4390,11 @@ def test_a_page_in_place_of_a_version_leaves_the_version_unavailable(
 def test_a_page_in_place_of_a_version_is_a_failed_read_for_the_tui(
     reading: _FakeQbit, endpoint: str
 ) -> None:
-    _answer_200(reading, "app/version", b"v5.0.1")
-    _answer_200(reading, "sync/maindata", b'{"rid": 1, "full_update": true}')
-    client = create_qbit_client(
-        QbitConfig(
-            host=f"http://127.0.0.1:{reading.port}",
-            username="fake-user",
-            password="fake-password-never-sent",
-        )
-    )
     # The refresh reads everything else: only the page can fail it.
-    assert collect_tui_refresh(client).status.qbittorrent_version == "v5.0.1"
+    read = collect_tui_refresh(_tui_client(reading))
+    assert read.status.qbittorrent_version == "v5.0.1"
+    # Another client: that one knows the version of the API by now.
+    client = _tui_client(reading)
     _answer_200(reading, endpoint, _PAGE)
 
     with pytest.raises(Exception) as raised:
