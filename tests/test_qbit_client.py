@@ -1903,17 +1903,17 @@ def test_a_probe_redirected_nowhere_says_nothing_of_https(
     assert fakes.plain_front.requests[-1][0] != "HEAD"
 
 
-@pytest.mark.parametrize("api_too", [False, True])
+@pytest.mark.parametrize("api_to", [None, "/?rd", "/login/api/v2/"])
 @pytest.mark.parametrize("mode", ["password", "key"])
 @pytest.mark.usefixtures("default_ports")
 def test_a_portal_of_the_same_host_gets_no_credential(
-    fakes: _Fakes, mode: str, api_too: bool
+    fakes: _Fakes, mode: str, api_to: str | None
 ) -> None:
     portal = fakes.tls_target
     front = fakes.plain_front
     front.routes[("HEAD", "/")] = (301, portal.url("https", "/"))
-    if api_too:
-        front.routes[("HEAD", "/api/v2/")] = (302, portal.url("https", "/?rd"))
+    if api_to:
+        front.routes[("HEAD", "/api/v2/")] = (302, portal.url("https", api_to))
     config = _signing_in(fakes, "http://127.0.0.1", mode)
 
     create_qbit_client(config, request_timeout=5.0).app_version()
@@ -1955,7 +1955,7 @@ def test_an_api_question_with_no_answer_is_not_waited_for_long(
     create_qbit_client(_config(fakes.plain_front, "http"), request_timeout=30)
 
     assert waited
-    assert max(waited) <= 3
+    assert max(waited) <= 1
 
 
 @pytest.mark.parametrize("https", ["up", "down", "not TLS", "untrusted"])

@@ -95,9 +95,9 @@ _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
 _PROBED_PATH = "/api/v2/"
-# Seconds: a front end answers at once, and an API that does not is asked again
-# by the login.
-_PROBE_TIMEOUT = 3.0
+# Seconds, and the library asks twice: a front end answers at once, and an API
+# that does not is asked again by the login.
+_PROBE_TIMEOUT = 1.0
 # What answered the login of the current thread: whether one is running,
 # whether the last answer is a page, whether it is a 401.
 _login_watch = threading.local()
@@ -961,7 +961,8 @@ class _RedirectGuard:
     fails. The requests after it are judged like any other.
 
     Whatever the request, `https_address` keeps the first `host[:port]` where
-    the configured host, and no other, is seen to have its API over HTTPS.
+    the configured host, and no other, is seen to have its API over HTTPS, at
+    the same path: only the host and the port move.
     When `/` is, HTTPS counts at the `configured` address only: it may lead to
     a portal, which must not be sent a credential. No other page counts.
 
@@ -972,6 +973,7 @@ class _RedirectGuard:
     https_address: str | None = None
     host: str | None = None
     configured: str | None = None
+    base: str = ""
     api_seen: bool = False
 
     def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
@@ -993,7 +995,7 @@ class _RedirectGuard:
             return response
 
     def _look_for_https(self, response: Any, probe: bool) -> None:
-        root = probe and not _is_of_the_api(response.url)
+        root = probe and _PROBED_PATH not in response.url
         seen = [response.url]
         if response.is_redirect:
             with suppress(RequestException, ValueError):
@@ -1002,22 +1004,21 @@ class _RedirectGuard:
             to = _destination(url)
             if to is None:
                 continue
-            address = urlsplit(url).netloc.split("@")[-1]
+            parts = urlsplit(url)
+            address = parts.netloc.split("@")[-1]
             # The first answer always comes from the configured host.
             if self.host is None:
                 self.host, self.configured = to[1], address
+                self.base = parts.path.partition(_PROBED_PATH)[0].rstrip("/")
             if to[0] != "https" or to[1] != self.host:
                 continue
-            self.api_seen = _is_of_the_api(url)
+            api = f"{self.base}{_PROBED_PATH}"
+            self.api_seen = f"{parts.path}/".startswith(api)
             if self.api_seen:
                 self.https_address = address
                 return
             if root:
                 self.https_address = self.configured
-
-
-def _is_of_the_api(url: str) -> bool:
-    return _PROBED_PATH in f"{urlsplit(url).path}/"
 
 
 def _leads_to_https(response: Any) -> bool:
