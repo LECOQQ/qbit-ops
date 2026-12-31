@@ -1950,29 +1950,28 @@ class TuiController:
         Zero API calls; nothing is assumed of trackers not read."""
         return frozenset(
             key
-            for key, raw, has_host, lost in self._judged(query.needs_trackers)
-            if query.matches(raw, has_host=has_host, unregistered=lost)
+            for key, matches in self._judged(query.needs_trackers)
+            if matches(query)
         )
 
     def torrents_counts(self, queries: Sequence[Query]) -> list[int]:
         """How many torrents each query keeps, in one pass of the library."""
         counts = [0] * len(queries)
         trackers = any(query.needs_trackers for query in queries)
-        for _, raw, has_host, lost in self._judged(trackers):
+        for _, matches in self._judged(trackers):
             for number, query in enumerate(queries):
-                counts[number] += query.matches(
-                    raw, has_host=has_host, unregistered=lost
-                )
+                counts[number] += matches(query)
         return counts
 
     def _judged(
         self, trackers: bool
-    ) -> Iterator[tuple[str, Any, Callable[[str], bool] | None, bool]]:
-        """Each torrent of the last refresh, with what a query asks of its
-        trackers. Those are left out when no query reads them."""
+    ) -> Iterator[tuple[str, Callable[[Query], bool]]]:
+        """Each torrent of the last refresh, and whether a query keeps it.
+        Its trackers are left out when no query reads them."""
         reading = self.state.trackers.current
         active = {} if reading is None or not trackers else reading.active
         lost = frozenset() if reading is None else reading.unregistered
+        counted = frozenset() if reading is None else reading.counted
         listed = zip(self._raw_torrents, self._snapshots, strict=True)
         # The command's rule, asked once for each list of addresses:
         # the torrents of one tracker mostly announce the same.
@@ -1981,11 +1980,13 @@ class TuiController:
         )
         for raw, torrent in listed:
             urls = active.get(torrent.hash)
-            yield (
-                torrent.hash,
-                raw,
-                None if urls is None else partial(judge, tuple(urls)),
-                torrent.hash in lost,
+            has_host = None if urls is None else partial(judge, tuple(urls))
+            yield torrent.hash, partial(
+                Query.matches,
+                torrent=raw,
+                has_host=has_host,
+                unregistered=torrent.hash in lost,
+                seeds_counted=torrent.hash in counted,
             )
 
     @property

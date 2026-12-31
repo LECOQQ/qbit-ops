@@ -4,7 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
-<!-- translates: docs/FILTERS.md 805ea7eeda26 -->
+<!-- translates: docs/FILTERS.md 75d3a0c6d3e8 -->
 
 # Filtres
 
@@ -170,7 +170,7 @@ Un hash, une liste, tous les torrents ou une recherche par nom : voyez
 - Ce nombre est le dernier que les trackers ont annoncé, et non un compte en
   direct.
 - Sans nombre annoncé, un torrent ne correspond ni à `--seeds-min` ni à
-  `--seeds-max`.
+  `--seeds-max`, ni à `seeds:` dans la recherche du TUI.
 - `torrents list --seeds-max 3 --sort seeds` montre ce que peu d'autres
   partagent.
 

@@ -80,6 +80,7 @@ def _holds(
     *,
     trackers: tuple[str, ...] | None = ("alpha.example.org",),
     unregistered: bool = False,
+    seeds_counted: bool = True,
 ) -> bool:
     query = _read(text)
     assert not query.ignored, query.ignored
@@ -87,6 +88,7 @@ def _holds(
         torrent or _torrent(),
         has_host=_on(trackers),
         unregistered=unregistered,
+        seeds_counted=seeds_counted,
     )
 
 
@@ -399,6 +401,13 @@ def test_a_state_that_does_not_exist_never_widens_the_list() -> None:
 )
 def test_nothing_is_said_of_trackers_that_were_not_read(text: str) -> None:
     assert not _holds(text, trackers=None, unregistered=True)
+
+
+@pytest.mark.parametrize("text", ["seeds:<100", "seeds:>0"])
+def test_seeds_no_tracker_counted_answer_no_bound(text: str) -> None:
+    assert _holds(text)
+    assert not _holds(text, seeds_counted=False)
+    assert _read(text).needs_trackers
 
 
 def test_unregistered_is_a_state_the_trackers_tell() -> None:

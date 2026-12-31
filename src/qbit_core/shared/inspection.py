@@ -58,6 +58,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 
 __all__ = [
     "Inspection",
+    "has_seed_report",
     "select_and_inspect",
 ]
 
