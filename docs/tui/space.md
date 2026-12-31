@@ -62,7 +62,8 @@ at most. Type where it is on this computer:
 - qBittorrent runs in Docker here: the part of the volume before the colon.
   With `/mnt/films:/data/films`, type `/mnt/films` beside `/data/films`.
   If the line goes deeper, add the rest: `/mnt/films/new` beside
-  `/data/films/new`.
+  `/data/films/new`. If it stops above several volumes, type the folder above
+  them: `/mnt` beside `/data` when there is `/mnt/series:/data/series` too.
 - qBittorrent runs on another computer, such as a NAS: the folder where its
   disk is mounted here, such as `/Volumes/films` on a Mac.
 - The disk is not on this computer: leave the line empty. Its torrents stay
