@@ -4,7 +4,7 @@ description: "La page Torrents de qbit-ops tui cherche, filtre, trie et agit sur
 lang: fr
 translation: tui/torrents/
 ---
-<!-- translates: docs/tui/torrents.md 8e549ffe66dd -->
+<!-- translates: docs/tui/torrents.md 21e074cc6205 -->
 
 # Torrents
 
@@ -18,7 +18,7 @@ Appuyez sur `2` dans `qbit-ops tui`.
 - Une ligne par torrent : nom, taille, état, courbe de débit, ratio, seeds et catégorie.
 - En dessous, le torrent sous le curseur : ce qu'il fait, son tracker, son dossier et ses tags.
 
-`enter` ouvre le torrent à côté de la liste : ratio, pairs, dossier, tracker et limites. Le détail donne aussi le nom entier, la réponse du tracker et les octets gâchés.
+`enter` ouvre le torrent à côté de la liste : ratio, pairs, dossier, tracker et limites. Le détail donne aussi le nom entier, le début de la réponse du tracker et les octets gâchés. La page [Trackers](trackers.md) donne la réponse entière.
 
 ![Un torrent ouvert à côté de la liste : ratio, pairs, dossier, tracker et limites.](../../assets/tui-torrent.webp)
 

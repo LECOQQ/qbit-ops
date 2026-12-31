@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, NamedTuple
 
 from qbit_core.features.shared_files import SharedFiles, SharedReason
@@ -24,19 +26,19 @@ from qbit_ops.tui.canvas.frame import (
     wrapped,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import percent, since
-from qbit_ops.tui.canvas.pages.trackers_data import without_keys
+from qbit_ops.tui.canvas.pages.trackers_data import answer_words
 from qbit_ops.tui.canvas.strokes import wave
 from qbit_ops.tui.canvas.window import Value, draw_box
 
 #: As many trackers as have their own line.
 _TRACKERS = 3
 _SIGNS = {"critical": "×", "warning": "!"}
-#: As many lines as what a tracker answered takes.
-_ANSWER_LINES = 2
+#: Where a sentence may stop and still say what happened.
+_CLAUSE = re.compile(r" \(|[,;.] ")
 
 
 class _Quoted(NamedTuple):
-    """A line of what a tracker answered: no figure to set apart."""
+    """What a tracker answered: no figure to set apart."""
 
     text: str
 
@@ -105,14 +107,28 @@ def _answers(tracker: Mapping[str, Any]) -> bool:
     return bool(tracker["message"]) and tracker["health"] != "disabled"
 
 
-def _answer(
-    tracker: Mapping[str, Any], width: int, most: int = _ANSWER_LINES
-) -> list[_Quoted]:
-    """What a tracker answered, in its own words: they are a stranger's."""
+@lru_cache(maxsize=32)
+def _cause(message: str, width: int) -> str:
+    """What a tracker answered within `width` cells: a sentence too long
+    stops after a clause, or else after a word. The Trackers page has it
+    whole."""
+    said = answer_words(message)
+    if width_of(said) <= width:
+        return said
+    words = len(wrapped(said, width - 1)[0])
+    clauses = [found.start() for found in _CLAUSE.finditer(said)]
+    for end in (*reversed([end for end in clauses if end <= words]), words):
+        # A word alone says less than the start of the next one.
+        if " " in said[:end]:
+            return f"{said[:end]}…"
+    return clipped(said, width)
+
+
+def _answer(tracker: Mapping[str, Any], width: int) -> list[_Quoted]:
+    """What a tracker answered, on one line, when it did."""
     if not _answers(tracker):
         return []
-    said = f"“{without_keys(spelled(tracker['message']))}”"
-    return [_Quoted(line) for line in _lines(said, width, most)]
+    return [_Quoted(f"“{_cause(tracker['message'], width - 2)}”")]
 
 
 def _worst(
@@ -293,12 +309,9 @@ def draw_small_detail(
     named, *facts = _facts(torrent)
     last = [Value("Limits", _limits(torrent, room)), named]
     # Without its blank row under the rates, the card holds `height - 2` rows
-    # less those of the name. The answer goes on one line first, then the name
-    # on two.
-    kept = len(figures) + len(facts) + (0 if answer else len(last))
-    if worst and kept + len(answer) > height - 2 - len(name):
-        answer = _answer(worst, room - 2, most=1)
-    if kept + len(answer) > height - 2 - len(name):
+    # less those of the name, which goes on two when they are short.
+    kept = len(figures) + len(facts) + (len(answer) or len(last))
+    if kept > height - 2 - len(name):
         name = _lines(spelled(torrent.name), room, 2)
     rows = [*figures, *answer, *facts, *last]
 

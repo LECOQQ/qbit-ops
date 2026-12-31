@@ -1652,6 +1652,55 @@ def test_the_detail_says_what_a_tracker_answers(size: tuple[int, int]) -> None:
     assert "“Torrent not registered”" in said
 
 
+@pytest.mark.parametrize("size", _DETAIL_SIZES)
+@pytest.mark.parametrize(
+    ("msg", "said"),
+    [
+        ("Connection timed out", "“Connection timed out”"),
+        ("unregistered torrent", "“unregistered torrent”"),
+        (
+            "Host not found (non-authoritative), try again later",
+            "“Host not found…”",
+        ),
+        # The last clause which fits, and never a word alone.
+        (
+            "Not found. Ask the staff, they answer fast.",
+            "“Not found. Ask the staff…”",
+        ),
+        ("Refused, your ratio went way down", "“Refused, your ratio"),
+        (
+            "Sorry, your ratio does not allow it today",
+            "“Sorry, your ratio does not…”",
+        ),
+        (
+            "<h1>Account disabled</h1>, <a href='/why'>read why</a> first",
+            "“Account disabled…”",
+        ),
+        ("<br>" * 9, "“<br><br><br><br>"),
+        ("Unregisteredtorrentof" * 3, "“UnregisteredtorrentofUnreg"),
+    ],
+    ids=[
+        "timed out",
+        "unregistered",
+        "host",
+        "clauses",
+        "one word first",
+        "words",
+        "web page",
+        "nothing but tags",
+        "one long word",
+    ],
+)
+def test_the_detail_says_the_cause_on_one_line(
+    msg: str, said: str, size: tuple[int, int]
+) -> None:
+    drawn = screen(_detail_of(msg), *size).split("\n")
+
+    quoted = [line for line in drawn if "“" in line or "”" in line]
+    assert len(quoted) == 1
+    assert said in quoted[0] and "”" in quoted[0]
+
+
 @pytest.mark.parametrize(("msg", "status"), [("", 4), ("switched off", 0)])
 def test_the_detail_quotes_nothing_without_an_answer(
     msg: str, status: int
@@ -1728,11 +1777,11 @@ _REFUSAL = "Torrent not registered with this tracker."
     ("length", "msg", "lost", "whole"),
     [
         (13, "", set(), True),
-        (13, _REFUSAL, {"Hash"}, True),
+        (13, _REFUSAL, set(), True),
         (40, "", set(), True),
-        (40, _REFUSAL, {"Limits", "Hash"}, True),
+        (40, _REFUSAL, {"Hash"}, True),
         (60, "", set(), True),
-        (60, _REFUSAL, {"Limits", "Hash"}, True),
+        (60, _REFUSAL, {"Hash"}, True),
         (90, "", set(), False),
         (90, _REFUSAL, {"Limits", "Hash"}, True),
     ],
@@ -1774,7 +1823,8 @@ def test_a_name_without_end_leaves_the_detail_its_figures(
 def test_short_of_rows_the_detail_quotes_the_worst_answer(
     height: int, quoted: int
 ) -> None:
-    client = library_client(torrents=[torrent(1), torrent(4)])
+    endless = {**torrent(1), "name": "endless." * 20}
+    client = library_client(torrents=[endless, torrent(4)])
     client.trackers_by_hash = {
         torrent(1)["hash"]: [
             {

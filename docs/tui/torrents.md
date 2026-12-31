@@ -19,8 +19,8 @@ Press `2` in `qbit-ops tui`.
   and tags.
 
 `enter` opens the torrent beside the list: ratio, peers, folder, tracker and
-limits. It also gives the full name, what the tracker answered and the wasted
-data.
+limits. It also gives the full name, the start of what the tracker answered and
+the wasted data. The [Trackers](trackers.md) page has the whole answer.
 
 ![One torrent opened beside the list: ratio, peers, folder, tracker and limits.](../assets/tui-torrent.webp)
 
