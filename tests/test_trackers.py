@@ -5,7 +5,8 @@ import importlib
 import pkgutil
 import time
 import traceback
-from typing import Any
+from itertools import combinations, permutations
+from typing import Any, get_args
 
 import pytest
 import qbittorrentapi
@@ -14,6 +15,7 @@ import qbit_core
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
     PasskeyReplacementPlan,
+    TrackerMatchMode,
     TrackerRemovalChange,
     TrackerRemovalPlan,
     TrackerReplacementChange,
@@ -720,6 +722,88 @@ def test_apply_tracker_replacement_resolves_ambiguity_by_index() -> None:
         )
     ]
     assert client.removed_trackers == []
+
+
+# One address per place a key can sit, then those that hold none.
+HELD_ADDRESSES = (
+    "https://t.example/announce?passkey=old",
+    "https://t.example/old/announce",
+    "https://t.example/announce/old",
+    "https://t.example/announce/",
+    "https://t.example/announce",
+    "https://t.example:8443/announce?passkey=old",
+)
+
+
+def _targets_for(address: str) -> set[str]:
+    """What an operator may put in place of `address`, near it or not."""
+    bare = address.partition("?")[0]
+    return {
+        address.replace("old", "new"),
+        address.rstrip("/"),
+        f"{address}/",
+        bare,
+        f"{bare}?passkey=new",
+        "https://new.example/announce",
+    } - {address}
+
+
+@pytest.mark.parametrize("match_mode", get_args(TrackerMatchMode))
+@pytest.mark.parametrize(
+    ("source", "source_index"),
+    [
+        (source, source_index)
+        for source in (
+            "t.example",
+            "t.example:8443",
+            "https://t.example/announce",
+            "https://t.example/{passkey}/announce",
+            "https://t.example/announce/{passkey}",
+            "https://t.example/announce?passkey={passkey}",
+        )
+        for source_index in (None, 1, 2)
+    ],
+)
+def test_replacement_always_leaves_the_target_in_place_of_the_source(
+    source: str, source_index: int | None, match_mode: TrackerMatchMode
+) -> None:
+    libraries = [
+        *({"a": [one]} for one in HELD_ADDRESSES),
+        *({"a": list(pair)} for pair in permutations(HELD_ADDRESSES, 2)),
+        *(
+            {"a": [one], "b": [other]}
+            for one, other in combinations(HELD_ADDRESSES, 2)
+        ),
+    ]
+    written = 0
+
+    for library in libraries:
+        for target in set().union(*map(_targets_for, HELD_ADDRESSES)):
+            client = _AppliesChanges(
+                {
+                    key: [{"url": u} for u in urls]
+                    for key, urls in library.items()
+                }
+            )
+            try:
+                plan = plan_tracker_replacement(
+                    _inspection(client),
+                    source_tracker=source,
+                    target_tracker=target,
+                    match_mode=match_mode,
+                    source_index=source_index,
+                )
+            except RuntimeError:
+                continue  # refused: nothing is written
+            apply_tracker_replacement(client, plan)
+            for change in plan.changes:
+                left = [e["url"] for e in client.trackers_by_hash[change.hash]]
+                gone = {change.replace_url, *change.remove_urls} - {None}
+                assert has_tracker(left, target, match_mode), (library, target)
+                assert not gone & set(left), (library, target)
+                written += 1
+
+    assert written
 
 
 def test_plan_tracker_replacement_rejects_out_of_range_source_index() -> None:

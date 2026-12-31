@@ -141,6 +141,24 @@ def test_a_target_already_there_decides_what_stays(
     assert plan.key_lost_count == lost
 
 
+@pytest.mark.parametrize("match", ["exact", "without-query"])
+def test_a_source_that_reads_like_the_target_is_no_address_left_in_place(
+    match: TrackerMatchMode,
+) -> None:
+    keyed = f"{OLD}/announce?passkey={KEY}"
+
+    plan = _plan(
+        [keyed],
+        [f"{OLD}/other"],
+        target=f"{OLD}/announce",
+        match=match,
+        source_index=1,
+    )
+
+    assert plan.changes[0].replace_url == keyed
+    assert plan.key_lost_count == 1
+
+
 def test_only_the_torrents_left_without_a_key_are_counted() -> None:
     plan = _plan(
         [KEYED],
