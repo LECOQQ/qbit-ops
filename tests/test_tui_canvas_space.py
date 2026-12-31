@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 import qbittorrentapi
+from textual.worker import Worker, WorkerState
 
 from qbit_core.features.space import build_space_usage
 from qbit_ops.tui.canvas import app as canvas_app
@@ -34,6 +35,7 @@ from qbit_ops.tui.canvas.pages.space_data import (
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.formatting import visible
+from tests import canvas_app as driving
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1184,6 +1186,39 @@ async def test_the_application_reads_the_lists_again_only_for_a_change(
         # Another torrent comes to use the same folder.
         client.torrents.append(_held(9, 4, content_path="/data"))
         await until(lambda: _lists_read(client) > before)
+
+
+async def test_no_list_is_asked_again_before_the_last_answer_is_taken_in(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    client = _rootless(3)
+    app = CanvasApp(
+        client_factory=lambda: client, host=HOST, refresh_interval=60.0
+    )
+    handle = CanvasApp.on_worker_state_changed
+    answers: list[Worker[Any]] = []
+
+    def late(self: CanvasApp, event: Worker.StateChanged) -> None:
+        # The library is sized up and the clock ticks before the answer.
+        if event.worker.name == "freed" and event.state is WorkerState.SUCCESS:
+            answers.append(event.worker)
+            self.controller.apply_space(self.controller.collect_space())
+            self._read_freed()
+        handle(self, event)
+
+    monkeypatch.setattr(CanvasApp, "on_worker_state_changed", late)
+
+    async with app.run_test(size=(120, 36)) as pilot:
+        space = app.controller.state.space
+        await driving.until(
+            pilot, lambda: app.controller.state.space is not space
+        )
+        await pilot.press("4")
+        await driving.until(pilot, lambda: len(answers) >= 4)
+
+        assert _lists_read(client) == 3
 
 
 @pytest.mark.asyncio
