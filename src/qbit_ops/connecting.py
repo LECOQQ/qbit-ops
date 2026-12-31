@@ -70,7 +70,6 @@ TRY_SECONDS = 10.0
 _LOOK_SECONDS = 0.05
 # A version is shown on one line: a server cannot make it longer.
 _VERSION_LENGTH = 32
-SETTINGS_WAIT = "Proxy and certificate settings apply at the next launch."
 _FOLDER_HOST = "This host comes from the .env in the current folder."
 
 
@@ -434,17 +433,13 @@ def save_tried(
     warnings = renamed + warnings + [source.message for source in sources]
     written()
     host = config.host
-    # The session takes the proxy and certificate of the file as written,
-    # and no longer those whose line is gone, unless its instances now read
-    # different ones.
+    # The next connections take the proxy and certificate of the file as
+    # written, and no longer those whose line is gone.
     with suppress(ConfigError, InvalidInputError, OSError):
         if name is None:
             host = load_qbit_config().host
         else:
-            saved, in_use = load_saved_instance(name)
-            host = saved.host
-            if not in_use:
-                warnings.insert(0, SETTINGS_WAIT)
+            host = load_saved_instance(name).host
     return Saved(path, host, tuple(warnings))
 
 

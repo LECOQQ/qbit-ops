@@ -18,6 +18,7 @@ import ssl
 import threading
 import time
 import traceback
+import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +37,7 @@ from packaging.version import InvalidVersion
 from requests.adapters import BaseAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
+from requests.utils import select_proxy
 from typer.testing import CliRunner
 from urllib3.exceptions import LocationValueError, ProtocolError
 from urllib3.util import connection as urllib3_connection
@@ -60,6 +62,7 @@ from qbit_core.qbit.client import (
     _blank_login_error,
     _connection_failure,
     _masking_hook,
+    _own_route,
     _RedirectGuard,
     _RedirectRefused,
     _refuse_unreadable_answer,
@@ -2116,6 +2119,142 @@ def test_a_redirect_chain_cannot_leave_the_server_later(
 
     assert ("POST", "/hop") in second.requests
     assert fakes.plain_target.received == []
+
+
+# --- the proxy and the certificate check of one connection
+
+_NETWORK = (
+    *("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"),
+    *("http_proxy", "https_proxy", "all_proxy", "no_proxy"),
+    *("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"),
+    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+)
+_PROXY = "http://proxy.example:3128"
+
+
+def _network(**given: str) -> dict[str, str | None]:
+    return {name: given.get(name) for name in _NETWORK}
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {},
+        {"HTTP_PROXY": _PROXY},
+        {"HTTPS_PROXY": _PROXY, "http_proxy": "http://lower.example:1"},
+        {"HTTP_PROXY": _PROXY, "http_proxy": ""},
+        {"ALL_PROXY": _PROXY, "HTTP_PROXY": "http://first.example:1"},
+        {"HTTP_PROXY": _PROXY, "http_proxy": "", "all_proxy": _PROXY},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "*"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "qbit.example, 10.0.0.0/8"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": ".Example,10.1.2.3,::1"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "qbit.example:8080,10.1.2.3:8080"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "bit.example,10.1.2"},
+        {"NO_PROXY": "qbit.example"},
+        {"ALL_PROXY": _PROXY, "no_proxy": "", "NO_PROXY": "qbit.example"},
+        {"ALL_PROXY": _PROXY, "no_proxy": "", "NO_PROXY": "10.1.2.3"},
+        {"ALL_PROXY": _PROXY, "no_proxy": "", "NO_PROXY": "*"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "QBIT.EXAMPLE:8080"},
+        {"ALL_PROXY": _PROXY, "NO_PROXY": "a.example,\tqbit.example\n"},
+        {"CURL_CA_BUNDLE": "/curl.pem"},
+        {"REQUESTS_CA_BUNDLE": "/ca.pem", "CURL_CA_BUNDLE": "/curl.pem"},
+    ],
+    ids=lambda given: ",".join(given) or "nothing",
+)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://qbit.example:8080/x",
+        "https://qbit.example/x",
+        "http://a.qbit.example/x",
+        "http://10.1.2.3:8080/x",
+        "https://192.168.1.2/x",
+        "http://[::1]:8080/x",
+    ],
+)
+def test_the_settings_of_a_connection_are_read_as_requests_reads_them(
+    monkeypatch: pytest.MonkeyPatch, given: dict[str, str], url: str
+) -> None:
+    for name in _NETWORK:
+        monkeypatch.delenv(name, raising=False)
+    with monkeypatch.context() as patched:
+        for name, value in given.items():
+            patched.setenv(name, value)
+        read = requests.Session().merge_environment_settings(
+            url, {}, None, None, None
+        )
+        # `requests` reads the same by itself: nothing is set for it.
+        assert _own_route(url, _network(**given)) == {}
+    monkeypatch.setenv("ALL_PROXY", "http://other.example:1")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/other.pem")
+
+    own = _own_route(url, _network(**given))
+
+    proxies = read["proxies"]
+    assert select_proxy(url, own["proxies"]) == select_proxy(url, proxies)
+    assert own["verify"] == read["verify"]
+    assert _own_route(url, None) == {}
+
+
+@pytest.mark.parametrize("name", _NETWORK[-2:])
+def test_a_connection_checks_the_certificate_as_its_own_settings_say(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    config = _config(fakes.tls, "https")
+    bundle = os.environ["REQUESTS_CA_BUNDLE"]
+    trusting = _network(REQUESTS_CA_BUNDLE=bundle)
+    unchecked = _network(**{name: ""})
+
+    # The process trusts the server, then checks nothing.
+    with pytest.raises(QbitConnectionError, match="certificate"):
+        create_qbit_client(replace(config, network=_network()))
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE")
+    monkeypatch.setenv(name, "1")
+    with pytest.raises(QbitConnectionError, match="certificate"):
+        create_qbit_client(replace(config, network=_network()))
+    assert ("POST", _LOGIN) not in fakes.tls.requests
+
+    monkeypatch.delenv(name)
+    for network in (trusting, unchecked):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            create_qbit_client(replace(config, network=network))
+    assert fakes.tls.requests.count(("POST", _LOGIN)) == 2
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+def test_a_connection_uses_its_own_proxy_at_every_hop(
+    fakes: _Fakes, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Whatever the proxy of the process, whose login goes nowhere else."""
+    front, other = fakes.plain_front, fakes.plain_target
+    front.routes[("HEAD", "/")] = (301, front.url("http", "/hop"))
+    monkeypatch.delenv("NO_PROXY")
+    config = _config(front, "http")
+    if mode == "key":
+        config = _key_config(front, config.host)
+    theirs = (
+        f"http://UNMISTAKABLE-name:UNMISTAKABLE-word@127.0.0.1:{other.port}"
+    )
+    monkeypatch.setenv("HTTP_PROXY", theirs)
+
+    create_qbit_client(replace(config, network=_network()))
+
+    assert ("HEAD", "/hop") in front.requests
+    assert not other.requests
+    for _, _, headers in front.received:
+        assert "proxy-authorization" not in headers
+
+    monkeypatch.delenv("HTTP_PROXY")
+    reached = len(front.requests)
+
+    create_qbit_client(replace(config, network=_network(HTTP_PROXY=theirs)))
+
+    assert len(front.requests) == reached
+    for _, path, headers in other.received:
+        assert path.startswith(front.url("http", "/"))
+        assert "proxy-authorization" in headers
 
 
 # --- a try that can be given up, through the probe and the redirects
