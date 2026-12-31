@@ -993,7 +993,8 @@ def _together(arrivals: Sequence[Fact]) -> Fact:
     latest = arrivals[0]
     number = counted(len(arrivals))
     found = [one.torrent.size for one in arrivals if one.torrent]
-    size = amount(sum(found)) if len(found) == len(arrivals) else ""
+    known = len(found) == len(arrivals) and all(size > 0 for size in found)
+    size = amount(sum(found)) if known else ""
     figures = [("Torrents", number), *([("Size", size)] if size else [])]
     return replace(
         latest,
