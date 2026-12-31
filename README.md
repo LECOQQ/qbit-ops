@@ -23,7 +23,7 @@ One tool, two ways in: a **TUI** to watch your library live, and a **command
 line** to script it. Both filter the same way, and both show exactly what a
 change to your torrents will touch before it touches anything.
 
-![The Overview page of the TUI: a globe turns, the countries of your peers lit by what you send and receive](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe.gif)
+![The Overview page of the TUI: a globe turns, the countries of your peers lit by what you send and receive](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe-anim.webp)
 
 | 🖥️ **Watch it live** | ⌨️ **Script it** |
 | --- | --- |
@@ -86,7 +86,7 @@ your scripts and
 [exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/) they can
 trust.
 
-![Terminal recording: a passkey replaced on 10 torrents, previewed then applied](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey.gif)
+![Terminal recording: a passkey replaced on 10 torrents, previewed then applied](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
 
 ```bash
 # every night, from cron: pause what no working tracker carries any more
