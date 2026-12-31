@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from datetime import datetime
 from enum import Enum, IntEnum
-from functools import partial
+from functools import lru_cache, partial
 from os.path import commonprefix
 from typing import NamedTuple
 
@@ -26,6 +26,7 @@ from qbit_core.features.space import (
     SpaceFolder,
     SpaceTorrent,
     SpaceUsage,
+    free_space_of,
     split_smallest,
 )
 from qbit_core.shared.parsers import format_bytes
@@ -325,6 +326,10 @@ def reports_together(
     )
 
 
+#: Kept: one reading of the free space outlasts many images.
+_told_of = lru_cache(maxsize=32)(free_space_of)
+
+
 def _free_of(
     instance: str,
     names: Sequence[str],
@@ -333,15 +338,24 @@ def _free_of(
     links: HardlinkScan | None,
 ) -> tuple[int | None, int | None]:
     """What is free where the torrents `names` of `instance` are, and the disk
-    that is when their files say. Over several save paths it takes their one
-    disk: the figure of any folder on it."""
+    that is when their files say. A save path not read takes the figure of
+    its disk, and several that of any folder on their one disk."""
     paths = {library.paths[name] for name in names}
     disks = {} if links is None else links.disks
     if len(paths) == 1:
         (path,) = paths
-        left = next((d.free_bytes for d in free if d.path == path), None)
-        return left, None if path is None else disks.get((instance, path))
-    disk = None if links is None else disk_of(links, names)
+        disk = None if path is None else disks.get((instance, path))
+        # A folder whose files are on another disk says nothing of this one.
+        held = tuple(
+            d
+            for d in free
+            if disk is None or disks.get((instance, d.path), disk) == disk
+        )
+        left = None if path is None else _told_of(held, path)
+        if left is not None:
+            return left, disk
+    else:
+        disk = None if links is None else disk_of(links, names)
     if disk is None:
         return None, None
     known = (
