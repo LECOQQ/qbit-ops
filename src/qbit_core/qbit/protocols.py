@@ -271,7 +271,9 @@ class QbitTrackerMutator(Protocol):
     """Tracker-list mutations -- the TUI writes them only through the core
     appliers, after a preview and a confirmation."""
 
-    def torrents_add_trackers(self, torrent_hash: str, urls: str) -> None: ...
+    def torrents_add_trackers(
+        self, torrent_hash: str, urls: str | list[str]
+    ) -> None: ...
 
     def torrents_remove_trackers(
         self, torrent_hash: str, urls: list[str]

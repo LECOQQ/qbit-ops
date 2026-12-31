@@ -848,6 +848,10 @@ class FakeQbitClient:
         """Return no RSS rule."""
         return {}
 
+    def rss_set_rule(self, rule_name: str, rule_def: Any) -> None:
+        """Refuse: no test here restores a rule."""
+        raise NotImplementedError(rule_name)
+
     def torrents_create_category(self, name: str, **kwargs: Any) -> None:
         """Record a fake category creation."""
         if self.create_category_error is not None:

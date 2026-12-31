@@ -1973,7 +1973,7 @@ class FakeQbitClient:
         self.trackers_by_hash = trackers_by_hash
         self.removed_trackers: list[tuple[str, list[str]]] = []
         self.edited_trackers: list[tuple[str, str, str]] = []
-        self.added_trackers: list[tuple[str, str]] = []
+        self.added_trackers: list[tuple[str, str | list[str]]] = []
 
     def torrents_info(
         self,
@@ -2007,7 +2007,7 @@ class FakeQbitClient:
     def torrents_add_trackers(
         self,
         torrent_hash: str,
-        urls: str,
+        urls: str | list[str],
     ) -> None:
         """Record fake tracker additions."""
         self.added_trackers.append((torrent_hash, urls))

@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Protocol
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
@@ -33,6 +33,7 @@ from qbit_core.qbit.fields import (
     get_field_as_tag_list,
     is_disabled_tracker,
 )
+from qbit_core.qbit.protocols import QbitRssRuleMutator, QbitRssRuleReader
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import read_item_trackers
 from qbit_core.shared.private_file import write_private_text
@@ -1087,8 +1088,26 @@ def plan_backup_restore(
     )
 
 
+class QbitRestoreClient(QbitRssRuleReader, QbitRssRuleMutator, Protocol):
+    """Everything a restore may call: it removes nothing."""
+
+    def torrents_create_category(self, name: str) -> None: ...
+
+    def torrents_set_category(
+        self, torrent_hashes: str | list[str], category: str
+    ) -> None: ...
+
+    def torrents_add_tags(
+        self, torrent_hashes: str | list[str], tags: str | list[str]
+    ) -> None: ...
+
+    def torrents_add_trackers(
+        self, torrent_hash: str, urls: str | list[str]
+    ) -> None: ...
+
+
 def apply_backup_restore(
-    client: Any,
+    client: QbitRestoreClient,
     plan: BackupRestorePlan,
     *,
     still_wanted: Callable[[], bool] = lambda: True,
@@ -1206,7 +1225,7 @@ def apply_backup_restore(
 
 
 def _add_rules(
-    client: Any,
+    client: QbitRestoreClient,
     changes: tuple[BackupRestoreRuleChange, ...],
     failures: list[BackupRestoreFailure],
     go_on: Callable[[], bool],
