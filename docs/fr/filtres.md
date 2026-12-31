@@ -4,7 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
-<!-- translates: docs/FILTERS.md 16df8fa140ef -->
+<!-- translates: docs/FILTERS.md 805ea7eeda26 -->
 
 # Filtres
 
@@ -14,10 +14,10 @@ translation: FILTERS/
 - `--exclude-` a le dernier mot : un torrent exclu reste dehors.
 
 La première règle vaut pour les filtres qui prennent un nom, un chemin, un état
-ou un verdict. `--tag-all` exige tous les tags que vous répétez.
-`--name-regex`, les filtres `-min` et `-max` et les durées ne prennent qu'une
-valeur, et `--private` et `--public` ne forment qu'un interrupteur : donnés deux
-fois, c'est le dernier qui l'emporte.
+ou un verdict. `--tag-all` exige tous les tags que vous répétez. La virgule
+sépare aussi les tags : `--tag iso,keep`. `--name-regex`, les filtres `-min` et
+`-max` et les durées ne prennent qu'une valeur, et `--private` et `--public` ne
+forment qu'un interrupteur : donnés deux fois, c'est le dernier qui l'emporte.
 
 ## 🪜 Un filtre à la fois
 

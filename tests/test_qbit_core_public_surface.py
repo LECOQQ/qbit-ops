@@ -251,6 +251,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         AmbiguousTorrentHashError Range ResolvedTorrent STATE_FILTER_VALUES
         Selection SelectionRequest TorrentFilter describe_torrent_filter
         format_category_label normalize_tokens torrent_filter_to_dict
+        normalize_tags
         validate_selection_request SelectorRanges parse_selector_ranges
         HashListError ListedHash UnknownListedHashError parse_hash_list
     """,

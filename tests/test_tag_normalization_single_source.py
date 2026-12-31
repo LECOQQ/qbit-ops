@@ -1,6 +1,6 @@
 """Guard the tag/token normalization rule against re-duplication.
 
-`qbit_core.shared.selection.normalize_tokens` is the one strip/drop-
+`qbit_core.shared.selection.normalize_tags` is the one split/strip/drop-
 blank/de-duplicate implementation. The CLI's `validate_tag_names`
 delegates to it instead of reimplementing the rule locally -- a private
 copy already lived in `qbit_core.features.torrents` before this
@@ -35,7 +35,7 @@ def test_cli_tag_validation_delegates_to_the_shared_normalizer() -> None:
     path = Path(qbit_ops.cli.validation.__file__)
     assert not _reimplements_strip_dedupe(path), (
         f"{path} reimplements strip/dedupe locally instead of calling "
-        "qbit_core.shared.selection.normalize_tokens"
+        "qbit_core.shared.selection.normalize_tags"
     )
 
 

@@ -66,6 +66,7 @@ __all__ = [
     "TorrentFilter",
     "describe_torrent_filter",
     "format_category_label",
+    "normalize_tags",
     "normalize_tokens",
     "torrent_filter_to_dict",
     "validate_selection_request",
@@ -270,14 +271,19 @@ class Range[T: (int, float, datetime)]:
 def normalize_tokens(values: Iterable[str]) -> tuple[str, ...]:
     """Strip, drop blanks and de-duplicate while preserving order.
 
-    The one shared rule for every comma-separated, multi-value field a
-    caller types by hand -- tags, categories, save paths -- so the CLI's
-    `--tag` validation, a filter's CSV field and the TUI's tag input
-    can't drift into three different definitions of "blank" or "duplicate".
+    The one shared rule for every multi-value field a caller types by hand,
+    so the CLI, a filter and a TUI field can't drift into three different
+    definitions of "blank" or "duplicate". Tags go through `normalize_tags`.
     """
     return tuple(
         dict.fromkeys(value.strip() for value in values if value.strip() != "")
     )
+
+
+def normalize_tags(values: Iterable[str]) -> tuple[str, ...]:
+    """`normalize_tokens`, a comma separating tags as it does in
+    qBittorrent: no tag can hold one."""
+    return normalize_tokens(tag for value in values for tag in value.split(","))
 
 
 class SelectorRanges(TypedDict):

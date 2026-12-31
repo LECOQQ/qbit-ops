@@ -262,7 +262,7 @@ def test_the_tags_of_an_added_torrent_are_cleaned_as_the_command_does(
     wait(shell, 1)
 
     (sent,) = [kw for name, _, kw in client.calls if name == "torrents_add"]
-    cleaned = list(validate_tag_names(raw.split(","))) if "a" in raw else None
+    cleaned = list(validate_tag_names([raw])) if "a" in raw else None
     assert sent["tags"] == cleaned
 
 
@@ -285,7 +285,7 @@ def test_a_new_tag_typed_is_cleaned_and_refused_as_the_command_does(
     calls = [(name, kw) for name, _, kw in client.calls]
     sent = [kw["tags"] for name, kw in calls if name == "torrents_add_tags"]
     try:
-        cleaned = [list(validate_tag_names(raw.split(",")))]
+        cleaned = [list(validate_tag_names([raw]))]
     except typer.Exit:
         cleaned = []
     assert sent == cleaned

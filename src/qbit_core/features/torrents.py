@@ -78,6 +78,7 @@ from qbit_core.shared.selection import (
     TorrentNotFoundError,
     format_category_label,
     matches_cheap_filters,
+    normalize_tags,
     normalize_tokens,
     resolve_torrent_hash,
     select_from_items,
@@ -243,7 +244,8 @@ def build_torrent_filter(
         ("exclude-name", name_excluded),
         ("name-regex", () if name_regex is None else (name_regex,)),
     ):
-        if any(not text.strip() for text in texts):
+        kept = normalize_tags if "tag" in criterion else normalize_tokens
+        if any(not kept((text,)) for text in texts):
             raise InvalidInputError(
                 f"The {criterion} filter was given an empty text.",
                 code=RefusalCode.BLANK_TEXT,
@@ -254,9 +256,9 @@ def build_torrent_filter(
         categories=normalize_tokens(categories),
         categories_excluded=normalize_tokens(categories_excluded),
         tags=TagCriterion(
-            any_of=normalize_tokens(tags_any),
-            all_of=normalize_tokens(tags_all),
-            none_of=normalize_tokens(tags_excluded),
+            any_of=normalize_tags(tags_any),
+            all_of=normalize_tags(tags_all),
+            none_of=normalize_tags(tags_excluded),
         ),
         save_path_prefixes=normalize_tokens(save_paths),
         save_paths_excluded=normalize_tokens(save_paths_excluded),
@@ -942,7 +944,7 @@ def plan_bulk_torrent_action(
         listed=listed,
     )
 
-    normalized_tags = normalize_tokens(tags)
+    normalized_tags = normalize_tags(tags)
     changes: list[BulkTorrentChange] = []
     skips: list[BulkTorrentSkip] = []
 
@@ -1132,7 +1134,7 @@ def build_bulk_action_plan_from_snapshot(
     by_hash: dict[str, Any] = {
         get_field_as_string(item, "hash").lower(): item for item in raw_torrents
     }
-    normalized_tags = normalize_tokens(tags)
+    normalized_tags = normalize_tags(tags)
 
     changes: list[BulkTorrentChange] = []
     skips: list[BulkTorrentSkip] = []
