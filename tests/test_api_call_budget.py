@@ -922,6 +922,7 @@ def test_a_reread_cycle_stays_within_its_budget(
 ) -> None:
     clock = _Clock()
     monkeypatch.setattr(status_features, "time", clock)
+    monkeypatch.setattr(app_services, "time", clock)
     tui_client = _library(torrents=torrents, embeds_trackers=True)
     controller = TuiController(client_factory=lambda: tui_client)
     watch_client = _library(torrents=torrents, embeds_trackers=True)
@@ -934,7 +935,8 @@ def test_a_reread_cycle_stays_within_its_budget(
     cycle()
     clock.now = status_features.LIBRARY_REREAD_SECONDS
 
-    assert _calls_of(tui_client, controller.refresh) == TUI_REREAD_CYCLE
+    # The versions too: the server may have been updated since.
+    assert _calls_of(tui_client, controller.refresh) == TUI_FIRST_CYCLE
     assert _calls_of(watch_client, cycle) == WATCH_CYCLE
     assert [
         kwargs["rid"]
