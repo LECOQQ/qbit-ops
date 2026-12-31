@@ -12,7 +12,10 @@ Press `2` in `qbit-ops tui`.
 
 ## 👀 What you see
 
-- Views on top: all, downloading, seeding, stopped, needs you.
+- Views on top: all, downloading, seeding, stopped, needs you. **Seeding**
+  shows every finished torrent that runs, as qBittorrent's own list does; the
+  search `state:seeding` leaves out the stalled ones, which send nothing.
+  **Needs you** shows those `qbit-ops explain torrent` warns about.
 - One line per torrent: name, size, state, speed curve, ratio, seeds and
   category.
 - Below, the torrent under the cursor: what it is doing, its tracker, folder
