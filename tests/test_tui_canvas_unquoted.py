@@ -135,8 +135,10 @@ def test_a_page_in_place_of_the_preview_read_is_not_quoted(
 
 
 def test_a_page_on_the_version_read_by_a_pause_is_not_quoted(
-    web: FakeWebApi,
+    web: FakeWebApi, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # As once the version kept is a minute old.
+    monkeypatch.setattr("qbit_core.qbit.client._API_VERSION_SECONDS", 0)
     shell = _on_the_page(web)
     _press(shell, "a", "p")
     _seen(shell)
