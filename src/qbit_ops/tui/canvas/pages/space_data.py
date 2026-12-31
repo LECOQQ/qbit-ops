@@ -362,6 +362,9 @@ def _free_of(
         if d.free_bytes is not None
         and disk in (None, disks.get((instance, d.path)))
     ]
+    # Its own save paths first: another folder found on this disk may be the
+    # empty mount point of one that is not mounted here.
+    known.sort(key=lambda d: d.path not in paths)
     left = None if past is None else free_space_of(known, past)
     if left is None and disk is not None and known:
         left = known[0].free_bytes
