@@ -243,6 +243,10 @@ answer: the watch then reads `torrents_info()` alone, and the wasted total,
 which only `sync/maindata` serves, is unavailable there. A one-shot `status`
 takes that one full answer to have it.
 
+The client library asks for the version of the Web API before many of its
+calls. `create_qbit_client` keeps the answer until a new login, a request sent
+again, another application version or 60 seconds, whichever comes first.
+
 ### 🧪 Compatibility evidence
 
 Exact qBittorrent test evidence is packaged in:

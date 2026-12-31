@@ -1,0 +1,156 @@
+"""Hold each command to the HTTP requests it declares, as a server sees them.
+
+`tests/test_api_call_budget.py` counts what qbit-ops asks of its client. The
+library sends requests of its own, which only a server can count: here the
+real client talks to a fake qBittorrent 5.3, with torrents in eight folders.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from qbit_core.config import QbitConfig
+from qbit_core.qbit import client as client_module
+from qbit_core.qbit.client import create_qbit_client
+from qbit_ops.cli.app import app
+from tests.fake_web_api import FakeWebApi, fake_web_api
+from tests.support import make_torrent
+
+_FOLDERS = 8
+_ONE = "0a" + "0" * 38
+
+_VERSION = "app/version"
+_API_VERSION = "app/webapiVersion"
+# The scheme probe, the question asked of the API over HTTP, the login.
+_CONNECTION = ["/", "", "auth/login"]
+# The default folder, then the free space of each one.
+_DISKS = ["app/defaultSavePath", *["app/getFreeSpaceAtPath"] * (_FOLDERS + 1)]
+_WATCH_CYCLE = [_VERSION, "transfer/info", "sync/maindata"]
+
+_REQUESTS: dict[str, list[str]] = {
+    "status": [*_WATCH_CYCLE, _API_VERSION, *_DISKS],
+    "status --format bar": ["sync/maindata"],
+    "doctor": [_API_VERSION, *_WATCH_CYCLE, "torrents/info"],
+    f"torrents inspect --hash {_ONE}": ["torrents/info", "torrents/trackers"],
+    f"explain torrent --hash {_ONE}": ["torrents/info", "torrents/trackers"],
+    "torrents list": ["torrents/info"],
+    "trackers list": ["torrents/info"],
+    # Its library, what `undo` would restore, then the change.
+    "torrents pause --all --no-dry-run --yes": [
+        "torrents/info",
+        "torrents/info",
+        _API_VERSION,
+        "torrents/stop",
+    ],
+}
+
+
+@dataclass
+class _Library:
+    torrents: list[dict[str, Any]]
+
+    def info(self, asked: dict[str, str]) -> list[dict[str, Any]]:
+        wanted = asked.get("hashes")
+        return [
+            torrent
+            for torrent in self.torrents
+            if wanted is None or torrent["hash"] in wanted.split("|")
+        ]
+
+    def maindata(self, asked: dict[str, str]) -> dict[str, Any]:
+        if int(asked.get("rid", 0)):
+            return {"rid": 2}
+        return {
+            "rid": 1,
+            "full_update": True,
+            "server_state": {"dl_info_speed": 0, "up_info_speed": 0},
+            "torrents": {each["hash"]: each for each in self.torrents},
+        }
+
+
+def _hold(web: FakeWebApi, torrents: int) -> None:
+    library = _Library(
+        [
+            make_torrent(
+                hash=f"{index:02x}" + "0" * 38,
+                save_path=f"/folder/{index % _FOLDERS}",
+                trackers=[],
+            )
+            for index in range(1, torrents + 1)
+        ]
+    )
+    web.answers |= {
+        "app/version": "v5.3.1",
+        "app/webapiVersion": "2.16.2",
+        "app/defaultSavePath": "/default",
+        "app/getFreeSpaceAtPath": 1000,
+        "sync/maindata": library.maindata,
+        "torrents/info": library.info,
+    }
+
+
+@pytest.fixture
+def web(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeWebApi]:
+    with fake_web_api() as served:
+        monkeypatch.setenv("QBIT_HOST", served.host)
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        yield served
+
+
+class _Clock:
+    now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
+    fake = _Clock()
+    monkeypatch.setattr(client_module, "time", fake)
+    return fake
+
+
+def _client(web: FakeWebApi) -> Any:
+    config = QbitConfig(host=web.host, username="o", password="p")
+    return create_qbit_client(config)
+
+
+@pytest.mark.parametrize("torrents", [10, 60])
+@pytest.mark.parametrize("command", _REQUESTS)
+def test_a_command_sends_the_requests_it_declares(
+    web: FakeWebApi, command: str, torrents: int
+) -> None:
+    _hold(web, torrents)
+
+    result = CliRunner().invoke(app, command.split())
+
+    assert result.exit_code == 0, result.output
+    assert Counter(web.asked) == Counter([*_CONNECTION, *_REQUESTS[command]])
+
+
+@pytest.mark.parametrize("sign", ["another application", "a minute"])
+def test_the_api_version_of_an_updated_server_is_asked_again(
+    web: FakeWebApi, clock: _Clock, sign: str
+) -> None:
+    _hold(web, 1)
+    client = _client(web)
+    client.app_version()
+    assert client.app_web_api_version() == "2.16.2"
+    web.answers["app/webapiVersion"] = "2.17.0"
+    client.app_version()
+    assert client.app_web_api_version() == "2.16.2"
+
+    if sign == "a minute":
+        clock.now = 60.0
+    else:
+        web.answers["app/version"] = "v5.4.0"
+        client.app_version()
+
+    assert client.app_web_api_version() == "2.17.0"

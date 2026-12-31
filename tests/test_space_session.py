@@ -18,6 +18,7 @@ from urllib.parse import parse_qs
 
 import pytest
 import requests
+from qbittorrentapi import APIConnectionError
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
@@ -488,6 +489,37 @@ def _read(client: Any, *used: str) -> list[tuple[str, int | None]]:
         default_path_free=None,
     )
     return [(disk.path, disk.free_bytes) for disk in disks]
+
+
+@pytest.mark.parametrize("lost", ["session", "server"])
+def test_the_api_version_is_asked_again_on_a_new_connection(
+    server: _Server, lost: str
+) -> None:
+    client = _client(server)
+    assert client.app_web_api_version() == "2.16.0"
+    server.api_version = "2.17.0"
+    assert client.app_web_api_version() == "2.16.0"
+
+    if lost == "session":
+        server.expiring = {"transfer/info"}
+        client.transfer_info()
+    else:
+        server.failing = {"transfer/info": "cut"}
+        with pytest.raises(APIConnectionError):
+            client.transfer_info()
+
+    assert client.app_web_api_version() == "2.17.0"
+
+
+def test_a_version_asked_again_with_its_session_is_not_an_old_one(
+    server: _Server,
+) -> None:
+    client = _client(server)
+    server.expiring = {"app/webapiVersion"}
+
+    assert client.app_web_api_version() == "2.16.0"
+    server.api_version = "2.17.0"
+    assert client.app_web_api_version() == "2.17.0"
 
 
 def test_a_path_that_cannot_be_sent_costs_its_own_figure(
