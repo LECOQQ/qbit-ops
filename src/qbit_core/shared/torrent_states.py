@@ -123,11 +123,6 @@ def classify_torrent_direction(
     return "seeding" if state.endswith("UP") else "downloading"
 
 
-def get_torrent_state_group(torrent: Any) -> TorrentStateGroup:
-    """Read a torrent's raw `state` field and classify it in one step."""
-    return classify_torrent_state(get_field_as_string(torrent, "state"))
-
-
 def is_errored_state(state: str) -> bool:
     return state in _ERRORED_STATES
 

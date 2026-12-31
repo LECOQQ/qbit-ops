@@ -201,7 +201,6 @@ from qbit_ops.tui.data import (
     read_failure,
     read_trackers,
 )
-from qbit_ops.tui_preferences import misread_history_choices
 
 TuiBulkAction = Literal[
     "pause",
@@ -416,8 +415,6 @@ class TuiState:
     """What became of the last write of the history file."""
     history_recording: bool | None = None
     """`False` when "Keep History" is off."""
-    history_misread: tuple[str, ...] = ()
-    """The history settings that are not understood."""
     history_seen: Visit | None = None
     """What had been read when the History page of this instance was last
     left."""
@@ -941,7 +938,6 @@ class TuiController:
         self.state.history = Reading()
         self.state.history_write = None
         self.state.history_recording = None
-        self.state.history_misread = ()
         self.state.history_seen = None
         self.state.changes = Reading()
         self.state.changes_read_at = None
@@ -1693,10 +1689,9 @@ class TuiController:
 
     def collect_history(
         self,
-    ) -> tuple[Reading[RecordedHistory], bool, tuple[str, ...], Visit | None]:
-        """The history file as it is, whether it is being recorded, the
-        settings that are not understood and the last visit of the History
-        page: no API call."""
+    ) -> tuple[Reading[RecordedHistory], bool, Visit | None]:
+        """The history file as it is, whether it is being recorded and the
+        last visit of the History page: no API call."""
         history: Reading[RecordedHistory] = Reading()
         seen = None
         host = self._recorder_host or self._host
@@ -1706,27 +1701,19 @@ class TuiController:
                 history = Reading(load_history(history_path(host)))
             except HistoryFileError as error:
                 history = history.failed(read_failure(error))
-        return (
-            history,
-            chosen_keep_history() != "off",
-            misread_history_choices(),
-            seen,
-        )
+        return history, chosen_keep_history() != "off", seen
 
     def apply_history(
         self,
-        read: tuple[
-            Reading[RecordedHistory], bool, tuple[str, ...], Visit | None
-        ],
+        read: tuple[Reading[RecordedHistory], bool, Visit | None],
     ) -> None:
-        history, recording, misread, seen = read
+        history, recording, seen = read
         # A write may have landed first, with a newer history.
         if self.state.history.value is None:
             self.state.history = history
         # A choice made while the file was read is newer than what was read.
         chosen = self._history_choice
         self.state.history_recording = recording if chosen is None else chosen
-        self.state.history_misread = misread
         if self.state.history_seen is None:
             self.state.history_seen = seen
 
@@ -1751,7 +1738,6 @@ class TuiController:
         is dropped unwritten, so turning the history off erases nothing."""
         self._history_choice = recording
         self.state.history_recording = recording
-        self.state.history_misread = misread_history_choices()
         self._recorder = None
 
     def history_job(

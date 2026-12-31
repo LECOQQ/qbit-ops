@@ -30,7 +30,6 @@ from qbit_core.features.trackers import (
     fill_passkey_template,
     has_tracker,
     inspect_tracker,
-    list_tracker_usage,
     make_control_characters_visible,
     normalize_tracker_url,
     plan_passkey_rotation,
@@ -98,60 +97,6 @@ def test_has_tracker_matches_query_variants_without_query() -> None:
         "https://tracker.example/announce",
         match_mode="without-query",
     )
-
-
-def test_list_tracker_usage_counts_unique_trackers_per_torrent() -> None:
-    client = FakeQbitClient(
-        trackers_by_hash={
-            "hash-a": [
-                {"url": "https://tracker-a.example/announce/"},
-                {"url": " https://tracker-b.example/announce "},
-                {"url": "https://tracker-b.example/announce/"},
-            ],
-            "hash-b": [
-                {"url": "https://tracker-a.example/announce"},
-            ],
-        }
-    )
-
-    assert list_tracker_usage(client) == {
-        "https://tracker-a.example/announce": 2,
-        "https://tracker-b.example/announce": 1,
-    }
-
-
-def test_list_tracker_usage_groups_query_variants_with_without_query() -> None:
-    client = FakeQbitClient(
-        trackers_by_hash={
-            "hash-a": [
-                {"url": "https://tracker.example/announce?sig=a"},
-                {"url": "https://tracker.example/announce?sig=b"},
-            ],
-            "hash-b": [
-                {"url": "https://tracker.example/announce?sig=c"},
-            ],
-        }
-    )
-
-    assert list_tracker_usage(client, match_mode="without-query") == {
-        "https://tracker.example/announce": 2,
-    }
-
-
-def test_list_tracker_usage_ignores_disabled_trackers() -> None:
-    client = FakeQbitClient(
-        trackers_by_hash={
-            "hash-a": [
-                {"url": "** [DHT] **", "status": "0"},
-                {"url": "** [PeX] **", "status": "disabled"},
-                {"url": "https://tracker.example/announce", "status": "2"},
-            ],
-        }
-    )
-
-    assert list_tracker_usage(client) == {
-        "https://tracker.example/announce": 1,
-    }
 
 
 def test_inspect_tracker_lists_matching_torrents() -> None:

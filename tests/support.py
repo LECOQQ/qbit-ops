@@ -86,8 +86,7 @@ class FakeQbitClient:
         unchanged. Pass `True` to simulate a capable server instead: a
         `torrents_info(include_trackers=True)` call then embeds each
         torrent's `trackers_by_hash` entry as a `"trackers"` key, and
-        `inspect_trackers`/`select_and_inspect` skip the per-torrent
-        fallback entirely.
+        `select_and_inspect` skips the per-torrent fallback entirely.
         """
         self.torrents = torrents or []
         self.trackers_by_hash = trackers_by_hash or {}

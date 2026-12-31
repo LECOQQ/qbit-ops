@@ -860,26 +860,6 @@ class _ListingRecorder:
         return getattr(self._client, name)
 
 
-def validate_torrent_selector(
-    *,
-    torrent_hash: str | None,
-    select_all: bool,
-    filters: TorrentFilter,
-) -> None:
-    """Ensure a bulk torrent selector is safe and unambiguous.
-
-    Thin adapter over `validate_selection_request` for loose selector
-    arguments rather than a `SelectionRequest`.
-    """
-    validate_selection_request(
-        SelectionRequest(
-            torrent_hash=torrent_hash,
-            select_all=select_all,
-            filters=filters,
-        )
-    )
-
-
 def select_torrents_for_mutation(
     client: Any,
     *,
