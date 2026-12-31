@@ -19,10 +19,10 @@ COPY .poetry-version pyproject.toml poetry.lock README.md LICENSE ./
 COPY src ./src
 
 # Poetry installs from poetry.lock into the virtualenv, then pip the wheel of
-# the project, which Poetry builds with the backend it pins. The `tui` extra ships on purpose: without
-# it `qbit-ops tui` fails with a remediation that can only suggest
-# uv/pipx/poetry, none of which apply inside a container. The image is the
-# whole product.
+# the project, which Poetry builds with the backend it pins. The `tui` extra
+# ships on purpose: without it `qbit-ops tui` fails with a remediation that can
+# only suggest uv/pipx/poetry, none of which apply inside a container. The
+# image is the whole product.
 ENV VIRTUAL_ENV=/opt/venv \
     PATH=/opt/venv/bin:$PATH \
     POETRY_VIRTUALENVS_CREATE=false \
