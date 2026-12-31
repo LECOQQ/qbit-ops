@@ -114,6 +114,18 @@ jobs:
         if: ${{ matrix.part == 'gates' }}
         run: make ci-gates
 
+      # The two commands of publish.yml, which runs on a release only: a backend
+      # that no longer installs or builds is seen here, not on that day.
+      - name: Build the package as a release does
+        if: ${{ matrix.part == 'gates' }}
+        run: |
+          set -euo pipefail
+          python -m venv "${RUNNER_TEMP}/build"
+          export PATH="${RUNNER_TEMP}/build/bin:${PATH}"
+          python -m pip install --require-hashes -r .github/build-requirements.txt
+          python -c "from poetry.core.masonry import api; api.build_sdist('dist'); api.build_wheel('dist')"
+          ls dist/*.tar.gz dist/*.whl
+
       - name: Run the tests
         if: ${{ matrix.part != 'gates' }}
         env:

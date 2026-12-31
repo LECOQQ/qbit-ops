@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/sast-engines.yml
       - .sast/**
+      - pyproject.toml
       - scripts/sast.sh
       - tests/fixtures/sast/**
       - tests/scanner_versions.py
