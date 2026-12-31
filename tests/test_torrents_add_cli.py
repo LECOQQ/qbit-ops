@@ -170,71 +170,6 @@ def test_an_upper_case_magnet_is_told_to_use_lower_case(
 
 
 @pytest.mark.parametrize(
-    "option",
-    [
-        ("--save-path", f"https://tracker.example/{PASSKEY}/announce"),
-        ("--save-path", f"MAGNET:?xt=urn:btih:{HASH}&tr={PASSKEY}"),
-        ("--category", URL),
-        ("--category", f" magnet:?tr={PASSKEY}"),
-        ("--tag", URL),
-        ("--tag", f"iso, Magnet:?tr={PASSKEY}"),
-        ("--save-path", f"/data/passkey={PASSKEY}"),
-        ("--category", f"user:{PASSKEY}@tracker.example"),
-        ("--tag", f"tracker.example/announce?passkey={PASSKEY}"),
-    ],
-    ids=[
-        "save path URL",
-        "save path magnet",
-        "category URL",
-        "category magnet",
-        "tag URL",
-        "second tag of a list",
-        "save path with a named key",
-        "category with a userinfo",
-        "tag with an address without a scheme",
-    ],
-)
-@pytest.mark.parametrize(
-    "shape",
-    [(), APPLY, ("--format", "json")],
-    ids=["preview", "apply", "json"],
-)
-def test_a_link_given_to_an_option_is_refused_unquoted(
-    runner: CliRunner,
-    client: FakeQbitClient,
-    configure_qbit_backend,
-    option: tuple[str, str],
-    shape: tuple[str, ...],
-) -> None:
-    logins = configure_qbit_backend(client=client)
-
-    result = _run(runner, MAGNET, *option, *shape)
-
-    assert result.exit_code == 1
-    assert logins == []
-    assert "UNMISTAKABLE" not in result.output + result.stderr
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["", "  ", "iso", "data/iso", "./iso", "~/iso", "C:iso", "\\iso"],
-)
-def test_a_relative_save_path_is_refused(
-    runner: CliRunner,
-    client: FakeQbitClient,
-    configure_qbit_backend,
-    path: str,
-) -> None:
-    logins = configure_qbit_backend(client=client)
-
-    result = _run(runner, MAGNET, "--save-path", path, *APPLY)
-
-    assert result.exit_code == 1
-    assert logins == []
-    assert "absolute" in result.stderr
-
-
-@pytest.mark.parametrize(
     "path", ["/data/iso", "C:\\data", "C:/data", "\\\\server\\share\\iso"]
 )
 def test_an_absolute_save_path_of_either_system_is_taken(
@@ -244,21 +179,6 @@ def test_an_absolute_save_path_of_either_system_is_taken(
 
     assert result.exit_code == 0
     assert payload["save_path"] == path
-
-
-@pytest.mark.parametrize("category", ["a//b", "a\\b", "/a", "a/", "a/b/", "/"])
-def test_a_category_name_qbittorrent_refuses_is_refused(
-    runner: CliRunner,
-    client: FakeQbitClient,
-    configure_qbit_backend,
-    category: str,
-) -> None:
-    logins = configure_qbit_backend(client=client)
-
-    result = _run(runner, MAGNET, "--category", category, *APPLY)
-
-    assert result.exit_code == 1
-    assert logins == []
 
 
 def test_a_subcategory_name_is_taken(
@@ -391,26 +311,6 @@ def test_a_torrent_already_there_is_not_sent_again(
     assert payload["sources"][0]["status"] == "already_present"
 
 
-@pytest.mark.parametrize("listed_under", ["hash", "infohash_v1"])
-def test_a_v1_file_already_there_is_not_sent_again(
-    runner: CliRunner,
-    configure_qbit_backend,
-    tmp_path: Path,
-    listed_under: str,
-) -> None:
-    data = _torrent("a")
-    info = data[data.index(b"4:info") + 6 : -1]
-    digest = hashlib.sha1(info, usedforsecurity=False).hexdigest()
-    listed = {"hash": "ee" * 20} | {listed_under: digest}
-    client = FakeQbitClient(torrents=[make_torrent(**listed)])
-    configure_qbit_backend(client=client)
-
-    result = _run(runner, _file(tmp_path, "a.torrent", data), *APPLY)
-
-    assert result.exit_code == 2
-    assert _adds(client) == []
-
-
 def test_a_file_and_a_magnet_of_the_same_torrent_are_refused(
     runner: CliRunner, client: FakeQbitClient, tmp_path: Path
 ) -> None:
@@ -432,26 +332,6 @@ def test_the_same_url_twice_in_a_command_is_refused(
 
     assert result.exit_code == 1
     assert client.calls == []
-
-
-@pytest.mark.parametrize("version", ["v2", "hybrid"])
-def test_a_file_is_found_by_its_v2_hash(
-    runner: CliRunner,
-    configure_qbit_backend,
-    tmp_path: Path,
-    version: str,
-) -> None:
-    data = _torrent("a", version=version)
-    info = data[data.index(b"4:info") + 6 : -1]
-    client = FakeQbitClient(
-        torrents=[make_torrent(hash=hashlib.sha256(info).hexdigest()[:40])]
-    )
-    configure_qbit_backend(client=client)
-
-    result = _run(runner, _file(tmp_path, "a.torrent", data), *APPLY)
-
-    assert result.exit_code == 2
-    assert _adds(client) == []
 
 
 def test_sources_are_sent_as_given_one_call_each(

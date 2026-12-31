@@ -3746,7 +3746,7 @@ def import_summary_rows(
     status: MutationStatus,
     save_path: str | None,
     category: str | None,
-    tags: list[str],
+    tags: Sequence[str],
     paused: bool,
 ) -> dict[str, Any]:
     """Build `print_summary` rows for a torrent import plan.

@@ -996,6 +996,7 @@ FIELDS_SHOWN_IN_REPR = {
     "TorrentImportCandidate": {
         "source_name",
         "info_hash",
+        "identities",
         "display_name",
         "size",
     },

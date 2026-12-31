@@ -8,11 +8,9 @@ from qbit_core.features.torrent_import import (
     AddOutcome,
     TorrentImportError,
     apply_torrent_add,
-    is_absolute_path,
     parse_add_sources,
     plan_torrent_add,
 )
-from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.shared.execution import MutationOperation
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
@@ -25,38 +23,13 @@ from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import DryRunOption
 from qbit_ops.cli.validation import (
     format_metavar,
-    validate_category_name,
+    validate_added_with,
     validate_format_support,
-    validate_tag_names,
 )
 from qbit_ops.cli.wording import cli_message
 
 # `add` renders the formats `import` does.
 _FORMATS_OF = "torrents_import"
-
-
-def _refuse_links(
-    save_path: str | None, category: str | None, tags: list[str]
-) -> None:
-    """Refuse a link given to an option, unquoted: these values are printed
-    back, and a link can hold a passkey."""
-    values = {
-        "--save-path": [save_path or ""],
-        "--category": [category or ""],
-        # A comma separates tags for qBittorrent.
-        "--tag": [part for tag in tags for part in tag.split(",")],
-    }
-    for option, given in values.items():
-        for value in given:
-            if (
-                "://" in value
-                or value.strip().lower().startswith("magnet:")
-                or sanitize_tracker_text(value) != value.strip()
-            ):
-                error_boundary.fail(
-                    f"{option} must not be a link or hold a credential; "
-                    "give a link as a source."
-                )
 
 
 @error_boundary.catch_internal_errors
@@ -109,21 +82,7 @@ def add_torrents(
     may still have reached qBittorrent: check `torrents list`.
     """
     validate_format_support(_FORMATS_OF, output_format)
-    _refuse_links(save_path, category, tags)
-    if category is not None:
-        category = validate_category_name(category)
-        # qBittorrent would drop such a name and add without a category.
-        if "\\" in category or not all(category.split("/")):
-            error_boundary.fail(
-                "--category must not hold a backslash, start or end with a "
-                "slash, or hold two slashes in a row."
-            )
-    validated_tags = validate_tag_names(tags) if tags else ()
-    # qBittorrent would put a relative path under its default folder.
-    if save_path is not None and not is_absolute_path(save_path):
-        error_boundary.fail(
-            "--save-path must be an absolute path on the qBittorrent server."
-        )
+    category, validated_tags = validate_added_with(save_path, category, tags)
     try:
         checked = parse_add_sources(sources)
     except TorrentImportError as error:

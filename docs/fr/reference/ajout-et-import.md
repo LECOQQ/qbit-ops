@@ -4,7 +4,7 @@ description: "Ajoutez des liens magnet, des URL et des fichiers .torrent, ou imp
 lang: fr
 translation: reference/adding-and-importing/
 ---
-<!-- translates: docs/reference/adding-and-importing.md 7db381aefb69 -->
+<!-- translates: docs/reference/adding-and-importing.md 5282c6b0af9b -->
 
 # Ajout et import
 
@@ -25,7 +25,8 @@ peut pas être comparée avant que qBittorrent ne la télécharge.
 | Les ajoute | démarrés (`--stopped` pour les ajouter arrêtés) | en pause (`--start` pour les démarrer) |
 | Dossiers | | `--recursive` parcourt les sous-dossiers |
 
-Les deux acceptent `--category`, `--save-path` et `--tag`.
+Les deux acceptent `--category`, `--tag` et `--save-path`, un chemin complet sur
+la machine de qBittorrent.
 
 ## ➕ Ajouter des magnets, des URL et des fichiers
 

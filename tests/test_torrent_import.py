@@ -940,6 +940,24 @@ def test_apply_import_splits_a_partly_refused_json_answer_by_identifier(
     assert [f.info_hash for f in result.failed] == [hashes[1]]
 
 
+def test_apply_import_knows_a_v2_torrent_by_its_identifier(
+    tmp_path: Path,
+) -> None:
+    for name in ("a", "b"):
+        info = {"name": name, "meta version": 2, "file tree": {}}
+        path = tmp_path / f"{name}.torrent"
+        path.write_bytes(bencode({"info": info}))
+    client = _FakeImportClient()
+    plan = plan_torrent_import(client, tmp_path)
+    first, second = (candidate.info_hash for candidate in plan.ready)
+    client._answers = [_answer(1, 1, 0, [first[:40]])]
+
+    result = apply_torrent_import(client, plan)
+
+    assert result.imported_hashes == (first,)
+    assert [f.info_hash for f in result.failed] == [second]
+
+
 def test_apply_import_does_not_guess_when_identifiers_do_not_match(
     tmp_path: Path,
 ) -> None:

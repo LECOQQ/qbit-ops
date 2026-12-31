@@ -143,6 +143,7 @@ from qbit_ops.cli.usage_errors import names_an_address
 from qbit_ops.cli.validation import (
     format_metavar,
     read_hash_list,
+    validate_added_with,
     validate_category_name,
     validate_format_support,
     validate_hash_option,
@@ -2847,7 +2848,9 @@ def import_torrents(
     ] = False,
     save_path: Annotated[
         str | None,
-        typer.Option("--save-path", help="Save path for imported torrents."),
+        typer.Option(
+            "--save-path", help="Absolute save path of the imported torrents."
+        ),
     ] = None,
     category: Annotated[
         str | None,
@@ -2894,6 +2897,7 @@ def import_torrents(
     `torrents list`.
     """
     validate_format_support("torrents_import", output_format)
+    category, validated_tags = validate_added_with(save_path, category, tags)
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
@@ -2922,7 +2926,7 @@ def import_torrents(
             plan,
             save_path=save_path,
             category=category,
-            tags=tags,
+            tags=validated_tags,
             paused=not start,
         )
         return result
@@ -2940,7 +2944,7 @@ def import_torrents(
             status=status,
             save_path=save_path,
             category=category,
-            tags=tags,
+            tags=validated_tags,
             paused=not start,
         ),
         confirmation_message=rendering.import_confirmation_message(plan),

@@ -16,6 +16,7 @@ from typing import BinaryIO, NoReturn
 import typer
 
 from qbit_core.errors import ErrorCategory, InvalidInputError, require_non_blank
+from qbit_core.features.torrent_import import is_absolute_path
 from qbit_core.features.torrents import (
     NO_RATE_LIMIT_MESSAGE,
     NO_TAG_NAME_MESSAGE,
@@ -26,6 +27,7 @@ from qbit_core.features.trackers import (
     describe_tracker_url,
     make_control_characters_visible,
     normalize_tracker_host,
+    sanitize_tracker_text,
 )
 from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import (
@@ -328,6 +330,51 @@ def validate_tag_names(values: list[str]) -> tuple[str, ...]:
     if not normalized:
         fail(NO_TAG_NAME_MESSAGE, ErrorCategory.INVALID_INPUT)
     return normalized
+
+
+def _refuse_links(
+    save_path: str | None, category: str | None, tags: list[str]
+) -> None:
+    """Refuse a link given to an option, unquoted: these values are printed
+    back, and a link can hold a passkey."""
+    values = {
+        "--save-path": [save_path or ""],
+        "--category": [category or ""],
+        # A comma separates tags for qBittorrent.
+        "--tag": [part for tag in tags for part in tag.split(",")],
+    }
+    for option, given in values.items():
+        for value in given:
+            if (
+                "://" in value
+                or value.strip().lower().startswith("magnet:")
+                or sanitize_tracker_text(value) != value.strip()
+            ):
+                fail(
+                    f"{option} must not be a link or hold a credential; "
+                    "'torrents add' takes a link as a source."
+                )
+
+
+def validate_added_with(
+    save_path: str | None, category: str | None, tags: list[str]
+) -> tuple[str | None, tuple[str, ...]]:
+    """Refuse what qBittorrent would not apply to an added torrent, before
+    any API call. Return the category and the tags to send.
+    """
+    _refuse_links(save_path, category, tags)
+    if category is not None:
+        category = validate_category_name(category)
+        # qBittorrent would drop such a name and add without a category.
+        if "\\" in category or not all(category.split("/")):
+            fail(
+                "--category must not hold a backslash, start or end with a "
+                "slash, or hold two slashes in a row."
+            )
+    # qBittorrent would put a relative path under its default folder.
+    if save_path is not None and not is_absolute_path(save_path):
+        fail("--save-path must be an absolute path on the qBittorrent server.")
+    return category, validate_tag_names(tags) if tags else ()
 
 
 def validate_rate_limits(

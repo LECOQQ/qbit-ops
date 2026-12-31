@@ -26,7 +26,11 @@ from qbit_core.features.trackers import (
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
-from qbit_core.shared.bencode import BencodeError, decode_torrent
+from qbit_core.shared.bencode import (
+    BencodeError,
+    DecodedTorrent,
+    decode_torrent,
+)
 
 __all__ = [
     "AddOutcome",
@@ -73,6 +77,7 @@ class TorrentImportCandidate:
     # The file's own bytes hold its announce URLs, so they stay out of `repr`.
     torrent_bytes: bytes = field(repr=False)
     info_hash: str
+    identities: frozenset[str]
     display_name: str | None
     # The size of its files, `None` when the .torrent does not say it.
     size: int | None = None
@@ -341,11 +346,32 @@ def _extract_display_name(root: dict[bytes, Any]) -> str | None:
     return name.decode("utf-8", errors="replace")
 
 
-def _fetch_existing_hashes(client: Any) -> set[str]:
-    return {
-        get_field_as_string(torrent, "hash").lower()
+def _identities(v1: str | None, v2: str | None) -> frozenset[str]:
+    """Every identifier qBittorrent may list a torrent under: v1, v2, and
+    v2 cut to the length of v1, its `hash` for a v2 or hybrid torrent."""
+    found = {v1} if v1 else set[str]()
+    if v2:
+        found |= {v2, v2[:40]}
+    return frozenset(found)
+
+
+def _identify(decoded: DecodedTorrent) -> tuple[str, frozenset[str]]:
+    """The hash that names a `.torrent`, then all its `_identities`."""
+    v2 = decoded.info_hash_v2
+    if v2 is not None and b"pieces" not in decoded.root[b"info"]:
+        return v2, _identities(None, v2)
+    return decoded.info_hash, _identities(decoded.info_hash, v2)
+
+
+def _fetch_identities(client: Any) -> set[str]:
+    """Every identifier of the torrents `client` already has."""
+    known = {
+        get_field_as_string(torrent, name).lower()
         for torrent in client.torrents_info()
+        for name in ("hash", "infohash_v1", "infohash_v2")
     }
+    known.discard("")
+    return known
 
 
 def plan_torrent_import(
@@ -412,14 +438,15 @@ def read_torrent_import(
                 ImportIssue(source_name=entry.name, message=str(error))
             )
             continue
-        info = decoded.root.get(b"info")
+        info_hash, identities = _identify(decoded)
         candidates.append(
             TorrentImportCandidate(
                 source_name=entry.name,
                 torrent_bytes=entry.data,
-                info_hash=decoded.info_hash,
+                info_hash=info_hash,
+                identities=identities,
                 display_name=_extract_display_name(decoded.root),
-                size=_content_size(info) if isinstance(info, dict) else None,
+                size=_content_size(decoded.root[b"info"]),
             )
         )
 
@@ -433,19 +460,19 @@ def classify_torrent_import(
 ) -> TorrentImportPlan:
     """The plan of what `read_torrent_import` found, against what `client`
     already has. No mutation."""
-    existing_hashes = _fetch_existing_hashes(client)
+    known = _fetch_identities(client)
 
     ready: list[TorrentImportCandidate] = []
     existing: list[str] = []
     duplicates: list[str] = []
     seen: set[str] = set()
     for candidate in read.candidates:
-        if candidate.info_hash in existing_hashes:
+        if candidate.identities & known:
             existing.append(candidate.info_hash)
-        elif candidate.info_hash in seen:
+        elif candidate.identities & seen:
             duplicates.append(candidate.info_hash)
         else:
-            seen.add(candidate.info_hash)
+            seen |= candidate.identities
             ready.append(candidate)
 
     return TorrentImportPlan(
@@ -475,9 +502,8 @@ def apply_torrent_import(
     aborts the remaining batches. `still_wanted` is asked before each
     call: on no, what is left fails as `NOT_SENT_MESSAGE`. A JSON answer
     (Web API 2.14+) is matched to the torrents by identifier; when its
-    counts do not say which torrents were refused (a v2 or hybrid torrent
-    is identified differently), those are failed as unconfirmed, never
-    imported.
+    counts do not say which torrents were refused, those are failed as
+    unconfirmed, never imported.
     "Ok." (older servers) means at least one torrent of the batch was
     added: a partial refusal cannot be seen there. Nothing is read back
     from the instance, since the add is asynchronous.
@@ -605,8 +631,8 @@ def _read_answer(
         return hashes, [], []
 
     added = {item.lower() for item in ids}
-    confirmed = [h for h in hashes if h in added]
-    rest = [c for c in batch if c.info_hash not in added]
+    confirmed = [c.info_hash for c in batch if c.identities & added]
+    rest = [c for c in batch if not c.identities & added]
     attributable = len(confirmed) == len(added) == success
     if attributable and waiting == 0 and len(rest) == failure:
         return confirmed, [], _refused(rest, "refused by qBittorrent")
@@ -709,15 +735,6 @@ def _shown_name(name: str | None) -> str | None:
     if _PERCENT_ESCAPE.search(name):
         return None
     return name if sanitize_tracker_text(name) == name.strip() else None
-
-
-def _identities(v1: str | None, v2: str | None) -> frozenset[str]:
-    """Every identifier qBittorrent may list a torrent under: v1, v2, and
-    v2 cut to the length of v1."""
-    found = {v1} if v1 else set[str]()
-    if v2:
-        found |= {v2, v2[:40]}
-    return frozenset(found)
 
 
 def _refuse_unprintable(value: str) -> None:
@@ -876,17 +893,15 @@ def _file_source(position: int, value: str) -> AddSource:
         decoded = decode_torrent(data)
     except ValueError:
         raise _BadSource("is not a valid .torrent file") from None
-    info = decoded.root[b"info"]
-    v2 = decoded.info_hash_v2
-    v1 = decoded.info_hash if v2 is None or b"pieces" in info else None
+    info_hash, identities = _identify(decoded)
     name = _extract_display_name(decoded.root)
     return AddSource(
         position=position,
         kind="file",
         name=_shown_name(name) or _shown_name(path.name),
-        info_hash=v1 or v2,
-        size=_content_size(info),
-        identities=_identities(v1, v2),
+        info_hash=info_hash,
+        size=_content_size(decoded.root[b"info"]),
+        identities=identities,
         torrent_bytes=data,
     )
 
@@ -989,11 +1004,7 @@ def plan_torrent_add(
     No mutation. At most three reads: the torrent list, the categories when
     one is asked, the preferences when no save path is given.
     """
-    known: set[str] = set()
-    for torrent in client.torrents_info():
-        for name in ("hash", "infohash_v1", "infohash_v2"):
-            known.add(get_field_as_string(torrent, name).lower())
-    known.discard("")
+    known = _fetch_identities(client)
     categories: Mapping[str, Any] = (
         client.torrents_categories() if category else {}
     )

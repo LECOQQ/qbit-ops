@@ -22,7 +22,8 @@ URL cannot be compared before qBittorrent downloads it.
 | Adds them | started (`--stopped` to stop) | paused (`--start` to start) |
 | Folders | | `--recursive` goes into subfolders |
 
-Both take `--category`, `--save-path` and `--tag`.
+Both take `--category`, `--tag` and `--save-path`, a whole path on the machine
+of qBittorrent.
 
 ## ➕ Add magnets, URLs and files
 
