@@ -34,6 +34,7 @@ from tests.canvas_library import (
     wait,
 )
 from tests.test_tui_canvas_history import _events, _moved
+from tests.test_tui_canvas_instances import _read_row
 
 pytestmark = pytest.mark.tui
 
@@ -1695,6 +1696,49 @@ def test_a_notice_stays_five_seconds(shell: Shell, say: str) -> None:
 
     wait(shell, 1)
     assert shell.stage.notice is None
+
+
+def _edges(shell: Shell) -> set[tuple[int, int]]:
+    """Where a window marks the line chosen, the list behind it apart."""
+    return {
+        (row, column)
+        for row, line in enumerate(screen(shell).split("\n"))
+        for column, glyph in enumerate(line)
+        if glyph == "▎" and column
+    }
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ("t",),
+        ("2", "s"),
+        ("2", "a"),
+        ("2", "a", "c"),
+        ("2", "a", "d", "down"),
+        ("4", "f"),
+        ("o",),
+    ],
+    ids=["theme", "sort", "menu", "sheet", "delete", "switches", "instances"],
+)
+def test_the_line_chosen_in_a_window_is_marked_without_its_colour(
+    keys: tuple[str, ...],
+) -> None:
+    client = library_client(categories={"films": {}, "books": {}})
+    rows = (_read_row("home", current=True), _read_row("attic"))
+    shell = shell_on(client, instances=lambda: rows)
+    controller = shell.stage.controller
+    controller.apply_space(controller.collect_space())
+    for key in keys:
+        screen(shell)
+        shell.press_key(key)
+        wait(shell, 1)
+    before = _edges(shell)
+
+    shell.press_key("down")
+
+    assert before
+    assert _edges(shell) not in (set(), before)
 
 
 @pytest.mark.parametrize("window", [StarWindow, BugWindow])

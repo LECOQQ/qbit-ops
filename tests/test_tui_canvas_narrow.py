@@ -995,10 +995,10 @@ def test_a_passkey_nobody_asks_for_is_written_in_off_ink(
     def inks() -> tuple[object, object]:
         frame = shell.draw(*size)
         for row, line in zip(frame.rows, frame.text().split("\n"), strict=True):
-            if "│  Passkey" in line:
+            if found := re.search("│[ ▎] Passkey", line):
                 value = line.find("not needed")
                 return (
-                    row[line.index("│  Passkey") + 3].ink,
+                    row[found.end() - 1].ink,
                     row[value].ink if value >= 0 else None,
                 )
         raise AssertionError("no passkey field")
@@ -1616,7 +1616,7 @@ def test_a_small_window_of_the_instances_keeps_each_row_apart() -> None:
     said = screen(_instances(("home", "attic"), size).shell, *size)
 
     rows = [line.split("│")[2].split() for line in said.split("\n")[4:8]]
-    assert rows[0] == "✓ All Together 2 of 2 answering 10".split()
+    assert rows[0] == "▎ ✓ All Together 2 of 2 answering 10".split()
     assert rows[1] == ["home", "127.0.0.1:1", "5"]
     assert rows[2] == ["attic", "127.0.0.1:1", "5"]
     # The entry stands in the box of the instances.

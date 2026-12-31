@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import random
 import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -441,6 +442,34 @@ def test_a_torrent_of_unknown_progress_says_so() -> None:
     assert set(seen[1:-2]) == {4}
     assert len({c.ink for c in rows[lost.tile.y][lost.tile.x + 1 :][:5]}) == 1
     assert "? On disk unknown" in screen(shell, 160, 45)
+
+
+def _marks(shell: Shell, number: int) -> str:
+    """What the first row of a block says, its dots left out."""
+    x, y, width, _ = _block_of(shell, number).tile
+    row = shell.draw(120, 36).rows[y][x : x + width]
+    return "".join(c.glyph for c in row if not "⠀" <= c.glyph <= "⣿")
+
+
+def test_a_block_that_needs_someone_says_so_without_its_colour() -> None:
+    shell = _space(_client())
+
+    assert _marks(shell, 1) == _marks(shell, 2) == ""
+    # What it holds on disk is not known either.
+    assert _marks(shell, 3) == "×?"
+    assert _marks(shell, 4) == "!"
+
+    shell.stage.state.selected_hashes = {f"{n:040x}" for n in (1, 3, 4)}
+    assert [_marks(shell, n) for n in (1, 3, 4)] == ["✓", "✓×?", "✓!"]
+
+
+def test_a_block_that_no_switch_lights_keeps_its_sign_to_itself() -> None:
+    client = _client()
+    client.torrents[2]["last_activity"] = int(time.time())
+    shell = _space(client, "f", "down", "space", "enter")
+
+    assert _page(shell).switched == (False, True)
+    assert _marks(shell, 3) == "?"
 
 
 def test_the_same_library_gives_the_same_image_in_any_order() -> None:

@@ -4,7 +4,7 @@ description: "La page Space de qbit-ops tui dessine chaque torrent à sa taille,
 lang: fr
 translation: tui/space/
 ---
-<!-- translates: docs/tui/space.md 09acabbaf22c -->
+<!-- translates: docs/tui/space.md e7c9048e41b7 -->
 
 # Space
 
@@ -17,7 +17,7 @@ Appuyez sur `4` dans `qbit-ops tui`.
 - Un onglet par dossier, avec sa taille. **Whole Disk** vient en premier.
 - Une case par torrent, grande comme sa taille. Les plus petits partagent une case.
 - La partie pleine d'une case est ce qui est déjà sur le disque.
-- La couleur donne l'état : en échec, perdu ou bloqué, en envoi, en réception, au repos ou arrêté. La ligne sous la carte additionne chacun.
+- La couleur donne l'état : en échec, perdu ou bloqué, en envoi, en réception, au repos ou arrêté. La ligne sous la carte additionne chacun. Une case qui demande votre attention porte aussi un signe : `×` pour en échec, `!` pour perdu ou bloqué.
 - En bas à gauche : le torrent sous le curseur, ce qu'il fait, sa taille, son ratio, ses seeds et son âge. Une fois les fichiers lus, s'il a un lien dur.
 - En bas à droite : la place libre maintenant, ce qu'une suppression libérerait et ce que vous auriez ensuite.
 
