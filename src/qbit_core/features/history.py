@@ -24,6 +24,7 @@ from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.features.trackers import (
     TrackerHealth,
     classify_raw_tracker_status,
+    shown_name,
     tracker_host_or_none,
 )
 from qbit_core.features.unregistered import are_unregistered
@@ -764,7 +765,7 @@ def _label(text: str) -> str:
     lowered = text.lower()
     if "://" in lowered or "%3a%2f%2f" in lowered or "passkey=" in lowered:
         return "(link)"
-    return text
+    return text if shown_name(text) == text else "(link)"
 
 
 def advance(

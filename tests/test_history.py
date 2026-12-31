@@ -355,6 +355,23 @@ def test_no_passkey_survives_the_reduction_of_a_listing() -> None:
     assert PASSKEY not in repr(reading)
 
 
+@pytest.mark.parametrize(
+    ("name", "kept"),
+    [
+        ("One api_key=a1b2c3d4e5", "(link)"),
+        (f"One tracker.example/{'0a1b2c3d' * 4}/announce", "(link)"),
+        ("Token: The Movie (2021) 1080p", "Token: The Movie (2021) 1080p"),
+    ],
+)
+def test_a_name_is_kept_unless_it_holds_an_announce_key(
+    name: str, kept: str
+) -> None:
+    torrents = _read(NOON, _torrent(name=name)).torrents
+
+    assert torrents is not None
+    assert [torrent.name for torrent in torrents] == [kept]
+
+
 def test_snapshots_already_built_give_the_same_reading() -> None:
     items = [_torrent(1, uploaded=5), _torrent(2, category="a")]
     snapshots = [build_torrent_snapshot(item) for item in items]
