@@ -161,7 +161,10 @@ class Query:
     @property
     def needs_trackers(self) -> bool:
         return any(
-            one.trackers or one.trackers_excluded or one.unregistered
+            one.trackers
+            or one.trackers_excluded
+            or one.unregistered
+            or not one.swarm_seeds.is_unset
             for alternatives in self.filters
             for one in alternatives
         )
@@ -172,13 +175,15 @@ class Query:
         *,
         has_host: Callable[[str], bool] | None,
         unregistered: bool,
+        seeds_counted: bool = False,
     ) -> bool:
         """`has_host` says whether an active tracker of the torrent is on a
         host, as the command judges it. `None` when its trackers were not
-        read: no criterion about them then holds."""
+        read: no criterion about them then holds. `seeds_counted` says that
+        one of them gave a count: without it, no bound on the seeds holds."""
         return all(
             any(
-                _holds(torrent, one, has_host, unregistered)
+                _holds(torrent, one, has_host, unregistered, seeds_counted)
                 for one in alternatives
             )
             for alternatives in self.filters
@@ -190,7 +195,10 @@ def _holds(
     wanted: TorrentFilter,
     has_host: Callable[[str], bool] | None,
     unregistered: bool,
+    seeds_counted: bool,
 ) -> bool:
+    if not wanted.swarm_seeds.is_unset and not seeds_counted:
+        return False
     if wanted.trackers or wanted.trackers_excluded or wanted.unregistered:
         if has_host is None:
             return False

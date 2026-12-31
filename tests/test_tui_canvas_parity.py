@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from itertools import product
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 import typer
 
+from qbit_core.features.torrents import select_torrents
 from qbit_core.features.trackers import normalize_tracker_host
 from qbit_core.shared.query import Query, parse_query, quoted
 from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
@@ -231,6 +233,52 @@ def test_the_table_lists_what_the_command_selects(
     wait(shell, 1)
 
     assert _listed(screen(shell)) == _selected(built)
+
+
+@pytest.mark.parametrize(
+    ("text", "options"),
+    [
+        ("seeds:<3", {"seeds_max": "3"}),
+        ("seeds:>1", {"seeds_min": "1"}),
+    ],
+)
+def test_a_bound_on_the_seeds_keeps_what_the_command_selects(
+    text: str, options: dict[str, Any]
+) -> None:
+    """The listing counts the seeds among the peers when no tracker did."""
+    # What is listed, then what the tracker counted.
+    seeds = {1: (0, 0), 2: (2, 2), 3: (40, 40), 4: (0, -1), 5: (2, -1)}
+    client = library_client(
+        torrents=[
+            torrent(number, num_complete=listed)
+            for number, (listed, _) in seeds.items()
+        ],
+        trackers_by_hash={
+            f"{number:040x}": [
+                {
+                    "url": "https://tracker.example/announce",
+                    "status": 4 if counted < 0 else 2,
+                    "num_seeds": counted,
+                }
+            ]
+            for number, (_, counted) in seeds.items()
+        },
+    )
+    built = _command(**options)
+    assert built is not None
+    selection, _ = select_torrents(client, built)
+    selected = {each.name for each in selection.matched}
+    assert selected and selected.isdisjoint({"example-4.iso", "example-5.iso"})
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    _keys(shell, "2", "/")
+
+    shell.paste(text)
+    wait(shell, 1)
+
+    listed = set(re.findall(r"example-\d\.iso", screen(shell)))
+    assert listed == selected
 
 
 def test_a_bound_typed_in_the_filters_window_is_the_option_s() -> None:

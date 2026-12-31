@@ -31,6 +31,7 @@ from qbit_core.features.trackers import (
 )
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_active_tracker_urls
+from qbit_core.shared.inspection import has_seed_report
 from qbit_core.shared.selection import TorrentFilter
 from qbit_ops.app_services import (
     classify_recoverable_qbit_failure,
@@ -109,9 +110,11 @@ class TrackerReading:
     #: Whether each tracker host answers. A `False` is kept only when every
     #: torrent was read: one left unread may have had a reply.
     answers: Mapping[str, bool]
-    #: Torrents whose every tracker fails, and those of which one works.
+    #: Torrents whose every tracker fails, those of which one works, and
+    #: those of which one counted the seeds.
     failing: frozenset[str] = frozenset()
     heard: frozenset[str] = frozenset()
+    counted: frozenset[str] = frozenset()
     #: The hosts each torrent announces to, those a screen may write.
     hosts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     #: The active announce addresses of each torrent read, for a filter to
@@ -148,7 +151,7 @@ def read_trackers(
         if each.every_tracker
     }
     active: dict[str, list[str]] = {}
-    failing, heard = set[str](), set[str]()
+    failing, heard, counted = set[str](), set[str](), set[str]()
     for item in reads.with_trackers():
         key, trackers = str(item["hash"]), item["trackers"]
         active[key] = get_active_tracker_urls(trackers)
@@ -158,6 +161,8 @@ def read_trackers(
             failing.add(key)
         if any(each["health"] == TrackerHealth.HEALTHY for each in endpoints):
             heard.add(key)
+        if has_seed_report(trackers):
+            counted.add(key)
     announced_to = {
         key: frozenset(map(tracker_host_or_none, urls))
         for key, urls in active.items()
@@ -168,6 +173,7 @@ def read_trackers(
         answers=answers,
         failing=frozenset(failing),
         heard=frozenset(heard),
+        counted=frozenset(counted),
         hosts={
             key: tuple(h for h in known if h in announced_to.get(key, ()))
             for key, known in complete.items()
