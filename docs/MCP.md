@@ -132,8 +132,10 @@ Nothing else: no delete, no tracker, category or location change.
   was made on.
 - `sent` means qBittorrent took the request, not that the change is confirmed.
   `unknown` means it failed after it may have been sent: it is not sent again.
-- A client that cannot ask gets `not_applied` and the `qbit-ops` command to run
-  yourself. That command selects again.
+- `not_applied` means nothing changed, and says why: you said no, or qBittorrent
+  refused the request.
+- A client that cannot ask gets `not_applied` too, with the `qbit-ops` command to
+  run yourself. That command selects again.
 - [`qbit-ops undo`](reference/undo.md) previews what it would put back. A change
   that cannot be recorded is applied anyway, and the answer warns you.
 

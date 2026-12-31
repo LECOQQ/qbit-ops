@@ -4,7 +4,7 @@ description: "Laissez un agent IA consulter votre bibliothèque qBittorrent, et 
 lang: fr
 translation: MCP/
 ---
-<!-- translates: docs/MCP.md b694be6b3500 -->
+<!-- translates: docs/MCP.md e629b334dc45 -->
 
 # MCP (expérimental)
 
@@ -141,8 +141,10 @@ d'emplacement.
 - `sent` veut dire que qBittorrent a accepté la demande, pas que le changement
   est confirmé. `unknown` veut dire qu'il a échoué alors que la demande était
   peut-être partie : elle n'est pas renvoyée.
-- Un client qui ne peut pas vous interroger reçoit `not_applied` et la commande
-  `qbit-ops` à lancer vous-même. Cette commande refait la sélection.
+- `not_applied` veut dire que rien n'a changé, et dit pourquoi : vous avez
+  répondu non, ou qBittorrent a refusé la demande.
+- Un client qui ne peut pas vous interroger reçoit aussi `not_applied`, avec la
+  commande `qbit-ops` à lancer vous-même. Cette commande refait la sélection.
 - [`qbit-ops undo`](reference/annuler.md) montre un aperçu de ce qu'il
   remettrait. Un changement qui ne peut pas être noté est appliqué quand même,
   et la réponse vous prévient.
