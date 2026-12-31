@@ -14,9 +14,12 @@ in-process check meaningless.
 from __future__ import annotations
 
 import importlib.metadata
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -148,6 +151,65 @@ def test_non_tui_command_invocation_never_imports_textual() -> None:
 
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout
+
+
+_START = """
+import atexit, sys
+
+stack = {"qbittorrentapi", "requests", "urllib3"}
+atexit.register(lambda: print(sorted(stack & sys.modules.keys())))
+from qbit_ops.cli.__main__ import main
+
+sys.argv = ["qbit-ops", *sys.argv[1:]]
+main()
+"""
+
+
+def _start(*args: str, **variables: str) -> list[str]:
+    """What a command prints, then what it loaded of the HTTP stack."""
+    result = subprocess.run(
+        [sys.executable, "-c", _START, *args],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **variables},
+    )
+    return result.stdout.splitlines()
+
+
+@pytest.mark.parametrize(
+    "args", ["--version", "--help", "torrents list --help"]
+)
+def test_what_only_prints_loads_no_http_stack(args: str) -> None:
+    *printed, loaded = _start(*args.split())
+
+    assert printed
+    assert loaded == "[]"
+
+
+@pytest.mark.parametrize(
+    ("typed", "offered"),
+    [
+        ("tor", "torrents"),
+        ("history rec", "record"),
+        ("torrents list --cat", "--category"),
+        ("torrents list --state do", "downloading"),
+    ],
+)
+def test_a_completion_loads_no_http_stack(typed: str, offered: str) -> None:
+    printed = _start(
+        _QBIT_OPS_COMPLETE="complete_bash",
+        COMP_WORDS=f"qbit-ops {typed}",
+        COMP_CWORD=str(len(typed.split())),
+    )
+
+    assert printed == [offered, "[]"]
+
+
+def test_a_command_that_connects_loads_the_http_stack() -> None:
+    """The witness of the two tests above."""
+    *_, loaded = _start("connection", "check")
+
+    assert loaded == "['qbittorrentapi', 'requests', 'urllib3']"
 
 
 def test_pyproject_console_script_matches_the_installed_entry_point() -> None:
