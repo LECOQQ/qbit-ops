@@ -179,6 +179,22 @@ def test_loading_the_settings_runs_nothing(tmp_path, command):
     assert ARGUMENT not in repr(loaded)
 
 
+def test_the_password_of_a_command_goes_through_the_proxy_of_the_file(
+    tmp_path, command, monkeypatch
+):
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("http_proxy", raising=False)
+    proxy = "http://proxy.invalid:3128"
+    lines = _login(QBIT_PASSWORD_COMMAND=command.line(), HTTP_PROXY=proxy)
+    _user_file(tmp_path, **lines)
+
+    loaded = with_password(load_qbit_config(apply_settings=False))
+
+    assert loaded.password == SECRET
+    assert loaded.network is not None
+    assert loaded.network["HTTP_PROXY"] == proxy
+
+
 def test_the_command_runs_once_whatever_the_number_of_connections(
     tmp_path, command, monkeypatch
 ):
