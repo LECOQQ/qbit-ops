@@ -36,6 +36,34 @@ async def test_the_rate_is_measured_on_every_page_whatever_the_refresh(
             await until(pilot, lambda n=wanted: history.measured >= n)
 
 
+async def test_a_measure_keeps_its_second_when_the_next_is_asked_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No timer: each measure is asked for here.
+    monkeypatch.setattr(canvas_app, "SAMPLE_SECONDS", 3600)
+    app = app_on(library_client(), refresh_interval=3600)
+    answers = [TransferRates(111, 222), TransferRates(333, 444)]
+    monkeypatch.setattr(
+        app.controller,
+        "collect_transfer_rates",
+        lambda still_wanted=None: answers.pop(0),
+    )
+    apply = app._apply_rates
+    held: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(app, "_apply_rates", lambda *got: held.append(got))
+    async with app.run_test(size=SIZE) as pilot:
+        history = app.controller.state.rate_history
+        app._sample(app.controller)
+        await until(pilot, lambda: len(held) == 1)
+        app._sample(app.controller)
+        await until(pilot, lambda: len(held) == 2)
+        for got in held:
+            apply(*got)
+
+        assert history.downloads == (111, 333)
+        assert history.uploads == (222, 444)
+
+
 async def test_a_late_measure_is_written_at_the_second_that_asked_for_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

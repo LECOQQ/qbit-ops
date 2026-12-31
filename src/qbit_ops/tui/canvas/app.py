@@ -61,6 +61,7 @@ from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
     HALTED_REFUSAL,
     ConnectionState,
+    TransferRates,
     TuiController,
     connection_policy,
 )
@@ -187,7 +188,6 @@ class CanvasApp(SafeTraceApp):
         self._keep_theme = keep_theme
         self._reads: dict[tuple[TuiController | None, str], Worker] = {}
         self._due: dict[tuple[TuiController, str], float] = {}
-        self._sample_ticks: dict[TuiController, int] = {}
         self._peers_owed: set[TuiController] = set()
         #: The torrents last sized up for a delete, the space reading seen
         #: then, and what of the listing the answer rests on.
@@ -973,15 +973,15 @@ class CanvasApp(SafeTraceApp):
 
     def _sample(self, controller: TuiController) -> None:
         tick = controller.open_rate_slot()
-        if self._start(
-            "rates",
-            partial(
-                controller.collect_transfer_rates,
-                lambda: controller.has_client() and not self._leaving,
-            ),
-            controller,
-        ):
-            self._sample_ticks[controller] = tick
+
+        def wanted() -> bool:
+            return controller.has_client() and not self._leaving
+
+        def read() -> tuple[int, TransferRates | None]:
+            # The answer names its second: the next one may have been asked.
+            return tick, controller.collect_transfer_rates(wanted)
+
+        self._start("rates", read, controller)
 
     def _apply_rates(
         self,
@@ -989,9 +989,10 @@ class CanvasApp(SafeTraceApp):
         result: Any,
         error: Exception | None,
     ) -> None:
-        tick = self._sample_ticks.pop(controller, None)
-        if error is None and result is not None and tick is not None:
-            controller.settle_rate_sample(tick, result)
+        if error is None:
+            tick, rates = result
+            if rates is not None:
+                controller.settle_rate_sample(tick, rates)
 
 
 def run_canvas(
