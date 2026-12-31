@@ -8,7 +8,7 @@ import ssl
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cache
 from http.client import responses
@@ -23,6 +23,7 @@ from requests.exceptions import (
     ChunkedEncodingError,
     ContentDecodingError,
     HTTPError,
+    ReadTimeout,
     Timeout,
 )
 from requests.models import PreparedRequest, Response
@@ -86,6 +87,7 @@ _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
+_PROBED_PATH = "/api/v2/"
 # What answered the login of the current thread: whether one is running,
 # whether the last answer is a page, whether it is a 401.
 _login_watch = threading.local()
@@ -273,7 +275,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
-    _send_the_probe_bare(client)
+    _watch_what_is_sent(client, guard)
     if send_while is not None:
         _hear_writes()
         client._request = _checked_at_each_write(client._request, gate.check)
@@ -290,16 +292,15 @@ def create_qbit_client(
     try:
         client.auth_log_in(**sign_in)
     except _LOGIN_ERRORS as error:
-        raise _connection_failure(
-            error, config, guard.probe_refusal
-        ) from _shown_cause(error)
+        raise _connection_failure(error, config, guard) from _shown_cause(error)
 
     return client
 
 
-def _send_the_probe_bare(client: Any) -> None:
+def _watch_what_is_sent(client: Any, guard: _RedirectGuard) -> None:
     """Send the library's `HEAD`, which tells HTTP from HTTPS, with no
-    `Authorization` header and no cookie, at every hop.
+    `Authorization` header and no cookie, at every hop; and every request to the
+    HTTPS address `guard` saw the server announce, once it did.
 
     Set on each session: this one, and those the library builds again.
     """
@@ -308,22 +309,48 @@ def _send_the_probe_bare(client: Any) -> None:
         return
     reset = client._trigger_session_initialization
 
-    def bare() -> None:
+    def watched() -> None:
         reset()
+        address = client._url
+        build = type(address).build_base_url
+
+        # The library keeps the scheme of the last probe, never the port.
+        def base_url(*args: Any, **kwargs: Any) -> str:
+            base = build(address, *args, **kwargs)
+            if guard.https_address is None:
+                return base
+            parts = urlsplit(base)
+            user, at, _ = parts.netloc.rpartition("@")
+            there = f"{user}{at}{guard.https_address}"
+            return parts._replace(scheme="https", netloc=there).geturl()
+
+        address.build_base_url = base_url
         session = client._session
         send = session.send
 
         # `requests` sends every hop through here, with its headers set.
-        def stripped(request: PreparedRequest, **kwargs: Any) -> Any:
-            if request.method == "HEAD":
-                request.headers.pop("Authorization", None)
-                request.headers.pop("Cookie", None)
-            return send(request, **kwargs)
+        def checked(request: PreparedRequest, **kwargs: Any) -> Any:
+            if request.method != "HEAD":
+                return send(request, **kwargs)
+            request.headers.pop("Authorization", None)
+            request.headers.pop("Cookie", None)
+            answer = send(request, **kwargs)
+            if (
+                kwargs.get("allow_redirects")
+                and answer.url.startswith("http:")
+                and guard.https_address is None
+            ):
+                # A server may send the API alone to HTTPS: ask there too.
+                api = request.copy()
+                api.url = f"{(request.url or '').rstrip('/')}{_PROBED_PATH}"
+                with suppress(RequestException):
+                    answer = send(api, **kwargs)
+            return answer
 
-        session.send = stripped
+        session.send = checked
 
-    client._trigger_session_initialization = bare
-    bare()
+    client._trigger_session_initialization = watched
+    watched()
 
 
 def _keep_the_session_cookie(client: Any) -> None:
@@ -596,9 +623,9 @@ def _check_api_key(
                 said = f"{said} {_HOST_CHECK}"
             raise QbitAuthenticationError(said) from None
         if not is_unreadable_answer(error):
-            raise _connection_failure(
-                error, config, guard.probe_refusal
-            ) from _shown_cause(error)
+            raise _connection_failure(error, config, guard) from _shown_cause(
+                error
+            )
         # A page: refused below, as any answer that is no version.
         version = ""
     found = _WEB_API_VERSION.fullmatch(str(version).strip())
@@ -625,13 +652,13 @@ class _InvalidAddress(QbitConnectionError):
 def _connection_failure(
     error: Exception,
     config: QbitConfig,
-    probe_refusal: _RedirectRefused | None = None,
+    guard: _RedirectGuard | None = None,
 ) -> Exception:
     """The exception that tells the caller why no answer came back, or the
     programming error that the library reported as a connection error.
 
-    When no answer came after a refused probe, the refusal is what is said:
-    it names the address to set.
+    When no answer came after a probe `guard` refused, the refusal is what is
+    said: it names the address to set.
     """
     if isinstance(error, _RedirectRefused):
         return QbitConnectionError(failure_text(error))
@@ -659,9 +686,14 @@ def _connection_failure(
         vars(answered)["unanswered"] = not is_error_answer(error)
         return answered
     if isinstance(error, qbittorrentapi.APIConnectionError):
-        if probe_refusal:
-            return QbitConnectionError(failure_text(probe_refusal))
-        lost = QbitConnectionError(_unreachable_text(error, raised, shown))
+        if guard and guard.probe_refusal:
+            return QbitConnectionError(failure_text(guard.probe_refusal))
+        moved = bool(guard and guard.https_address)
+        if config.host.lower().startswith("https://"):
+            moved = False
+        lost = QbitConnectionError(
+            _unreachable_text(error, raised, shown, moved_to_https=moved)
+        )
         vars(lost)["unanswered"] = not _certificate_refused(error)
         return lost
     return QbitConnectionError(
@@ -671,13 +703,22 @@ def _connection_failure(
 
 
 def _unreachable_text(
-    error: Exception, raised: BaseException, shown: str
+    error: Exception,
+    raised: BaseException,
+    shown: str,
+    *,
+    moved_to_https: bool = False,
 ) -> str:
     """Why no answer came from `shown`, in qbit-ops' words."""
-    if isinstance(raised, Timeout):
-        return f"No answer in time from qBittorrent at {shown}."
     if _certificate_refused(error):
         return f"The certificate of qBittorrent at {shown} was not accepted."
+    if moved_to_https and not isinstance(raised, ReadTimeout):
+        return (
+            f"Unable to connect to qBittorrent at {shown} over HTTPS, which "
+            f"that server uses. Set {HOST_VARIABLE} to its https:// address."
+        )
+    if isinstance(raised, Timeout):
+        return f"No answer in time from qBittorrent at {shown}."
     return f"Unable to connect to qBittorrent at {shown}."
 
 
@@ -830,21 +871,29 @@ class _RedirectGuard:
     """Refuse a redirect off the configured server before it is followed.
 
     The library's `HEAD`, which tells HTTP from HTTPS, is the exception: it
-    carries nothing (`_send_the_probe_bare`), and the library keeps only the
+    carries nothing (`_watch_what_is_sent`), and the library keeps only the
     scheme it ends on, for the configured server. So it is followed, but
     never off HTTPS. Its first refusal is kept, to be said if the connection
     fails. The requests after it are judged like any other.
+
+    Whatever the request, `https_address` keeps the first `host[:port]` where
+    the configured host is seen to use HTTPS, and no other host.
 
     One instance per client.
     """
 
     probe_refusal: _RedirectRefused | None = None
+    https_address: str | None = None
+    host: str | None = None
 
     def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
+        probe = getattr(response.request, "method", None) == "HEAD"
+        if self.https_address is None:
+            self._look_for_https(response)
         try:
             return _check_redirect(response)
         except _RedirectRefused as refusal:
-            if getattr(response.request, "method", None) != "HEAD":
+            if not probe:
                 raise
             self.probe_refusal = self.probe_refusal or refusal
             if (
@@ -854,6 +903,21 @@ class _RedirectGuard:
             ):
                 response.headers.pop("Location")
             return response
+
+    def _look_for_https(self, response: Any) -> None:
+        seen = [response.url]
+        if response.is_redirect:
+            with suppress(RequestException, ValueError):
+                seen.append(_next_request_url(response))
+        for url in seen:
+            to = _destination(url)
+            if to is None:
+                continue
+            # The first answer always comes from the configured host.
+            self.host = self.host or to[1]
+            if to[0] == "https" and to[1] == self.host:
+                self.https_address = urlsplit(url).netloc.split("@")[-1]
+                return
 
 
 def _leads_to_https(response: Any) -> bool:
@@ -962,7 +1026,10 @@ def _next_request_url(response: Any) -> str:
         redirects = session.resolve_redirects(
             detached, response.request, yield_requests=True
         )
-        return str(next(redirects).url)
+        following = next(redirects, None)
+        if following is None:  # an empty `Location`
+            raise ValueError("no address to follow")
+        return str(following.url)
     finally:
         session.close()
 
