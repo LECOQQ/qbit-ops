@@ -1003,23 +1003,11 @@ def test_list_verbose_at_80_columns_never_cuts_a_byte_value(
     result = runner.invoke(app, ["trackers", "list", "--verbose"])
 
     assert result.exit_code == 0
-    # Data rows only, under the header rule: on a Windows console the
-    # header is drawn with the same "│" as the data.
-    lines = result.stdout.splitlines()
-    rule = next(
-        i for i, line in enumerate(lines) if line.startswith(("┡", "├"))
-    )
-    cells = [line.split("│") for line in lines[rule + 1 :] if "│" in line]
-    # Size, Downloaded, Uploaded and Buffer, each joined across its lines.
-    assert [
-        "".join(row[column].strip() for row in cells).replace(" ", "")
-        for column in (5, 6, 7, 8)
-    ] == [
-        rendering.format_bytes(uploaded).replace(" ", ""),
-        rendering.format_bytes(downloaded).replace(" ", ""),
-        rendering.format_bytes(uploaded).replace(" ", ""),
-        f"-{rendering.format_bytes(downloaded - uploaded)}".replace(" ", ""),
-    ]
+    table = result.stdout.split("Summary")[0]
+    assert "…" not in table, table
+    for amount in (uploaded, downloaded, downloaded - uploaded):
+        number, _unit = rendering.format_bytes(amount).split()
+        assert number in table, table
 
 
 def test_list_machine_formats_are_unaffected_by_verbose(

@@ -702,10 +702,7 @@ def _use_is_literal(
         case ast.Call(func=ast.Attribute(attr=method)):
             return method in _WRITER_METHODS | {"append"}
         case ast.Call(func=ast.Name(id=function)) if parent.func is not node:
-            return function in _WRITER_NAMES | {
-                "enumerate",
-                "_keep_hashes_whole",
-            }
+            return function in _WRITER_NAMES | {"enumerate", "_fit"}
         case ast.Attribute(attr="add_row" | "add_column"):
             return True
         case ast.Attribute(attr="append"):

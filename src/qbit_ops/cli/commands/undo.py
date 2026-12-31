@@ -284,7 +284,6 @@ def _print_untouched(plan: UndoPlan) -> None:
             "Left unchanged",
             ["Name", "Hash", "Info"],
             rows,
-            readable_name=True,
         )
 
 
@@ -314,7 +313,6 @@ def _print_restores(
                 [row["name"], row["hash"], row["changes"]]
                 for row in _restores(plan)
             ],
-            readable_name=True,
         )
     if not applied and plan.changes:
         command = _undo_command(f"{entry.id} --no-dry-run")

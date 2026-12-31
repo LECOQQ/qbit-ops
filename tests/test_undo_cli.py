@@ -1251,6 +1251,28 @@ def test_the_list_says_what_was_undone(
     assert "torrents pause" in table
 
 
+def test_the_list_cuts_no_time_nor_id_in_80_columns(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    journal: Path,
+) -> None:
+    configure_qbit_backend(client=library())
+    run(runner, "torrents", "category", "set", "new", "--all", *APPLY)
+    run(runner, "torrents", "delete", "--hash", "a", *APPLY)
+    changes = json.loads(
+        run(runner, "undo", "--list", "--format", "json").stdout
+    )["changes"]
+    monkeypatch.setattr(rendering.console, "width", 80)
+
+    table = run(runner, "undo", "--list").stdout
+
+    for change in changes:
+        assert change["id"] in table, table
+        assert change["at"] in table, table
+    assert "torrents category set" in table, table
+
+
 def test_an_undo_that_fails_halfway_can_be_run_again(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,
