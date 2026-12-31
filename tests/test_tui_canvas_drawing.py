@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 from math import hypot
 
 import pytest
+from textual.geometry import Size
 
 from qbit_ops.tui.canvas import figures
 from qbit_ops.tui.canvas import frame as canvas_frame
@@ -16,8 +18,11 @@ from qbit_ops.tui.canvas.frame import (
     clipped,
     width_of,
 )
+from qbit_ops.tui.canvas.pages.welcome import WelcomePage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
+from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import MOVING
 from qbit_ops.tui.canvas.strokes import bar, wave
 from qbit_ops.tui.canvas.window import Window
 from tests.canvas_library import library_client, shell_on, torrent, wait
@@ -444,3 +449,68 @@ def test_the_detail_panel_is_framed_like_a_window() -> None:
     corner = next(c for c in reversed(frame.rows[3]) if c.glyph == "╭")
 
     assert corner.ink == frame.palette.border
+
+
+# -- when an image is drawn ----------------------------------------------------
+
+
+def _images(
+    monkeypatch: pytest.MonkeyPatch, shell: Shell, seconds: float
+) -> list[tuple[float, Frame]]:
+    """What the timer draws in so many seconds, and when. A timer is never
+    exact: one turn in two comes a little late."""
+    start = now = shell.stage.now
+    canvas = CanvasScreen(shell, lambda: now)
+    images: list[tuple[float, Frame]] = []
+    draw = shell.draw
+
+    def noted(width: int, height: int) -> Frame:
+        images.append((now - start, draw(width, height)))
+        return images[-1][1]
+
+    monkeypatch.setattr(CanvasScreen, "size", Size(120, 36))
+    monkeypatch.setattr(canvas, "refresh", lambda *regions: None)
+    monkeypatch.setattr(shell, "draw", noted)
+    for turn in range(round(seconds / MOVING)):
+        now = start + turn * MOVING + turn % 2 * 0.004
+        canvas.tick()
+    return images
+
+
+@pytest.mark.parametrize("turns", [1, 2])
+def test_what_moves_is_drawn_at_each_turn_of_its_pace(
+    monkeypatch: pytest.MonkeyPatch, turns: int
+) -> None:
+    shell = shell_on(library_client())
+    monkeypatch.setattr(shell, "pace", lambda: turns * MOVING)
+
+    assert len(_images(monkeypatch, shell, 1.0)) == 20 / turns
+
+
+def test_what_waits_for_a_change_is_drawn_once_it_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shell = shell_on(library_client())
+    monkeypatch.setattr(shell, "pace", lambda: 0.51)
+
+    drawn = [at for at, _ in _images(monkeypatch, shell, 1.5)]
+
+    assert drawn == pytest.approx([0.0, 0.554, 1.1], abs=0.001)
+
+
+@pytest.mark.parametrize("welcome", [False, True])
+def test_the_globe_at_rest_is_drawn_as_it_drifts_and_no_more(
+    monkeypatch: pytest.MonkeyPatch, welcome: bool
+) -> None:
+    shell = shell_on(
+        library_client(download_speed=0, upload_speed=0, torrents=[torrent(5)])
+    )
+    if welcome:
+        shell.welcome = WelcomePage(shell.stage)
+    wait(shell, 20)
+
+    images = [frame.rows for _, frame in _images(monkeypatch, shell, 20)]
+
+    changed = sum(was != now for was, now in pairwise(images))
+    assert 80 < len(images) <= 200
+    assert changed > 0.8 * len(images)
