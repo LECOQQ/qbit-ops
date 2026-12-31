@@ -278,9 +278,8 @@ def register(app: typer.Typer) -> None:
             typer.Option(
                 "--format",
                 help=(
-                    "Output format. bar, waybar and xbar print one short "
-                    "status for a bar and exit 0 whatever the health, "
-                    "offline included."
+                    "Output format; bar, waybar and xbar write one line for a "
+                    "status bar and always exit 0."
                 ),
             ),
         ] = StatusFormat.table,
@@ -288,31 +287,29 @@ def register(app: typer.Typer) -> None:
             bool,
             typer.Option(
                 "--quiet",
-                help=(
-                    "Suppress normal output; only the exit code reflects "
-                    "health."
-                ),
+                help="Show nothing: the exit code tells the health.",
             ),
         ] = False,
         watch: Annotated[
             bool,
             typer.Option(
                 "--watch",
-                help="Repeatedly refresh the snapshot until interrupted.",
+                help="Refresh until you stop it.",
             ),
         ] = False,
         interval: Annotated[
             float | None,
             typer.Option(
                 "--interval",
+                metavar="SECONDS",
                 help=(
-                    "Seconds between refreshes with --watch "
+                    "Seconds between two refreshes with --watch "
                     f"(default: {DEFAULT_STATUS_WATCH_INTERVAL_SECONDS:g})."
                 ),
             ),
         ] = None,
     ) -> None:
-        """Show a bounded operational snapshot of the qBittorrent instance."""
+        """Show how qBittorrent is doing: health, torrents, speeds, space."""
         if selected_instances() and (watch or output_format in _BAR_FORMATS):
             error_boundary.fail_status_usage(
                 "--watch and the bar formats read one instance: give "

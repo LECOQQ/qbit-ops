@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, Any, NoReturn, get_args
 
 import typer
 
@@ -63,7 +63,14 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
+from qbit_ops.cli.help_text import (
+    OUTPUT,
+    WHICH_TORRENTS,
+    ShortHelpGroup,
+    one_of,
+    start_with,
+    with_examples,
+)
 from qbit_ops.cli.rendering import ListFormat, OutputFormat
 from qbit_ops.cli.selector_options import (
     ActiveOption,
@@ -117,7 +124,6 @@ from qbit_ops.cli.selector_options import (
     SizeMinOption,
     StalledOption,
     StartAllOption,
-    StartCompletedOption,
     StartHashOption,
     StateOption,
     StatsAllOption,
@@ -138,6 +144,7 @@ from qbit_ops.cli.selector_options import (
     UploadLimitOption,
     VerboseOption,
     WastedMinOption,
+    YesOption,
     build_filter_from_options,
 )
 from qbit_ops.cli.usage_errors import names_an_address
@@ -156,7 +163,15 @@ from qbit_ops.cli.validation import (
 from qbit_ops.cli.wording import cli_message
 from qbit_ops.config import selected_instances
 
-_TABLE_JSON = format_metavar("torrents_pause")
+_ChangeFormatOption = Annotated[
+    OutputFormat,
+    typer.Option(
+        "--format",
+        metavar=format_metavar("torrents_pause"),
+        rich_help_panel=OUTPUT,
+        help="Output format.",
+    ),
+]
 
 torrents_app = typer.Typer(
     help="Inspect torrents; change their run state, category, tags and "
@@ -659,18 +674,19 @@ def list_qbit_torrents(
     limit: Annotated[
         int,
         typer.Option(
-            "--limit", help="Maximum number of results. Use 0 for no limit."
+            "--limit",
+            metavar="N",
+            rich_help_panel=OUTPUT,
+            help="Show at most this many; 0 for all.",
         ),
     ] = 0,
     sort: Annotated[
         str | None,
         typer.Option(
             "--sort",
-            help=(
-                "Sort rendered rows by this field, applied before "
-                "--limit. Refused with a machine --format -- sort at "
-                "the caller there instead."
-            ),
+            metavar="FIELD",
+            rich_help_panel=OUTPUT,
+            help=f"Sort the table by {one_of(TorrentSortField)}.",
             autocompletion=complete_choices(
                 field.value for field in TorrentSortField
             ),
@@ -678,35 +694,29 @@ def list_qbit_torrents(
     ] = None,
     desc: Annotated[
         bool,
-        typer.Option("--desc", help="Reverse --sort's direction."),
+        typer.Option(
+            "--desc",
+            rich_help_panel=OUTPUT,
+            help="Reverse the order of --sort.",
+        ),
     ] = False,
     output_format: Annotated[
         ListFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help=(
-                "Output format. `lines` prints one torrent per line, hash "
-                "first, for a picker to pipe into --hashes-from."
+                "Output format; lines writes one torrent per line, for "
+                "--hashes-from."
             ),
         ),
     ] = ListFormat.table,
 ) -> None:
-    """List torrents, optionally restricted by one or more filters.
+    """List torrents: all of them, or those the filters keep.
 
-    Different filter types combine with AND; repeated `--category`/
-    `--state` values combine with OR. No filter means every torrent. See
-    docs/FILTERS.md for the full vocabulary and combination rules.
-
-    `--limit` caps the rows rendered, `0` meaning no limit -- the same
-    vocabulary `torrents search` uses. It never changes what is
-    selected: `summary.matched` still counts every match, alongside
-    `returned` and `truncated`. `--sort` is applied before `--limit`,
-    so `--sort size --desc --limit 20` renders the twenty largest
-    matches, not twenty arbitrary ones truncated afterwards. Without
-    `--sort`, rows are ordered by name.
-
-    `--sort freed` orders by the space a delete with data of each torrent
-    alone would free, and adds that column. Hardlinks are not detected.
+    `--sort` comes before `--limit`: `--sort size --desc --limit 20` shows the
+    20 largest. `--sort freed` adds the space that deleting each torrent alone,
+    with its files, would free; it does not see hardlinks.
     """
     validate_format_support("torrents_list", output_format)
     resolved_sort = validate_sort_option(
@@ -898,19 +908,16 @@ def show_torrent_stats(
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Report volume, transfer and time aggregates over a torrent selection.
+    """Add up what your torrents hold, sent and received.
 
-    Read-only, and accepts every filter `torrents list` does, with the
-    same semantics. Without any selector -- no filter, no `--hash`, no
-    `--all` -- the report also carries qBittorrent's own all-time
-    counters, which include torrents since deleted and cannot be
-    filtered. Any selector drops that block rather than inviting a
-    comparison between a filtered total and a global one. An empty
-    selection is an answer, not an error: it exits 0.
+    With no filter, `--hash` or `--all`, the report also shows qBittorrent's
+    all-time totals, which count torrents deleted since. A selection that
+    matches nothing still exits 0.
     """
     validate_format_support("torrents_stats", output_format)
     request = _build_selection_request(
@@ -1093,10 +1100,9 @@ def inspect_qbit_torrent(
         list[str] | None,
         typer.Option(
             "--hash",
-            help=(
-                "Full infohash or unique leading prefix to inspect "
-                "(case-insensitive)."
-            ),
+            metavar="HASH",
+            rich_help_panel=WHICH_TORRENTS,
+            help="This torrent, by its hash or the start of it.",
         ),
     ] = None,
     category: CategoryOption = [],  # noqa: B006
@@ -1147,18 +1153,15 @@ def inspect_qbit_torrent(
             "--format",
             help="Output format.",
             metavar=format_metavar("torrents_inspect"),
+            rich_help_panel=OUTPUT,
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Inspect torrents by hash or by filter.
+    """Show one torrent in detail, or all those the filters keep.
 
-    Exactly one selector: `--hash` for one torrent, or any combination
-    of filters for every matching torrent. Filtered mode reports the
-    same per-torrent detail as `--hash`: never a full announce URL; the
-    table writes `<key>` for a part of a tracker host that looks like a
-    key. To *find* a torrent by name first, use `torrents search` --
-    read-only and ranked, but a cul-de-sac: it never doubles as a
-    selector here or anywhere else.
+    Give `--hash` or filters, not both. To find a torrent by its name, use
+    `torrents search`. Announce URLs are never shown, and the table writes
+    `<key>` for a part of a tracker host that looks like a key.
     """
     validate_format_support("torrents_inspect", output_format)
     wanted_hash = one_hash_option(torrent_hash)
@@ -1295,9 +1298,8 @@ def search_qbit_torrents(
         str,
         typer.Argument(
             help=(
-                "Free-text query. Tolerant of case, accents, punctuation, "
-                "word order and (in --mode fuzzy) typos. Never a mutation "
-                "selector -- see `torrents pause --hash` and friends."
+                "Words of the name, in any order; case and accents do not "
+                "matter."
             )
         ),
     ],
@@ -1305,17 +1307,20 @@ def search_qbit_torrents(
         SearchMode,
         typer.Option(
             "--mode",
+            metavar="MODE",
             help=(
-                "Ladder ceiling: exact, contains, tokens, or fuzzy "
-                "(default -- adds typo tolerance). Raising the mode only "
-                "ever adds results, never reorders or drops one."
+                "How loose a match can be: "
+                f"{one_of(get_args(SearchMode))}, which forgives typos."
             ),
         ),
     ] = "fuzzy",
     limit: Annotated[
         int,
         typer.Option(
-            "--limit", help="Maximum number of results. Use 0 for no limit."
+            "--limit",
+            metavar="N",
+            rich_help_panel=OUTPUT,
+            help="Show at most this many; 0 for all.",
         ),
     ] = 20,
     category: CategoryOption = [],  # noqa: B006
@@ -1365,6 +1370,7 @@ def search_qbit_torrents(
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
         ),
     ] = OutputFormat.table,
@@ -1372,24 +1378,17 @@ def search_qbit_torrents(
         bool,
         typer.Option(
             "--verbose",
-            help=(
-                "Show each fuzzy match's similarity score. Table only -- "
-                "never part of json/jsonl/csv, which never carry a "
-                "numeric score."
-            ),
+            rich_help_panel=OUTPUT,
+            help="Show how close each fuzzy match is, in the table.",
         ),
     ] = False,
 ) -> None:
-    """Search torrents by name, ranked -- read-only, never a selector.
+    """Find torrents by name, the best matches first.
 
-    A filter narrows the corpus searched; it never widens it. The tracker
-    filters (`--tracker`, `--exclude-tracker`, `--tracker-health`,
-    `--unregistered`) are refused before any qBittorrent call -- use
-    `torrents list` for those criteria instead.
-    Costs exactly one `torrents_info()` regardless of corpus size. To
-    act on a result, copy its hash and pass it to the mutating command
-    you want (`torrents pause --hash ...`); `search` never produces a
-    selector itself.
+    A search only shows: to act on a result, copy its hash, as in `torrents
+    pause --hash HASH`. The filters that read trackers are refused: --tracker,
+    --exclude-tracker, --tracker-health, --unregistered, --seeds-min and
+    --seeds-max.
     """
     validate_format_support("torrents_search", output_format)
     try:
@@ -1553,10 +1552,7 @@ def pause(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
     """Pause torrents matching a hash, one or more filters, or all."""
@@ -1677,10 +1673,7 @@ def resume(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
     """Resume stopped or errored torrents matching a hash, filters, or all."""
@@ -1757,7 +1750,7 @@ def start(
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
     state: StateOption = [],  # noqa: B006
     tracker: TrackerOption = [],  # noqa: B006
-    completed: StartCompletedOption = False,
+    completed: CompletedOption = False,
     incomplete: IncompleteOption = False,
     active: ActiveOption = False,
     inactive: InactiveOption = False,
@@ -1801,10 +1794,7 @@ def start(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
     """Start stopped or errored torrents matching a hash, filters, or all."""
@@ -1925,10 +1915,7 @@ def reannounce(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
     """Reannounce torrents matching a hash, one or more filters, or all."""
@@ -2053,10 +2040,8 @@ def delete(
         typer.Option(
             "--with-data",
             help=(
-                "Also delete the torrent's downloaded files. Without "
-                "this, only the torrent is removed from qBittorrent; "
-                "its data stays on disk. Files a torrent outside the "
-                "selection uses, or may use, are kept."
+                "Also delete the downloaded files, except those another "
+                "torrent uses or may use."
             ),
         ),
     ] = False,
@@ -2065,30 +2050,20 @@ def delete(
         typer.Option(
             "--delete-shared-files",
             help=(
-                "With --with-data, also delete the files that torrents "
-                "outside the selection use or may use. They lose them."
+                "With --with-data, also delete the files another torrent "
+                "uses or may use: it loses them."
             ),
         ),
     ] = False,
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option("--yes", help="Skip confirmation for real execution."),
-    ] = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    assume_yes: YesOption = False,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Permanently delete torrents matching a hash, one or more filters, or all.
+    """Delete torrents matching a hash, one or more filters, or all.
 
-    Irreversible. Never skipped as a no-op: every matched torrent is
-    always a change, unlike pause/resume/start. `--with-data` also
-    deletes the downloaded files -- omitted, the torrent is only
-    removed from qBittorrent and its data stays on disk. Files a torrent
-    outside the selection uses, or may use, are kept unless
-    `--delete-shared-files`.
+    This cannot be undone. The downloaded files stay on the disk unless
+    `--with-data`.
     """
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_DELETE,
@@ -2165,13 +2140,13 @@ def delete(
 def category_set(
     category_name: Annotated[
         str,
-        typer.Argument(help="Category name to assign to matched torrents."),
+        typer.Argument(help="The category to assign."),
     ],
     create: Annotated[
         bool,
         typer.Option(
             "--create",
-            help="Create the category first if it does not already exist.",
+            help="Create the category if it does not exist.",
         ),
     ] = False,
     torrent_hash: CategorySetHashOption = None,
@@ -2222,17 +2197,12 @@ def category_set(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Assign a category to torrents matching a hash, one or more filters,
-    or all.
+    """Assign a category to torrents matching a hash, filters, or all.
 
-    The category must already exist -- refused before any mutation, in
-    dry-run exactly as in real execution -- unless `--create` is given.
+    The category must already exist, in a preview too, unless `--create`.
     """
     validated_category = validate_category_name(category_name)
     _run_bulk_torrent_action(
@@ -2355,14 +2325,10 @@ def category_clear(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Clear the category from torrents matching a hash, one or more
-    filters, or all."""
+    """Clear the category of torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_CATEGORY_CLEAR,
         action="category_clear",
@@ -2435,7 +2401,7 @@ def category_clear(
 def tag_add(
     tag_names: Annotated[
         list[str],
-        typer.Argument(help="Tag name(s) to add to matched torrents."),
+        typer.Argument(help="The tags to add."),
     ],
     torrent_hash: TagAddHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -2485,18 +2451,12 @@ def tag_add(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Add one or more tags to torrents matching a hash, one or more
-    filters, or all.
+    """Add tags to torrents matching a hash, filters, or all.
 
-    Unlike `category set`, a tag is created implicitly by being applied
-    -- qBittorrent's own behavior -- so there is no `--create` flag and
-    no existence check.
+    A tag that does not exist is created.
     """
     validated_tags = validate_tag_names(tag_names)
     _run_bulk_torrent_action(
@@ -2572,7 +2532,7 @@ def tag_add(
 def tag_remove(
     tag_names: Annotated[
         list[str],
-        typer.Argument(help="Tag name(s) to remove from matched torrents."),
+        typer.Argument(help="The tags to remove."),
     ],
     torrent_hash: TagRemoveHashOption = None,
     category: CategoryOption = [],  # noqa: B006 - Typer requires a literal default to detect list options
@@ -2622,19 +2582,12 @@ def tag_remove(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Remove one or more tags from torrents matching a hash, one or more
-    filters, or all.
+    """Remove tags from torrents matching a hash, filters, or all.
 
-    A torrent not carrying a given tag is left alone; if none of the
-    matched torrents carry any of the listed tags, the result is
-    `NO_CHANGES`, not `NO_MATCH` -- the selection matched, there was
-    just nothing to change.
+    A torrent without the tag is left alone.
     """
     validated_tags = validate_tag_names(tag_names)
     _run_bulk_torrent_action(
@@ -2757,23 +2710,13 @@ def throttle(
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
     assume_yes: ListConfirmOption = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
     verbose: VerboseOption = False,
 ) -> None:
-    """Set per-torrent rate limits on torrents matching a hash, one or
-    more filters, or all.
+    """Limit the speed of torrents matching a hash, filters, or all.
 
-    `--down`/`--up` take a size with a unit (`500KB`, `1MiB/s`) or
-    `unlimited` to remove the limit. A bare number is refused: `500`
-    would be 500 bytes per second. Each direction is independent --
-    leaving one out leaves that limit untouched.
-
-    Nothing is remembered: `--down unlimited` removes a limit, it does
-    not restore a previous one, so a torrent's own limit is lost if a
-    library-wide throttle covers it.
+    A direction left out keeps its limit. The new limit replaces the torrent's
+    own: `--down unlimited` does not bring an earlier one back, `undo` does.
     """
     download_limit, upload_limit = validate_rate_limits(down, up)
     _run_bulk_torrent_action(
@@ -2852,59 +2795,52 @@ def import_torrents(
         typer.Argument(help="A .torrent file, a directory, or a .zip archive."),
     ],
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option("--yes", help="Skip confirmation for real execution."),
-    ] = False,
+    assume_yes: YesOption = False,
     save_path: Annotated[
         str | None,
         typer.Option(
-            "--save-path", help="Absolute save path of the imported torrents."
+            "--save-path",
+            metavar="PATH",
+            help="Absolute folder to save them in.",
         ),
     ] = None,
     category: Annotated[
         str | None,
-        typer.Option(
-            "--category", help="Category to assign to imported torrents."
-        ),
+        typer.Option("--category", metavar="NAME", help="Category to assign."),
     ] = None,
     tags: Annotated[
         list[str],
-        typer.Option("--tag", help="Tag to assign (repeatable)."),
+        typer.Option(
+            "--tag", metavar="TAG", help="Tag to assign; repeat it for several."
+        ),
     ] = [],  # noqa: B006
     start: Annotated[
         bool,
         typer.Option(
             "--start",
-            help="Start torrents immediately instead of adding them paused.",
+            help="Start them at once, instead of adding them paused.",
         ),
     ] = False,
     recursive: Annotated[
         bool,
         typer.Option(
             "--recursive",
-            help="Recurse into subdirectories when SOURCE is a directory.",
+            help="Look in subdirectories too.",
         ),
     ] = False,
     skip_existing: Annotated[
         bool,
         typer.Option(
             "--skip-existing",
-            help="Silence the already-present notice.",
+            help="Say nothing of the torrents already there.",
         ),
     ] = False,
-    output_format: Annotated[
-        OutputFormat,
-        typer.Option("--format", help="Output format.", metavar=_TABLE_JSON),
-    ] = OutputFormat.table,
+    output_format: _ChangeFormatOption = OutputFormat.table,
 ) -> None:
     """Import .torrent files from a file, directory, or .zip archive.
 
-    Torrents already present in qBittorrent are never re-sent, whether
-    or not `--skip-existing` is given -- the flag only silences the
-    notice about them. Added paused unless `--start` is given. A failed or
-    refused torrent may still have reached qBittorrent: check
-    `torrents list`.
+    A torrent qBittorrent already has is not sent again. A failed or refused
+    torrent may still have reached it: check `torrents list`.
     """
     validate_format_support("torrents_import", output_format)
     category, validated_tags = validate_added_with(save_path, category, tags)

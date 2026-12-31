@@ -17,7 +17,6 @@ from qbit_ops.cli.commands._shared import (
     keep_history_remedy,
     unusable_history,
 )
-from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import OutputFormat
@@ -25,15 +24,13 @@ from qbit_ops.cli.selector_options import (
     CategoryOption,
     ExcludeCategoryOption,
     ExcludeTagOption,
+    ExcludeTrackerOption,
     TagAllOption,
     TagOption,
     TrackerOption,
     build_filter_from_options,
 )
-from qbit_ops.cli.validation import (
-    check_tracker_hosts,
-    validate_format_support,
-)
+from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import (
     ConfigError,
     describe_config_error,
@@ -52,20 +49,6 @@ from qbit_ops.tui_preferences import (
     misread_history_choices,
     tui_preferences_path,
 )
-
-# Its own wording: the report looks up no tracker.
-_ExcludeTracker = Annotated[
-    list[str],
-    typer.Option(
-        "--exclude-tracker",
-        help=(
-            "Skip torrents announcing to a tracker, matched by host[:port] "
-            "(repeatable)."
-        ),
-        autocompletion=complete_live_choices("tracker_hosts"),
-        callback=check_tracker_hosts,
-    ),
-]
 
 
 def _today() -> date:
@@ -131,7 +114,7 @@ def register(app: typer.Typer) -> None:
         tag_all: TagAllOption = [],  # noqa: B006
         exclude_tag: ExcludeTagOption = [],  # noqa: B006
         tracker: TrackerOption = [],  # noqa: B006
-        exclude_tracker: _ExcludeTracker = [],  # noqa: B006
+        exclude_tracker: ExcludeTrackerOption = [],  # noqa: B006
         output_format: Annotated[
             OutputFormat,
             typer.Option("--format", help="Output format."),

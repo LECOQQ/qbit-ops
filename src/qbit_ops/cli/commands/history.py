@@ -29,7 +29,7 @@ from qbit_ops.cli.help_text import (
     with_examples,
 )
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.selector_options import DryRunOption
+from qbit_ops.cli.selector_options import DryRunOption, YesOption
 from qbit_ops.cli.wording import CONFIRM_REMEDY
 from qbit_ops.command_lines import instance_words
 from qbit_ops.config import (
@@ -89,10 +89,6 @@ _EveryOption = Annotated[
         help=f"Minutes between two readings: {_CHOICES}.",
     ),
 ]
-_YesOption = Annotated[
-    bool,
-    typer.Option("--yes", help="Skip confirmation for real execution."),
-]
 
 
 @history_app.command(
@@ -136,7 +132,7 @@ def record() -> None:
 def schedule(
     every: _EveryOption = DEFAULT_EVERY,
     dry_run: DryRunOption = True,
-    assume_yes: _YesOption = False,
+    assume_yes: YesOption = False,
 ) -> None:
     """Have cron record the history, with the TUI closed too.
 
@@ -181,7 +177,7 @@ def schedule(
 )
 @error_boundary.catch_internal_errors
 def unschedule(
-    dry_run: DryRunOption = True, assume_yes: _YesOption = False
+    dry_run: DryRunOption = True, assume_yes: YesOption = False
 ) -> None:
     """Take the line of `history schedule` out of your crontab.
 

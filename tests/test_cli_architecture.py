@@ -433,11 +433,6 @@ _EXACT_WRITES = {
         "typer.echo(_project_identity())",
     ): "the name and version qbit-ops ships",
     (
-        "help_text.py",
-        "_help_then_epilog",
-        "formatter.write(f'\\n{epilog}\\n')",
-    ): "the examples qbit-ops ships: `write_text` would cut a command",
-    (
         "rendering.py",
         "print_csv_rows",
         "typer.echo(buffer.getvalue(), nl=False, color=True)",

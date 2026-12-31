@@ -30,8 +30,18 @@ from qbit_ops.cli.commands._shared import (
 )
 from qbit_ops.cli.commands.trackers import TrackerMatchModeOption
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
+from qbit_ops.cli.help_text import (
+    OUTPUT,
+    ShortHelpGroup,
+    start_with,
+    with_examples,
+)
 from qbit_ops.cli.rendering import OutputFormat
+from qbit_ops.cli.selector_options import (
+    DryRunOption,
+    VerboseOption,
+    YesOption,
+)
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 
 backup_app = typer.Typer(
@@ -60,10 +70,7 @@ def export_backup(
         OutputFormat | None,
         typer.Option(
             "--format",
-            help=(
-                "Output format (table by default; json with --output, "
-                "where only json and jsonl apply)."
-            ),
+            help="Output format; --output writes json (the default) or jsonl.",
             metavar=format_metavar("backup_export"),
         ),
     ] = None,
@@ -71,30 +78,32 @@ def export_backup(
         TrackerMatchModeOption,
         typer.Option(
             "--match",
-            help="Tracker normalization mode for exported identities.",
+            help=(
+                "How trackers are named: without-query drops what follows "
+                "the '?'."
+            ),
         ),
     ] = TrackerMatchModeOption.exact,
     output: Annotated[
         Path | None,
         typer.Option(
             "--output",
+            metavar="FILE",
             help=(
-                "Write the export to this file (created 0600 except on "
-                "Windows, replaced atomically) instead of printing it. "
-                "Only a summary reaches stdout."
+                "Write to this file, readable by you alone, instead of "
+                "the terminal."
             ),
         ),
     ] = None,
 ) -> None:
     """Export torrents, trackers, RSS rules and metadata.
 
-    The export holds the raw tracker announce URLs, including your
-    personal tracker keys (passkeys), and the RSS feed addresses your
-    rules name, which often hold a key too: keep the file like a
-    password. Rules that cannot be read are recorded as unknown.
-    Prefer `--output FILE` over redirecting stdout, which would create
-    the file with your default permissions. On Windows, either way the
-    file takes its folder's permissions.
+    The file holds your passkeys, in the tracker URLs and often in the RSS feed
+    addresses: keep it like a password. Prefer `--output FILE` to a redirection,
+    which would create it with your default permissions. On Windows, the file
+    takes the permissions of its folder either way.
+
+    Rules that cannot be read are recorded as unknown.
     """
     if output is not None and output_format == OutputFormat.table:
         error_boundary.fail(
@@ -194,13 +203,13 @@ def diff_backup(
     baseline: Annotated[
         Path,
         typer.Argument(
-            help="Baseline export JSON file.",
+            help="The export to compare from.",
         ),
     ],
     target: Annotated[
         Path,
         typer.Argument(
-            help="Target export JSON file.",
+            help="The export to compare with it.",
         ),
     ],
     output_format: Annotated[
@@ -216,24 +225,17 @@ def diff_backup(
         typer.Option(
             "--reveal-sensitive",
             help=(
-                "Show raw tracker announce URLs (including any passkey) "
-                "in the diff instead of redacted host[:port] identities."
+                "Show the raw tracker URLs, passkeys included, instead of "
+                "host[:port]."
             ),
         ),
     ] = False,
 ) -> None:
     """Compare two backup or tracker export JSON files.
 
-    Compares trackers, category, tags and RSS rules. A category, tags or
-    rules that an export does not record are reported as unknown, not as
-    a difference. A changed rule names the settings that differ, never
-    their values, even with `--reveal-sensitive`.
-
-    Redacts tracker identities to `host[:port]` by default, in every
-    `--format` -- a backup export legitimately contains raw announce
-    URLs (see `backup export`), but a diff of two such files is
-    ordinary terminal/log output and must not echo them. Pass
-    `--reveal-sensitive` to show the raw URLs instead.
+    It compares trackers, categories, tags and RSS rules. What an export does
+    not record is reported as unknown, not as a difference. A changed rule names
+    the settings that differ, never their values.
     """
     validate_format_support("backup_diff", output_format)
     try:
@@ -271,43 +273,30 @@ def diff_backup(
 def restore_backup(
     export_file: Annotated[
         Path,
-        typer.Argument(help="Backup export JSON file (see `backup export`)."),
+        typer.Argument(help="The file `backup export` wrote."),
     ],
-    dry_run: Annotated[
-        bool,
-        typer.Option(
-            "--dry-run/--no-dry-run",
-            help="Preview the changes only; --no-dry-run applies them.",
-        ),
-    ] = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option("--yes", help="Skip confirmation for real execution."),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option("--verbose", help="Print impacted torrent details."),
-    ] = False,
+    dry_run: DryRunOption = True,
+    assume_yes: YesOption = False,
+    verbose: VerboseOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
             metavar=format_metavar("backup_restore"),
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Additively restore category/tags/trackers and RSS rules.
+    """Restore the categories, tags, trackers and RSS rules of a backup.
 
-    Category, tags and trackers only affect torrents already present
-    here, matched by hash -- never adds a torrent absent locally (see
-    `torrents import` for that). Never overwrites an existing category,
-    and never removes a tag or tracker: a field missing from an older
-    export is treated as "not captured", not "must be cleared".
+    It only adds, to the torrents already here: no category is overwritten, no
+    tag or tracker removed, and no missing torrent added (`torrents import`
+    does that).
 
-    An RSS rule is added only under a name not already there, spaces around
-    it aside; one there with other settings is reported and left as it is.
-    The feeds, categories and folders a rule cites are not checked.
+    An RSS rule is added only under a name not already there; one there with
+    other settings is reported and left as it is. The feeds, categories and
+    folders a rule cites are not checked.
     """
     validate_format_support("backup_restore", output_format)
     try:

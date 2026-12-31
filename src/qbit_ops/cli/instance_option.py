@@ -84,9 +84,9 @@ def _select_several(ctx: typer.Context, value: str) -> None:
 def instance_option(several: bool = False) -> Any:
     """The option, as a parameter to add to a command. `several` says that
     the command reads instances together, and its help how to name them."""
-    wording = "Use this instance instead of the default one"
+    wording = "The instance to use, if not the default one"
     if several:
-        wording += ", 'all', or names separated by commas"
+        wording += "; 'all', or names separated by commas"
 
     def declare(
         instance: Annotated[

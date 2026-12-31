@@ -37,51 +37,32 @@ from qbit_ops.cli import error_boundary, link_filter
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import (
+    APPLY,
+    BY_FILES,
+    BY_NAME,
+    BY_NUMBER,
+    BY_STATE,
+    BY_TIME,
+    BY_TRACKER,
+    OUTPUT,
+    WHICH_TORRENTS,
+    one_of,
+)
 from qbit_ops.cli.validation import (
     check_tracker_host,
     check_tracker_hosts,
 )
 from qbit_ops.cli.wording import cli_message
 
-CATEGORY_FILTER_HELP = (
-    "Restrict to a category (repeatable; combines with OR). Use "
-    "'uncategorized' for torrents without a category."
-)
-STATE_FILTER_HELP = (
-    "Restrict to a state group (repeatable; combines with OR). Supported: "
-    f"{', '.join(sorted(STATE_FILTER_VALUES))}."
-)
-TRACKER_FILTER_HELP = (
-    "Restrict to torrents using a tracker, matched by host[:port] (repeatable; "
-    "combines with OR). A full announce URL is also accepted; only its host "
-    "and port are used."
-)
-_TRACKER_HEALTH_VALUES = ", ".join(
-    sorted(health.value for health in TRACKER_HEALTH_FILTER_VALUES)
-)
-TRACKER_HEALTH_FILTER_HELP = (
-    "Restrict to torrents whose own tracker endpoints aggregate to a health "
-    f"verdict (repeatable; combines with OR). Supported: "
-    f"{_TRACKER_HEALTH_VALUES}. A torrent with no usable observation matches "
-    "none of them. Requires a per-torrent tracker lookup."
-)
-
-
-SIZE_VALUE_HELP = (
-    "Accepts bytes, or a binary (KiB/MiB/GiB/TiB) or decimal "
-    "(KB/MB/GB/TB) unit; the suffix decides the multiplier."
-)
-DURATION_VALUE_HELP = (
-    "Accepts a number followed by s, m, h, d or w, or several units such as "
-    "'47d 7h'."
-)
+_HEALTH_VALUES = one_of(sorted(TRACKER_HEALTH_FILTER_VALUES))
 
 
 def _hash_help(verb: str) -> str:
     """Build the `--hash` help text for one action."""
     return (
-        f"{verb} the torrent matching a full infohash or unique "
-        "leading prefix (case-insensitive, repeatable)."
+        f"{verb} this torrent: its hash, or the start of it. Repeat it for "
+        "several."
     )
 
 
@@ -91,7 +72,9 @@ CategoryOption = Annotated[
     list[str],
     typer.Option(
         "--category",
-        help=CATEGORY_FILTER_HELP,
+        metavar="NAME",
+        rich_help_panel=BY_NAME,
+        help="Only this category, or 'uncategorized'.",
         autocompletion=complete_live_choices("categories"),
     ),
 ]
@@ -99,7 +82,9 @@ StateOption = Annotated[
     list[str],
     typer.Option(
         "--state",
-        help=STATE_FILTER_HELP,
+        metavar="STATE",
+        rich_help_panel=BY_STATE,
+        help=f"Only this state: {one_of(sorted(STATE_FILTER_VALUES))}.",
         autocompletion=complete_choices(STATE_FILTER_VALUES),
     ),
 ]
@@ -107,7 +92,9 @@ TrackerOption = Annotated[
     list[str],
     typer.Option(
         "--tracker",
-        help=TRACKER_FILTER_HELP,
+        metavar="HOST",
+        rich_help_panel=BY_TRACKER,
+        help="Only this tracker, as host[:port].",
         autocompletion=complete_live_choices("tracker_hosts"),
         callback=check_tracker_hosts,
     ),
@@ -116,43 +103,64 @@ TrackerOption = Annotated[
 # *after* aggregation, restricting the report rather than the selection.
 # One declaration, so `trackers list` inherits `trackers status`'s
 # arity and wording instead of imitating them.
-REPORT_TRACKER_FILTER_HELP = (
-    "Restrict the report to one tracker, matched by host[:port] (a full "
-    "announce URL is also accepted; only its host and port are used)."
-)
 ReportTrackerOption = Annotated[
     str | None,
     typer.Option(
         "--tracker",
-        help=REPORT_TRACKER_FILTER_HELP,
+        metavar="HOST",
+        rich_help_panel=BY_TRACKER,
+        help="Only this tracker, as host[:port].",
         autocompletion=complete_live_choices("tracker_hosts"),
         callback=check_tracker_host,
     ),
 ]
 CompletedOption = Annotated[
-    bool, typer.Option("--completed", help="Restrict to completed torrents.")
+    bool,
+    typer.Option(
+        "--completed",
+        rich_help_panel=BY_STATE,
+        help="Only finished downloads.",
+    ),
 ]
 IncompleteOption = Annotated[
-    bool, typer.Option("--incomplete", help="Restrict to incomplete torrents.")
+    bool,
+    typer.Option(
+        "--incomplete",
+        rich_help_panel=BY_STATE,
+        help="Only unfinished downloads.",
+    ),
 ]
 ActiveOption = Annotated[
     bool,
-    typer.Option("--active", help="Restrict to torrents that are not stopped."),
+    typer.Option(
+        "--active",
+        rich_help_panel=BY_STATE,
+        help="Only torrents that are not stopped.",
+    ),
 ]
 InactiveOption = Annotated[
-    bool, typer.Option("--inactive", help="Restrict to stopped torrents.")
+    bool,
+    typer.Option(
+        "--inactive",
+        rich_help_panel=BY_STATE,
+        help="Only stopped torrents.",
+    ),
 ]
 StalledOption = Annotated[
-    bool, typer.Option("--stalled", help="Restrict to stalled torrents.")
+    bool,
+    typer.Option(
+        "--stalled",
+        rich_help_panel=BY_STATE,
+        help="Only stalled torrents.",
+    ),
 ]
 ErroredOption = Annotated[
     bool,
-    typer.Option("--errored", help="Restrict to torrents reporting an error."),
-]
-
-StartCompletedOption = Annotated[
-    bool,
-    typer.Option("--completed", help="Restrict to completed torrents."),
+    typer.Option(
+        "--errored",
+        rich_help_panel=BY_STATE,
+        help="Only torrents in error or with missing files.",
+    ),
 ]
 
 # --- shared mutation options ------------------------------------------------
@@ -161,21 +169,34 @@ DryRunOption = Annotated[
     bool,
     typer.Option(
         "--dry-run/--no-dry-run",
-        help="Preview the changes only; --no-dry-run applies them.",
+        show_default=False,
+        rich_help_panel=APPLY,
+        help="Preview only (default); --no-dry-run applies.",
+    ),
+]
+YesOption = Annotated[
+    bool,
+    typer.Option(
+        "--yes", rich_help_panel=APPLY, help="Apply without asking first."
     ),
 ]
 VerboseOption = Annotated[
-    bool, typer.Option("--verbose", help="Print impacted torrent details.")
+    bool,
+    typer.Option(
+        "--verbose",
+        rich_help_panel=OUTPUT,
+        help="Print impacted torrent details.",
+    ),
 ]
 HashesFromOption = Annotated[
     str | None,
     typer.Option(
         "--hashes-from",
         metavar="FILE",
+        rich_help_panel=WHICH_TORRENTS,
         help=(
-            "Act on the torrents listed in FILE, or on standard input with "
-            "-. One hash or unique prefix per line, first word only, 16 MiB "
-            "at most. Used without any other selector."
+            "The torrents listed in this file, one hash per line; - for "
+            "standard input."
         ),
     ),
 ]
@@ -185,11 +206,8 @@ HashesFileOption = Annotated[
     typer.Option(
         "--hashes-from",
         metavar="FILE",
-        help=(
-            "Act on the torrents listed in FILE, not standard input. One "
-            "hash or unique prefix per line, first word only, 16 MiB at "
-            "most. Used without any other selector."
-        ),
+        rich_help_panel=WHICH_TORRENTS,
+        help="The torrents listed in this file, one hash per line.",
     ),
 ]
 # For the commands that otherwise never ask for confirmation.
@@ -197,91 +215,201 @@ ListConfirmOption = Annotated[
     bool,
     typer.Option(
         "--yes",
-        help="Required to apply when --hashes-from reads standard input.",
+        rich_help_panel=APPLY,
+        help="Needed to apply hashes read on standard input.",
     ),
 ]
 
 # --- per-action options -----------------------------------------------------
 
 PauseHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Pause"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Pause"),
+    ),
 ]
 ResumeHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Resume"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Resume"),
+    ),
 ]
 StartHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Start"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Start"),
+    ),
 ]
 ReannounceHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Reannounce"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Reannounce"),
+    ),
 ]
 DeleteHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Delete"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Delete"),
+    ),
 ]
 StatsHashOption = Annotated[
-    list[str] | None, typer.Option("--hash", help=_hash_help("Report on"))
+    list[str] | None,
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Report on"),
+    ),
 ]
 
 PauseAllOption = Annotated[
-    bool, typer.Option("--all", help="Pause all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Pause all torrents.",
+    ),
 ]
 ResumeAllOption = Annotated[
-    bool, typer.Option("--all", help="Resume all stopped or errored torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Resume all stopped or errored torrents.",
+    ),
 ]
 StartAllOption = Annotated[
-    bool, typer.Option("--all", help="Start all stopped or errored torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Start all stopped or errored torrents.",
+    ),
 ]
 ReannounceAllOption = Annotated[
-    bool, typer.Option("--all", help="Reannounce all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Reannounce all torrents.",
+    ),
 ]
 DeleteAllOption = Annotated[
-    bool, typer.Option("--all", help="Delete all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Delete all torrents.",
+    ),
 ]
 StatsAllOption = Annotated[
     bool,
     typer.Option(
         "--all",
-        help=(
-            "Report on every torrent present. An explicit selection, so "
-            "the instance-wide all-time block is omitted."
-        ),
+        rich_help_panel=WHICH_TORRENTS,
+        help="Report on every torrent, without qBittorrent's all-time totals.",
     ),
 ]
 CategorySetHashOption = Annotated[
     list[str] | None,
-    typer.Option("--hash", help=_hash_help("Set the category for")),
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Set the category for"),
+    ),
 ]
 CategoryClearHashOption = Annotated[
     list[str] | None,
-    typer.Option("--hash", help=_hash_help("Clear the category for")),
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Clear the category for"),
+    ),
 ]
 TagAddHashOption = Annotated[
     list[str] | None,
-    typer.Option("--hash", help=_hash_help("Add the tag(s) to")),
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Add the tag(s) to"),
+    ),
 ]
 TagRemoveHashOption = Annotated[
     list[str] | None,
-    typer.Option("--hash", help=_hash_help("Remove the tag(s) from")),
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Remove the tag(s) from"),
+    ),
 ]
 ThrottleHashOption = Annotated[
     list[str] | None,
-    typer.Option("--hash", help=_hash_help("Set the rate limit for")),
+    typer.Option(
+        "--hash",
+        metavar="HASH",
+        rich_help_panel=WHICH_TORRENTS,
+        help=_hash_help("Set the rate limit for"),
+    ),
 ]
 
 CategorySetAllOption = Annotated[
-    bool, typer.Option("--all", help="Set the category for all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Set the category for all torrents.",
+    ),
 ]
 CategoryClearAllOption = Annotated[
-    bool, typer.Option("--all", help="Clear the category for all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Clear the category for all torrents.",
+    ),
 ]
 TagAddAllOption = Annotated[
-    bool, typer.Option("--all", help="Add the tag(s) to all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Add the tag(s) to all torrents.",
+    ),
 ]
 TagRemoveAllOption = Annotated[
-    bool, typer.Option("--all", help="Remove the tag(s) from all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Remove the tag(s) from all torrents.",
+    ),
 ]
 ThrottleAllOption = Annotated[
-    bool, typer.Option("--all", help="Set the rate limit for all torrents.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Set the rate limit for all torrents.",
+    ),
 ]
 
 
@@ -290,17 +418,15 @@ ThrottleAllOption = Annotated[
 # A unit is mandatory here, unlike the size filters: `--down 500` would
 # be 500 bytes per second where the operator meant 500 KB/s. See
 # `qbit_core.shared.parsers.parse_rate`.
-_RATE_HELP = (
-    "%s rate limit: a size with a unit (500KB, 1MiB, optionally suffixed "
-    "/s), or 'unlimited' to remove the limit. Leaving it out leaves that "
-    "direction untouched."
-)
+_RATE_HELP = "%s limit, with its unit: 500KB, 1MiB or 'unlimited'."
 
 DownloadLimitOption = Annotated[
-    str | None, typer.Option("--down", help=_RATE_HELP % "Download")
+    str | None,
+    typer.Option("--down", metavar="RATE", help=_RATE_HELP % "Download"),
 ]
 UploadLimitOption = Annotated[
-    str | None, typer.Option("--up", help=_RATE_HELP % "Upload")
+    str | None,
+    typer.Option("--up", metavar="RATE", help=_RATE_HELP % "Upload"),
 ]
 
 
@@ -310,7 +436,9 @@ ExcludeCategoryOption = Annotated[
     list[str],
     typer.Option(
         "--exclude-category",
-        help="Skip torrents in a category (repeatable).",
+        metavar="NAME",
+        rich_help_panel=BY_NAME,
+        help="Leave out this category.",
         autocompletion=complete_live_choices("categories"),
     ),
 ]
@@ -318,7 +446,9 @@ ExcludeStateOption = Annotated[
     list[str],
     typer.Option(
         "--exclude-state",
-        help="Skip torrents in a state group (repeatable).",
+        metavar="STATE",
+        rich_help_panel=BY_STATE,
+        help="Leave out this state.",
         autocompletion=complete_choices(STATE_FILTER_VALUES),
     ),
 ]
@@ -329,10 +459,9 @@ TagOption = Annotated[
     list[str],
     typer.Option(
         "--tag",
-        help=(
-            "Restrict to torrents carrying a tag (repeatable; combines with "
-            "OR). Matching ignores case."
-        ),
+        metavar="TAG",
+        rich_help_panel=BY_NAME,
+        help="Only torrents with this tag.",
         autocompletion=complete_live_choices("tags"),
     ),
 ]
@@ -340,10 +469,9 @@ TagAllOption = Annotated[
     list[str],
     typer.Option(
         "--tag-all",
-        help=(
-            "Restrict to torrents carrying every listed tag (repeatable; "
-            "combines with AND)."
-        ),
+        metavar="TAG",
+        rich_help_panel=BY_NAME,
+        help="Only torrents with every tag you repeat.",
         autocompletion=complete_live_choices("tags"),
     ),
 ]
@@ -351,7 +479,9 @@ ExcludeTagOption = Annotated[
     list[str],
     typer.Option(
         "--exclude-tag",
-        help="Skip torrents carrying a tag.",
+        metavar="TAG",
+        rich_help_panel=BY_NAME,
+        help="Leave out torrents with this tag.",
         autocompletion=complete_live_choices("tags"),
     ),
 ]
@@ -362,16 +492,18 @@ SavePathOption = Annotated[
     list[str],
     typer.Option(
         "--save-path",
-        help=(
-            "Restrict to torrents saved under a path (repeatable). Matches "
-            "the directory and anything beneath it; case-sensitive."
-        ),
+        metavar="PATH",
+        rich_help_panel=BY_NAME,
+        help="Only this folder and those below.",
     ),
 ]
 ExcludeSavePathOption = Annotated[
     list[str],
     typer.Option(
-        "--exclude-save-path", help="Skip torrents saved under a path."
+        "--exclude-save-path",
+        metavar="PATH",
+        rich_help_panel=BY_NAME,
+        help="Leave out this folder and those below.",
     ),
 ]
 
@@ -381,25 +513,27 @@ NameContainsOption = Annotated[
     list[str],
     typer.Option(
         "--name-contains",
-        help=(
-            "Restrict to names containing a substring (repeatable; combines "
-            "with OR). Ignores case. Deterministic -- unlike the read-only "
-            "fuzzy search, it never widens a selection."
-        ),
+        metavar="TEXT",
+        rich_help_panel=BY_NAME,
+        help="Only names with this text, in any case.",
     ),
 ]
 ExcludeNameOption = Annotated[
     list[str],
-    typer.Option("--exclude-name", help="Skip names containing a substring."),
+    typer.Option(
+        "--exclude-name",
+        metavar="TEXT",
+        rich_help_panel=BY_NAME,
+        help="Leave out names with this text.",
+    ),
 ]
 NameRegexOption = Annotated[
     str | None,
     typer.Option(
         "--name-regex",
-        help=(
-            "Restrict to names matching a regular expression (searched, not "
-            "anchored; case-sensitive -- use (?i) to fold case)."
-        ),
+        metavar="REGEX",
+        rich_help_panel=BY_NAME,
+        help="Only names it matches; (?i) ignores case.",
     ),
 ]
 
@@ -409,10 +543,9 @@ ExcludeTrackerOption = Annotated[
     list[str],
     typer.Option(
         "--exclude-tracker",
-        help=(
-            "Skip torrents announcing to a tracker, matched by host[:port] "
-            "(repeatable). Requires a per-torrent tracker lookup."
-        ),
+        metavar="HOST",
+        rich_help_panel=BY_TRACKER,
+        help="Leave out torrents of this tracker.",
         autocompletion=complete_live_choices("tracker_hosts"),
         callback=check_tracker_hosts,
     ),
@@ -421,17 +554,17 @@ NoTrackerOption = Annotated[
     bool,
     typer.Option(
         "--no-tracker",
-        help=(
-            "Restrict to torrents with no active tracker. Costs no extra "
-            "API call."
-        ),
+        rich_help_panel=BY_TRACKER,
+        help="Only torrents with no tracker.",
     ),
 ]
 TrackerHealthOption = Annotated[
     list[str],
     typer.Option(
         "--tracker-health",
-        help=TRACKER_HEALTH_FILTER_HELP,
+        metavar="HEALTH",
+        rich_help_panel=BY_TRACKER,
+        help=f"Only this health: {_HEALTH_VALUES}.",
         autocompletion=complete_choices(TRACKER_HEALTH_FILTER_VALUES),
     ),
 ]
@@ -439,11 +572,10 @@ UnregisteredOption = Annotated[
     bool,
     typer.Option(
         "--unregistered",
+        rich_help_panel=BY_TRACKER,
         help=(
-            "Only torrents their tracker no longer registers: every enabled "
-            "tracker refuses them with a known message. With --tracker, only "
-            "that tracker is judged, and the torrent may still work on "
-            "another one."
+            "Only torrents their trackers no longer register; with "
+            "--tracker, that one alone is judged."
         ),
     ),
 ]
@@ -451,9 +583,10 @@ NotHardlinkedOption = Annotated[
     bool,
     typer.Option(
         "--not-hardlinked",
+        rich_help_panel=BY_FILES,
         help=(
-            "Only torrents whose files have no hardlink outside the library, "
-            "read on this machine."
+            "Only torrents with no hardlink outside your torrents, as read "
+            "on this machine."
         ),
     ),
 ]
@@ -464,10 +597,8 @@ PrivateOption = Annotated[
     bool | None,
     typer.Option(
         "--private/--public",
-        help=(
-            "Restrict to private or public torrents. Requires qBittorrent "
-            "5.0+; on older versions nothing matches."
-        ),
+        rich_help_panel=BY_TRACKER,
+        help="Only private, or only public (qBittorrent 5.0+).",
     ),
 ]
 
@@ -475,144 +606,164 @@ PrivateOption = Annotated[
 
 RatioMinOption = Annotated[
     str | None,
-    typer.Option("--ratio-min", help="Restrict to a share ratio at least N."),
+    typer.Option(
+        "--ratio-min",
+        metavar="RATIO",
+        rich_help_panel=BY_NUMBER,
+        help="At least this share ratio.",
+    ),
 ]
 RatioMaxOption = Annotated[
     str | None,
-    typer.Option("--ratio-max", help="Restrict to a share ratio at most N."),
+    typer.Option(
+        "--ratio-max",
+        metavar="RATIO",
+        rich_help_panel=BY_NUMBER,
+        help="At most this share ratio.",
+    ),
 ]
 SizeMinOption = Annotated[
     str | None,
-    typer.Option("--size-min", help=f"Minimum torrent size. {SIZE_VALUE_HELP}"),
+    typer.Option(
+        "--size-min",
+        metavar="SIZE",
+        rich_help_panel=BY_NUMBER,
+        help="At least this size, such as 500MB or 4GiB.",
+    ),
 ]
 SizeMaxOption = Annotated[
     str | None,
-    typer.Option("--size-max", help=f"Maximum torrent size. {SIZE_VALUE_HELP}"),
+    typer.Option(
+        "--size-max",
+        metavar="SIZE",
+        rich_help_panel=BY_NUMBER,
+        help="At most this size.",
+    ),
 ]
 ProgressMinOption = Annotated[
     str | None,
     typer.Option(
         "--progress-min",
-        help="Minimum progress, as '95%' or a 0-1 fraction like '0.95'.",
+        metavar="PERCENT",
+        rich_help_panel=BY_NUMBER,
+        help="At least this progress, such as 95% or 0.95.",
     ),
 ]
 ProgressMaxOption = Annotated[
     str | None,
     typer.Option(
         "--progress-max",
-        help="Maximum progress, as '95%' or a 0-1 fraction like '0.95'.",
+        metavar="PERCENT",
+        rich_help_panel=BY_NUMBER,
+        help="At most this progress.",
     ),
 ]
 UploadedMinOption = Annotated[
     str | None,
     typer.Option(
-        "--uploaded-min", help=f"Minimum bytes uploaded. {SIZE_VALUE_HELP}"
+        "--uploaded-min",
+        metavar="SIZE",
+        rich_help_panel=BY_NUMBER,
+        help="At least this much uploaded.",
     ),
 ]
 UploadedMaxOption = Annotated[
     str | None,
     typer.Option(
-        "--uploaded-max", help=f"Maximum bytes uploaded. {SIZE_VALUE_HELP}"
+        "--uploaded-max",
+        metavar="SIZE",
+        rich_help_panel=BY_NUMBER,
+        help="At most this much uploaded.",
     ),
 ]
 SeededForOption = Annotated[
     str | None,
     typer.Option(
         "--seeded-for",
-        help=(
-            "Restrict to torrents seeded for at least this long. "
-            f"{DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Seeded for this long or more, such as 12h.",
     ),
 ]
-_SEEDS_HELP = (
-    "as their trackers last reported it. A torrent with no tracker report "
-    "never matches, whatever count qBittorrent lists for it."
-)
 SeedsMinOption = Annotated[
     str | None,
     typer.Option(
         "--seeds-min",
-        help=f"Restrict to at least N seeders in the swarm, {_SEEDS_HELP}",
+        metavar="N",
+        rich_help_panel=BY_NUMBER,
+        help="At least N seeders, as trackers last told.",
     ),
 ]
 SeedsMaxOption = Annotated[
     str | None,
     typer.Option(
         "--seeds-max",
-        help=f"Restrict to at most N seeders in the swarm, {_SEEDS_HELP}",
+        metavar="N",
+        rich_help_panel=BY_NUMBER,
+        help="At most N seeders, as trackers last told.",
     ),
 ]
 WastedMinOption = Annotated[
     str | None,
     typer.Option(
         "--wasted-min",
-        help=(
-            "Restrict to torrents that discarded at least SIZE of downloaded "
-            "data, e.g. '1GiB'. Listed from qBittorrent 5.2: a torrent "
-            "without the figure never matches."
-        ),
+        metavar="SIZE",
+        rich_help_panel=BY_NUMBER,
+        help="At least this much wasted (qBittorrent 5.2+).",
     ),
 ]
 OlderThanOption = Annotated[
     str | None,
     typer.Option(
         "--older-than",
-        help=(
-            f"Restrict to torrents added more than this long ago. "
-            f"{DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Added longer ago than this, such as 30d.",
     ),
 ]
 CompletedBeforeOption = Annotated[
     str | None,
     typer.Option(
         "--completed-before",
-        help=(
-            "Restrict to torrents that finished downloading more than this "
-            f"long ago. Never matches an unfinished torrent. "
-            f"{DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Finished longer ago than this.",
     ),
 ]
 CompletedWithinOption = Annotated[
     str | None,
     typer.Option(
         "--completed-within",
-        help=(
-            "Restrict to torrents that finished downloading within this "
-            f"long. {DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Finished more recently than this.",
     ),
 ]
 InactiveForOption = Annotated[
     str | None,
     typer.Option(
         "--inactive-for",
-        help=(
-            "Restrict to torrents with no upload or download for at least "
-            f"this long. {DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Moved no data for at least this long.",
     ),
 ]
 ActiveWithinOption = Annotated[
     str | None,
     typer.Option(
         "--active-within",
-        help=(
-            "Restrict to torrents that transferred data within this long. "
-            f"{DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Moved data within this time.",
     ),
 ]
 NewerThanOption = Annotated[
     str | None,
     typer.Option(
         "--newer-than",
-        help=(
-            f"Restrict to torrents added within this long. "
-            f"{DURATION_VALUE_HELP}"
-        ),
+        metavar="TIME",
+        rich_help_panel=BY_TIME,
+        help="Added more recently than this.",
     ),
 ]
 

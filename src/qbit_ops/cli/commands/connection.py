@@ -104,7 +104,7 @@ def list_instances(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """List the instances and the default one. No request is sent."""
+    """List the instances and the default one, without contacting them."""
     validate_format_support("connection_list", output_format)
     instances = describe_instances()
     ignored = describe_ignored_lines()

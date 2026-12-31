@@ -3,16 +3,19 @@
 import re
 import shlex
 from collections.abc import Iterator
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
+import qbittorrentapi
 import typer
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import history as history_commands
 from qbit_ops.cli.exit_codes import ExitCode
+from qbit_ops.cli.help_text import SITE
 from qbit_ops.config import APP_ENV_FILE_VARIABLE
 from qbit_ops.history_schedule import cron_line
 from tests.support import (
@@ -140,6 +143,75 @@ def test_shown_command_stays_on_one_line_of_the_help(
 
     for command in _shown_commands(path):
         assert command in lines
+
+
+@cache
+def _shown(path: tuple[str, ...]) -> str:
+    return _help(CliRunner(), path, "--help")
+
+
+@pytest.mark.parametrize("path", _TREE, ids=_id)
+def test_help_opens_on_what_the_command_is_for_and_its_examples(
+    path: tuple[str, ...],
+) -> None:
+    lines = [line.strip() for line in _shown(path).splitlines()]
+    usage = next(i for i, line in enumerate(lines) if "Usage:" in line)
+
+    assert _TREE[path].help.startswith(lines[0])
+    assert all(line in lines[:usage] for line in _shown_commands(path))
+
+
+@pytest.mark.parametrize("path", _TREE, ids=_id)
+def test_help_names_every_option_whole_in_80_columns(
+    path: tuple[str, ...],
+) -> None:
+    words = set(_shown(path).split())
+
+    for param in _TREE[path].params:
+        if param.param_type_name == "option" and not param.hidden:
+            assert {*param.opts, *param.secondary_opts} <= words
+
+
+@pytest.mark.parametrize("path", _TREE, ids=_id)
+def test_help_is_read_in_a_few_screens(path: tuple[str, ...]) -> None:
+    """One line or two for each option: a paragraph belongs on the site."""
+    assert len(_shown(path).splitlines()) <= 120
+
+
+# What the client library calls, such as `torrents_info`.
+_CLIENT_CALLS = {
+    name
+    for name in dir(qbittorrentapi.Client)
+    if "_" in name.strip("_") and not name.startswith("_")
+}
+
+
+@pytest.mark.parametrize("path", _TREE, ids=_id)
+def test_help_tells_neither_the_code_nor_the_requests(
+    path: tuple[str, ...],
+) -> None:
+    """The reader has the command, not the source nor its `docs/`."""
+    shown = " ".join(re.sub("[│╭╮╰╯─]", " ", _shown(path)).split())
+
+    assert not _CLIENT_CALLS & set(re.findall(r"\w+", shown))
+    assert not re.findall(
+        r"(?i)docs/\S*|\bAPI calls?\b|\brequests?\b|\blookups?\b", shown
+    )
+
+
+def test_links_of_the_help_open_a_page_of_the_site() -> None:
+    docs = Path(__file__).resolve().parents[1] / "docs"
+    links = {
+        link
+        for path in _TREE
+        for link in re.findall(r"https://\S+", _shown(path))
+    }
+    pages = {link for link in links if link.startswith(SITE)}
+
+    assert pages
+    for page in pages:
+        name = page.removeprefix(SITE).strip("/")
+        assert (docs / f"{name}.md").is_file(), page
 
 
 @pytest.mark.parametrize("path", _TREE, ids=_id)
