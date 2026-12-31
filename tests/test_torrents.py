@@ -1568,7 +1568,7 @@ _PEER_DISCOVERY_HASH = "e" * 40
 _REAL_ANNOUNCE = "https://tracker.example/announce"
 
 
-def _client_with_peer_discovery() -> FakeQbitClient:
+def _client_with_peer_discovery(tracker_status: int = 2) -> FakeQbitClient:
     """One torrent announcing to a single real tracker, plus the three
     pseudo-trackers qBittorrent lists next to it."""
     return FakeQbitClient(
@@ -1586,27 +1586,25 @@ def _client_with_peer_discovery() -> FakeQbitClient:
                 {"url": "** [DHT] **", "status": 2},
                 {"url": "** [PeX] **", "status": 2},
                 {"url": "** [LSD] **", "status": 2},
-                {"url": _REAL_ANNOUNCE, "status": 2},
+                {"url": _REAL_ANNOUNCE, "status": tracker_status},
             ],
         },
     )
 
 
-def test_every_tracker_counter_agrees_on_one_tracker() -> None:
+@pytest.mark.parametrize("tracker_status", [2, 99], ids=["working", "unknown"])
+def test_every_tracker_counter_agrees_on_one_tracker(
+    tracker_status: int,
+) -> None:
     """The bug this pins down was a *disagreement*: `trackers_count` said
     1 while four other counters said 4 for the same torrent. They now
     share one definition, `get_active_tracker_urls`."""
-    listed = list_torrents_with_trackers(_client_with_peer_discovery())[0]
-    inspected = inspect_torrent(
-        _client_with_peer_discovery(), _PEER_DISCOVERY_HASH
-    )
+    client = _client_with_peer_discovery(tracker_status)
+    listed = list_torrents_with_trackers(client)[0]
+    inspected = inspect_torrent(client, _PEER_DISCOVERY_HASH)
     assert inspected is not None
-    inspection = select_and_inspect(
-        _client_with_peer_discovery(), SelectionRequest(select_all=True)
-    )
-    status = collect_tracker_status(
-        _client_with_peer_discovery(), build_torrent_filter()
-    )
+    inspection = select_and_inspect(client, SelectionRequest(select_all=True))
+    status = collect_tracker_status(client, build_torrent_filter())
 
     assert listed["active_tracker_count"] == 1
     assert inspected["active_tracker_count"] == 1
