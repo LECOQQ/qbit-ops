@@ -26,9 +26,11 @@ from qbit_ops.config import (
     MissingVariablesError,
     QbitConfig,
     WithheldCredentialsError,
+    _environment_name,
     _forget_project_env_history,
     collect_masking_sources,
     describe_connection_config_source,
+    describe_ignored_lines,
     get_user_env_file,
     load_qbit_config,
     settings_for_a_try,
@@ -1933,6 +1935,43 @@ def test_a_setting_of_a_file_does_not_outlive_the_file_that_set_it(
     _write_lines(user_file, f"QBIT_HOST=http://c.invalid\n{connection}")
     load_qbit_config()
     assert name not in os.environ
+
+
+_CHECK = "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+
+
+@pytest.mark.parametrize("empty", [False, True], ids=["set", "empty"])
+@pytest.mark.parametrize(
+    ("exported", "written"),
+    [
+        ("HTTP_PROXY", "http_proxy"),
+        ("no_proxy", "NO_PROXY"),
+        (_CHECK, f"PYTHON_{_CHECK}"),
+        (f"PYTHON_{_CHECK}", _CHECK),
+    ],
+)
+def test_the_shell_wins_over_another_spelling_of_the_same_setting(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exported: str,
+    written: str,
+    empty: bool,
+) -> None:
+    user_file = _shell_names_an_instance(
+        tmp_path, monkeypatch, credentials=True
+    )
+    monkeypatch.delenv("QBIT_HOST")
+    monkeypatch.setenv(exported, "" if empty else "0")
+    _write_lines(user_file, f"QBIT_HOST=http://a.invalid\n{written}=1\n")
+
+    # Twice: what the first load put in the environment is not the shell's.
+    for _ in range(2):
+        network = load_qbit_config().network or {}
+
+        assert "1" not in network.values()
+        assert os.environ.get(written) != "1"
+    ignored = {line.variable: line.reason for line in describe_ignored_lines()}
+    assert ignored[_environment_name(written)].startswith("the shell sets it")
 
 
 @pytest.mark.parametrize("named", [False, True], ids=["user", "explicit"])

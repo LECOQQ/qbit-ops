@@ -5,6 +5,7 @@ The variable *names* live here anyway, so the reader and the writer of
 the user env file cannot disagree about what they are called.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from qbit_core.errors import InvalidInputError
@@ -48,13 +49,18 @@ class QbitConfig:
 
     A non-empty `api_key` is the credential and `username` and `password`
     are not used; `repr` shows neither secret, nor the host, which may
-    carry credentials.
+    carry credentials. `network` holds the proxy and certificate variables
+    of this connection alone, `None` for one that is not set; without it,
+    they are those of the process.
     """
 
     host: str = field(repr=False)
     username: str = ""
     password: str = field(default="", repr=False)
     api_key: str = field(default="", repr=False)
+    network: Mapping[str, str | None] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 ANY_CREDENTIALS = (

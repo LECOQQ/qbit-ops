@@ -3136,7 +3136,6 @@ async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
         f"REQUESTS_CA_BUNDLE={target.parent / 'bundle.pem'}\n"
     )
     target.chmod(0o600)
-    saves = _saves_of(monkeypatch)
     try:
         # As the command does before the canvas opens.
         config.load_qbit_config()
@@ -3164,16 +3163,22 @@ async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
             ]
             answered = len(server.requests)
 
-            app.show_instance("default")
-
-            # What the proxy is asked for the server of the shell; the try
-            # of `attic` went through it for `attic` alone.
-            def proxied() -> list[tuple[str, str]]:
+            def proxied(fake: _FakeQbit = server) -> list[tuple[str, str]]:
+                """What the proxy is asked for `fake`."""
                 return [
                     request
                     for request in proxy.requests
-                    if request[1].startswith(_address(server))
+                    if request[1].startswith(_address(fake))
                 ]
+
+            # The instance just saved is reached as its file says.
+            await _until(
+                pilot,
+                lambda: any("transfer" in path for _, path in proxied(attic)),
+            )
+            assert not attic.requests
+
+            app.show_instance("default")
 
             await _until(
                 pilot,
@@ -3181,8 +3186,6 @@ async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
             )
             assert not proxied()
             assert in_use == [None, None]
-            # The save says those settings wait.
-            assert saves[0].warnings
     finally:
         proxy.close()
         attic.close()
@@ -3190,13 +3193,13 @@ async def test_a_connection_of_the_shell_takes_nothing_of_a_file_left_aside(
 
 
 @pytest.mark.parametrize(
-    "exported, launched, written, taken, waits",
+    "exported, launched, written, taken",
     [
-        ("http://nas.invalid:8080", False, "HTTP_PROXY={}\n", False, True),
-        ("http://old.invalid:8080", False, "HTTP_PROXY={}\n", True, False),
-        ("http://nas.invalid:8080", False, "MY_OWN_LINE={}\n", False, False),
-        # The session keeps the proxy it was launched with.
-        ("http://nas.invalid:8080", True, "MY_OWN_LINE={}\n", True, True),
+        ("http://nas.invalid:8080", False, "HTTP_PROXY={}\n", False),
+        ("http://old.invalid:8080", False, "HTTP_PROXY={}\n", True),
+        ("http://nas.invalid:8080", False, "MY_OWN_LINE={}\n", False),
+        # The process keeps the proxy it was launched with.
+        ("http://nas.invalid:8080", True, "MY_OWN_LINE={}\n", True),
     ],
     ids=[
         "left aside for another",
@@ -3213,13 +3216,10 @@ async def test_a_save_takes_the_settings_every_instance_reads(
     launched: bool,
     written: str,
     taken: bool,
-    waits: bool,
 ) -> None:
     _without_shared_settings(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
     monkeypatch.setenv("QBIT_NAS_HOST", exported)
-    # A warning of its own for `home`, said before the file is read again.
-    monkeypatch.setenv("QBIT_HOME_HOST", _address(server))
     _saved_home(target, _address(server))
     connections = target.read_text().replace(
         "INSTANCES=home", "INSTANCES=home,nas"
@@ -3248,12 +3248,10 @@ async def test_a_save_takes_the_settings_every_instance_reads(
             # Read first: a failure must not print the environment.
             in_use = os.environ.get("HTTP_PROXY")
             assert in_use == (_address(proxy) if taken else None)
-            warnings = saves[0].warnings
-            assert (connecting.SETTINGS_WAIT in warnings) is waits
-            # Only the first warning is shown.
-            if waits:
-                assert warnings.index(connecting.SETTINGS_WAIT) == 0
-                assert len(warnings) > 1
+            # The connection it opens has what the file now says.
+            given = config.load_instance_config("home").network or {}
+            said = _address(proxy) if "HTTP_PROXY" in written else None
+            assert given["HTTP_PROXY"] == said
     finally:
         proxy.close()
         _forget_project_env_history()

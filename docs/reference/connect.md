@@ -48,6 +48,8 @@ The first source wins:
 
 - qbit-ops stays on HTTPS once your server has sent it there. If HTTPS then
   fails, write the `https://` address in `QBIT_HOST`.
+- A proxy or certificate setting changed while the TUI runs counts from the
+  next connection to an instance.
 
 More than one qBittorrent: [Several instances](several-instances.md).
 

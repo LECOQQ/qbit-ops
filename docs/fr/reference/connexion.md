@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md baf4409ee04c -->
+<!-- translates: docs/reference/connect.md 9aa01f7d6935 -->
 
 # Connexion
 
@@ -53,6 +53,8 @@ La première source l'emporte :
 
 - qbit-ops reste en HTTPS dès que votre serveur l'y a envoyé. Si HTTPS échoue
   ensuite, écrivez l'adresse en `https://` dans `QBIT_HOST`.
+- Un réglage de proxy ou de certificat modifié pendant que la TUI tourne compte
+  dès la prochaine connexion à une instance.
 
 Plus d'un qBittorrent : voyez [Plusieurs instances](plusieurs-instances.md).
 
