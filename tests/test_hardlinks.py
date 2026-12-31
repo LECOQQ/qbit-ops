@@ -12,7 +12,7 @@ import threading
 import time
 import tracemalloc
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,11 +29,13 @@ from qbit_core.features.hardlinks import (
     add_path_pair,
     holds_known_torrent,
     parse_path_map,
-    qbittorrent_folder,
+    qbittorrent_folders,
     reread_links,
     scan_hardlinks,
+    without_path_pair,
 )
 from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from tests.support import make_torrent
 
 MOVIE = 1000
@@ -1082,23 +1084,215 @@ def test_a_pair_the_setting_cannot_hold_is_refused(
         add_path_pair("", "V", there, here)
 
 
+def test_a_pair_is_taken_out_and_the_others_kept() -> None:
+    value = "/a=/x, D:\\dl=/y ,/a/b=/z"
+
+    assert without_path_pair(value, "V", "/a/") == "D:\\dl=/y,/a/b=/z"
+    assert without_path_pair(value, "V", "d:/DL") == "/a=/x,/a/b=/z"
+    assert without_path_pair(value, "V", "/b") == "/a=/x,D:\\dl=/y,/a/b=/z"
+    assert without_path_pair("/a=/x", "V", "/a") == ""
+
+
+def _folders(
+    *saved: str,
+    free: Mapping[str, int | None] | None = None,
+    placed: tuple[str, ...] = (),
+) -> list[str]:
+    torrents = [make_torrent(save_path=path) for path in saved]
+    read = [
+        DiskFreeSpace(path, None if gib is None else gib * 2**30)
+        for path, gib in (free or {}).items()
+    ]
+    return list(qbittorrent_folders(torrents, free_space=read, placed=placed))
+
+
+_ONE_AND_TWO = (
+    "/mnt/data/one/films",
+    "/mnt/data/two/series",
+    "/mnt/data/two/films",
+)
+
+
 @pytest.mark.parametrize(
-    ("saved", "folder"),
+    ("saved", "folders"),
     [
-        ([], None),
-        (["", "relative"], None),
-        (["/downloads/films"], "/downloads/films"),
-        (["/downloads/films", "/downloads/series/"], "/downloads"),
-        (["/a/x", "/b/y", "/b/y"], "/b/y"),
-        (["D:\\dl\\a", "D:\\dl\\b"], "D:/dl"),
+        ([], []),
+        (["", "relative"], []),
+        (["/downloads/films"], ["/downloads/films"]),
+        (_ONE_AND_TWO, ["/mnt/data/two", "/mnt/data/one"]),
+        (
+            ["/srv/media/films", "/srv/media/series/hd/"],
+            ["/srv/media/films", "/srv/media/series"],
+        ),
+        (
+            [f"/srv/media/{name}" for name in "abcd"],
+            [f"/srv/media/{name}" for name in "abcd"],
+        ),
+        ([f"/srv/media/{name}" for name in "abcdef"], ["/srv/media"]),
+        (
+            ["/mnt/a/x", "/mnt/b/y/z", "/srv/c/d"],
+            ["/mnt/a", "/mnt/b", "/srv/c/d"],
+        ),
+        ([f"/{name}/x" for name in "abcde"], [f"/{n}/x" for n in "abcde"]),
+        (
+            ["/a/1", "/a/2", "/a/3", "/b/c/1", "/b/c/2"],
+            ["/a", "/b/c"],
+        ),
+        (["/downloads", "/downloads/x", "/downloads/y/z"], ["/downloads"]),
+        (["/data/a", "/data/a/x", "/data/b/y"], ["/data/a", "/data/b"]),
+        (
+            ["D:\\dl\\one\\a", "D:\\dl\\two\\a", "d:/DL/Two/b"],
+            ["D:/dl/two", "D:/dl/one"],
+        ),
+        (
+            ["\\\\box\\dl\\one\\a", "\\\\box\\dl\\two\\a"],
+            ["\\\\box\\dl\\one", "\\\\box\\dl\\two"],
+        ),
     ],
 )
-def test_the_folder_qbittorrent_saves_in(
-    saved: list[str], folder: str | None
+def test_without_free_space_the_folders_side_by_side_are_disks(
+    saved: Sequence[str], folders: list[str]
 ) -> None:
-    torrents = [make_torrent(save_path=path) for path in saved]
+    assert _folders(*saved) == folders
 
-    assert qbittorrent_folder(torrents) == folder
+
+@pytest.mark.parametrize(
+    ("free", "folders"),
+    [
+        (
+            dict(zip(_ONE_AND_TWO, (5, 9, 9), strict=True)),
+            ["/mnt/data/two", "/mnt/data/one/films"],
+        ),
+        (
+            {"/srv/media/a": 9, "/srv/media/b": 9, "/srv/media/c": 9},
+            ["/srv/media"],
+        ),
+        # As full as each other, two disks are not told apart.
+        ({"/mnt/data/one/a": 9, "/mnt/data/two/a": 9}, ["/mnt/data"]),
+        (
+            {"/mnt/a": 1, "/mnt/b": 2, "/mnt/c": 3, "/mnt/d": 4, "/mnt/e": 5},
+            ["/mnt/a", "/mnt/b", "/mnt/c", "/mnt/d", "/mnt/e"],
+        ),
+        ({"/downloads": 9, "/downloads/films": 9}, ["/downloads"]),
+        (
+            {"/downloads": 5, "/downloads/a": 9, "/downloads/b": 9},
+            ["/downloads", "/downloads/a", "/downloads/b"],
+        ),
+        (
+            {"/data/a": 5, "/data/b": 5, "/data/c": 9, "/data/d": 9},
+            ["/data/a", "/data/b", "/data/c", "/data/d"],
+        ),
+        (
+            {"D:\\dl\\one\\a": 5, "D:\\dl\\two\\a": 9, "D:\\dl\\two\\b": 9},
+            ["D:\\dl\\two", "D:\\dl\\one\\a"],
+        ),
+        # No setting can name a whole drive.
+        ({"D:\\a": 9, "D:\\b": 9}, ["D:\\a", "D:\\b"]),
+    ],
+)
+def test_the_free_space_tells_the_disks(
+    free: dict[str, int], folders: list[str]
+) -> None:
+    assert _folders(*free, free=free) == folders
+
+
+def test_a_disk_has_the_name_the_overview_gives_it() -> None:
+    read = [
+        DiskFreeSpace(path, gib * 2**30)
+        for path, gib in zip(_ONE_AND_TWO, (5, 9, 9), strict=True)
+    ]
+    torrents = [make_torrent(save_path=path) for path in _ONE_AND_TWO]
+
+    folders = qbittorrent_folders(torrents, free_space=read)
+
+    assert set(folders) == {disk.path for disk in free_space_by_disk(read)}
+
+
+def test_the_default_folder_alone_tells_no_disk_apart() -> None:
+    beside = dict.fromkeys(_ONE_AND_TWO)
+
+    # What an older Web API gives.
+    assert _folders(*_ONE_AND_TWO, free=beside | {"/home/dl": 7}) == [
+        "/mnt/data/two",
+        "/mnt/data/one",
+    ]
+    assert _folders(*_ONE_AND_TWO, free=beside | {_ONE_AND_TWO[1]: 7}) == [
+        "/mnt/data/two",
+        "/mnt/data/one",
+    ]
+
+
+def test_a_default_folder_without_a_torrent_is_not_counted() -> None:
+    saved = [f"/srv/media/{name}" for name in "abcd"]
+
+    assert _folders(*saved, free={"/srv/media/new": 7}) == saved
+
+
+def test_what_is_under_the_default_folder_is_on_its_disk() -> None:
+    saved = "/downloads/films", "/downloads/series", "/downloads/series"
+
+    assert _folders(*saved) == ["/downloads/series", "/downloads/films"]
+    for told in (None, 7):
+        assert _folders(*saved, free={"/downloads": told}) == ["/downloads"]
+
+
+def test_a_folder_without_a_figure_is_with_the_disk_which_holds_it() -> None:
+    free = {"/mnt/a/x": 5, "/mnt/a/y": 5, "/mnt/b": 9}
+    unread = {"/mnt/a/z": None, "/mnt/c/z": None}
+
+    assert _folders(*free, *unread, free=free | unread) == [
+        "/mnt/a",
+        "/mnt/b",
+        "/mnt/c",
+    ]
+
+
+def test_a_folder_already_placed_stays_as_it_is_named() -> None:
+    saved = "/data/a/films", "/data/a/series", "/data/b", "/data/b"
+
+    assert _folders(*saved, placed=("/data/a/films/",)) == [
+        "/data/b",
+        "/data/a",
+        "/data/a/films/",
+    ]
+    assert _folders(*saved, placed=("/data", "/elsewhere")) == ["/data"]
+    # The free space does not take it apart either.
+    free: dict[str, int | None] = {saved[0]: 5, saved[1]: 9, saved[2]: 7}
+    assert _folders(*saved, free=free, placed=("/data",)) == ["/data"]
+    # The others are named as they were before.
+    beside = "/data/a/films", "/data/b/films/old"
+    assert _folders(*beside) == ["/data/a", "/data/b"]
+    assert _folders(*beside, placed=("/data/a",)) == ["/data/a", "/data/b"]
+
+
+def test_each_folder_comes_with_its_torrents() -> None:
+    torrents = [
+        make_torrent(hash=str(number), save_path=path)
+        for number, path in enumerate(("/data/a/x", "/data/b", "/data/a/y"))
+    ]
+
+    found = qbittorrent_folders(torrents)
+
+    assert {
+        name: [t["hash"] for t in held] for name, held in found.items()
+    } == {
+        "/data/a": ["0", "2"],
+        "/data/b": ["1"],
+    }
+
+
+def test_what_a_torrent_is_told_found_by_is_its_own_files(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path / "film.mkv")
+    here = _torrent("here", tmp_path / "film.mkv")
+    gone = _torrent("gone", tmp_path / "gone.mkv")
+
+    scan = _scan(here, gone)
+
+    assert scan.found("main", [gone, here])
+    assert not scan.found("main", [gone])
+    assert not scan.found("other", [here])
 
 
 def test_a_folder_holds_a_known_torrent_when_one_is_found_in_it(
@@ -1180,10 +1374,20 @@ def test_the_folder_of_a_deep_path_is_told_at_once() -> None:
     torrents = [make_torrent(save_path=f"{deep}/{name}") for name in "xy"]
 
     began = time.monotonic()
-    folder = qbittorrent_folder(torrents)
+    folders = qbittorrent_folders(torrents, placed=("/b/c",))
 
     assert time.monotonic() - began < 2
-    assert folder == deep
+    assert list(folders) == [f"{deep}/{name}" for name in "xy"]
+
+
+def test_as_many_folders_as_torrents_are_told_at_once() -> None:
+    torrents = [make_torrent(save_path=f"/a/{n}/x") for n in range(5000)]
+
+    began = time.monotonic()
+    folders = qbittorrent_folders(torrents)
+
+    assert time.monotonic() - began < 2
+    assert list(folders) == ["/a"]
 
 
 def test_the_time_limit_stops_what_comes_before_the_reading(

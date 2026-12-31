@@ -84,7 +84,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         BIG_FILE_SHARE REREAD_TIME_LIMIT_SECONDS SCAN_TIME_LIMIT_SECONDS
         HardlinkScan LinkLibrary LinkState PathMap TorrentKey TorrentLinks
         UnknownLinks add_path_pair holds_known_torrent parse_path_map
-        qbittorrent_folder reread_links scan_hardlinks
+        qbittorrent_folders reread_links scan_hardlinks without_path_pair
     """,
     "qbit_core.features.link_filter": """
         NoFileFoundError NotHardlinked Together is_not_hardlinked

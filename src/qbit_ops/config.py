@@ -9,10 +9,10 @@ import stat
 import subprocess
 import threading
 import time
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import lru_cache, partial
 from io import StringIO
 from pathlib import Path, PureWindowsPath
 from typing import IO
@@ -45,6 +45,7 @@ from qbit_core.features.hardlinks import (
     PathMap,
     add_path_pair,
     parse_path_map,
+    without_path_pair,
 )
 from qbit_core.features.status import shown_host
 from qbit_core.instances import (
@@ -185,6 +186,7 @@ __all__ = [
     "host_from_folder_file",
     "load_path_map",
     "save_path_pair",
+    "forget_path_pair",
     "shell_host_contradicts",
     "awaits_password_command",
     "with_password",
@@ -1447,6 +1449,18 @@ def save_path_pair(name: str | None, there: str, here: str) -> Path:
 
     `ConfigError` when the file cannot take it, `InvalidInputError` for a
     path the setting cannot hold; nothing is then written."""
+    return _save_path_map(name, partial(add_path_pair, there=there, here=here))
+
+
+@_one_pass()
+def forget_path_pair(name: str | None, there: str) -> Path:
+    """Take out of the settings file where qBittorrent's folder `there` is,
+    as `save_path_pair` writes it."""
+    return _save_path_map(name, partial(without_path_pair, there=there))
+
+
+def _save_path_map(name: str | None, change: Callable[[str, str], str]) -> Path:
+    """Write what `change(value, variable)` makes of the setting."""
     file = _editable()
     name = name or _selected or file.default
     _require_listed(name, file.names)
@@ -1456,14 +1470,13 @@ def save_path_pair(name: str | None, there: str, here: str) -> Path:
             f"{variable} is exported by this shell, which wins over "
             f"{file.path}: change it there, or unset it."
         )
-    value = add_path_pair(
-        file.values.get(variable) or "", variable, there, here
+    value = change(file.values.get(variable) or "", variable)
+    text = (
+        _set_line(file.text, variable, value)
+        if value
+        else _rewrite(file.text, {variable: None})
     )
-    return InstanceEdit(
-        file.path,
-        text=_set_line(file.text, variable, value),
-        newline=file.newline,
-    ).apply()
+    return InstanceEdit(file.path, text=text, newline=file.newline).apply()
 
 
 def _instance(host: str) -> tuple[str, ...]:
