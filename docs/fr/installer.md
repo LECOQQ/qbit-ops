@@ -4,7 +4,7 @@ description: "Toutes les façons d'installer qbit-ops, la CLI et la TUI pour qBi
 lang: fr
 translation: INSTALL/
 ---
-<!-- translates: docs/INSTALL.md 43ecb5771106 -->
+<!-- translates: docs/INSTALL.md 9aa0af36601b -->
 
 # Installer
 
@@ -142,4 +142,7 @@ uv tool upgrade qbit-ops      # aussi après le script
 pipx upgrade qbit-ops
 ```
 
-Après le script, `uv tool uninstall qbit-ops` désinstalle qbit-ops.
+Après le script, `uv tool uninstall qbit-ops` désinstalle qbit-ops. Si vous avez
+[planifié l'historique](reference/etat-et-rapports.md#quand-la-tui-est-fermée),
+lancez d'abord `qbit-ops history unschedule --no-dry-run` : sa ligne resterait dans
+votre crontab.

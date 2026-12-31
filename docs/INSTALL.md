@@ -133,4 +133,7 @@ uv tool upgrade qbit-ops      # also after the script
 pipx upgrade qbit-ops
 ```
 
-After the script, `uv tool uninstall qbit-ops` removes qbit-ops.
+After the script, `uv tool uninstall qbit-ops` removes qbit-ops. If you
+[scheduled the history](reference/status-and-reports.md#with-the-tui-closed), run
+`qbit-ops history unschedule --no-dry-run` first: its line would stay in your
+crontab.

@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md f595c08d1a5b -->
+<!-- translates: docs/reference/status-and-reports.md 6187329f157c -->
 
 # État et rapports
 
@@ -96,6 +96,8 @@ qbit-ops history unschedule --no-dry-run  # la retire
 
 - `--every` accepte 5, 6, 10, 12, 15 (par défaut), 20, 30 ou 60 minutes. Ce
   qu'un torrent envoie entre le dernier relevé et sa suppression n'est pas compté.
+- Il n'y a qu'une ligne, et planifier de nouveau la remplace : nommez plusieurs
+  instances d'un coup, avec `--instance home,seedbox` ou `all`.
 - La ligne est d'abord lancée comme cron la lance, et n'est pas ajoutée si elle
   échoue : cron n'a ni les variables de votre shell ni un coffre déverrouillé. Votre
   mot de passe ne va jamais dans la crontab : il reste dans le fichier qu'écrit
@@ -113,10 +115,12 @@ volume. Le fichier contient `QBIT_HOST`, `QBIT_USER` et `QBIT_PASSWORD`, une
 ligne `NOM=valeur` chacun, sans guillemets :
 
 ```text
-*/15 * * * * docker run --rm --env-file /path/to/qbit-ops.env -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
+*/15 * * * * /usr/bin/docker run --rm --env-file /path/to/qbit-ops.env -e TZ=Europe/London -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
 ```
 
-`report` et `tui` le lisent avec les mêmes `-v` et `-e`.
+Cron a besoin du chemin complet de `docker` (`command -v docker`), et les jours sont
+ceux d'UTC sans `TZ`. `report` et `tui` lisent l'historique avec les mêmes `-v` et
+`-e`.
 
 ## 👥 Les pairs
 

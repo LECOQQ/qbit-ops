@@ -4,7 +4,7 @@ description: "Décrivez plusieurs qBittorrent dans un seul fichier, choisissez-e
 lang: fr
 translation: reference/several-instances/
 ---
-<!-- translates: docs/reference/several-instances.md ee14e3fe94f7 -->
+<!-- translates: docs/reference/several-instances.md 75beb5d6a383 -->
 
 # Plusieurs instances
 
@@ -79,7 +79,7 @@ qbit-ops torrents pause --category linux --instance home,seedbox   # aperçu
 
 | Genre | Commandes |
 | --- | --- |
-| Lecture | `torrents list`, `search`, `categories`, `stats`, `status`, `trackers list`, `trackers status`, `report`, `peers` |
+| Lecture | `torrents list`, `search`, `categories`, `stats`, `status`, `trackers list`, `trackers status`, `report`, `peers`, `history record`, `history schedule` |
 | Changement | tous les changements de `torrents` sauf `add` et `import`, et les quatre changements de `trackers` |
 
 Toute autre commande refuse cette option, tout comme `status --watch`, les

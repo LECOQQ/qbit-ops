@@ -74,7 +74,7 @@ qbit-ops torrents pause --category linux --instance home,seedbox   # preview
 
 | Kind | Commands |
 | --- | --- |
-| Read | `torrents list`, `search`, `categories`, `stats`, `status`, `trackers list`, `trackers status`, `report`, `peers` |
+| Read | `torrents list`, `search`, `categories`, `stats`, `status`, `trackers list`, `trackers status`, `report`, `peers`, `history record`, `history schedule` |
 | Change | every `torrents` change but `add` and `import`, and the four `trackers` changes |
 
 Every other command refuses it, as do `status --watch`, the status bar formats,
