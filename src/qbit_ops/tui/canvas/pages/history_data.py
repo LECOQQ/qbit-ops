@@ -80,7 +80,9 @@ def today_together(
     """What the instances which have a record of `today` moved in it. Here
     `partial` only says that one of them is left out."""
     same = [
-        report_history(history, since=today, until=today).days[0]
+        report_history(
+            replace(history, events=[]), since=today, until=today
+        ).days[0]
         for history in histories
     ]
     known = [day for day in same if day.sent is not None]
