@@ -59,8 +59,8 @@ One file per change, readable only by you, in
 200 changes, 16 MiB at most.
 
 It holds torrent names, categories, tags, limits and keyless tracker
-addresses, but no password and no instance address. What reads as an address
-or a `passkey:` key inside a name is left out; a key on its own is not
-recognized. A very large change may drop names or not be recorded: the
-confirmation warns you. A record that cannot be written is reported, and the
-change still applies.
+addresses, but no password and no instance address. A torrent name that holds
+an announce address, or a key after its own name such as `passkey:`, reads
+`<redacted>`; a key on its own is not recognized. A very large change may drop
+names or not be recorded: the confirmation warns you. A record that cannot be
+written is reported, and the change still applies.

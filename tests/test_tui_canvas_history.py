@@ -42,7 +42,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     UndoPlan,
     ValueChange,
-    shown_name,
+    is_recordable_text,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import select_and_inspect
@@ -2174,11 +2174,11 @@ def test_a_name_already_masked_is_not_masked_again(
 ) -> None:
     masked: list[str] = []
 
-    def counting(name: str) -> str:
+    def counting(name: str) -> bool:
         masked.append(name)
-        return shown_name(name)
+        return is_recordable_text(name)
 
-    monkeypatch.setattr(history_data, "shown_name", counting)
+    monkeypatch.setattr(history_data, "is_recordable_text", counting)
     events = [
         _seen("arrived", 2, "example-masked-once-in.iso"),
         _seen("removed", 9, "example-masked-once-out.iso"),

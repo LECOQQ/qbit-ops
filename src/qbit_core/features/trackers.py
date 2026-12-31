@@ -74,8 +74,10 @@ __all__ = [
     "plan_tracker_replacement",
     "redact_tracker_identity",
     "sanitize_tracker_text",
+    "shown_name",
     "tracker_host_or_none",
     "tracker_message_sanitizer",
+    "without_keys",
 ]
 
 TrackerMatchMode = Literal["exact", "without-query"]
@@ -243,6 +245,70 @@ _UUID_PATTERN = re.compile(
     r"(?<![0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-z])",
     re.IGNORECASE,
 )
+
+
+# A UUID or a long word: what a key looks like, in a host name included.
+_KEY_SHAPE_PATTERN = re.compile(
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{16,}",
+    re.IGNORECASE,
+)
+
+
+def without_keys(text: str) -> str:
+    """A tracker host, or words a tracker wrote, with every word that looks
+    like a key written `<key>`."""
+
+    def shown(found: re.Match[str]) -> str:
+        word = found.group()
+        return word if word.isalpha() or word.isdigit() else "<key>"
+
+    return _KEY_SHAPE_PATTERN.sub(shown, text)
+
+
+# What an address in a name ends at: a title goes on after a bracket.
+_NAME_PIECE_PATTERN = re.compile(r"[^\s\])}>]+")
+# The address of a site, which an ordinary name may quote: a host alone.
+_SITE_PATTERN = re.compile(r"[^:]+://([\w.-]+(?::\d{1,5})?)/?[^\w/?#@%&=]*")
+# What an address without a scheme has to hold to be one of a tracker. A title
+# may join a dotted word and a long one by a slash.
+_TRACKER_ADDRESS_PATTERN = re.compile(
+    rf"{_ANNOUNCE_SEGMENT_PATTERN.pattern}|[0-9a-f]{{32}}", re.IGNORECASE
+)
+
+
+def shown_name(name: str) -> str:
+    """A torrent name as every page and the journal show it: `<redacted>`
+    when it holds an announce address, or a key after its own name.
+
+    Narrower than `sanitize_tracker_text`, which would also take ordinary
+    titles for one: `Title:Part@Group`, `Some.Title/Extras2160pRemux`.
+    """
+    if any(map(_is_a_named_key, _LABELLED_KEY_PATTERN.finditer(name))) or any(
+        map(_is_an_announce_address, _NAME_PIECE_PATTERN.findall(name))
+    ):
+        return "<redacted>"
+    return name
+
+
+def _is_a_named_key(found: re.Match[str]) -> bool:
+    """`passkey=KEY` names a key whatever its length. `Passkey: Title2` does
+    not: past a space, the word has to look like one."""
+    label = found.group(1)
+    value = found.group()[len(label) :]
+    return not re.search(r"[ \t]", label) or without_keys(value) != value
+
+
+def _is_an_announce_address(piece: str) -> bool:
+    if _PERCENT_ENCODED_URL_PATTERN.search(piece):
+        return True
+    url = _URL_PATTERN.search(piece)
+    if url is None:
+        return bool(
+            _TRACKER_ADDRESS_PATTERN.search(piece)
+            and sanitize_tracker_text(piece) != piece
+        )
+    site = _SITE_PATTERN.fullmatch(url.group())
+    return site is None or without_keys(site[1]) != site[1]
 
 
 def _url_holds_a_key(url: str) -> bool:
