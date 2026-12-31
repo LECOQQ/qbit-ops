@@ -674,7 +674,7 @@ def test_a_source_not_added_names_no_class(
 @pytest.mark.parametrize(
     ("failure", "said"),
     [
-        (ConnectionError("cut"), "could not be reached; torrents"),
+        (ConnectionError("cut"), "may or may not have been added"),
         (RuntimeError(), "refused the batch; torrents"),
     ],
     ids=["no answer", "wordless"],
