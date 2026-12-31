@@ -93,6 +93,7 @@ from qbit_ops.config import (
     load_qbit_config,
 )
 from qbit_ops.tui.state import ConnectionState, TuiController
+from tests.fake_web_api import fake_web_api
 from tests.support import all_imported_modules
 
 _CONFIG = QbitConfig(
@@ -2185,6 +2186,39 @@ def test_a_redirect_chain_cannot_leave_the_server_later(
 
     assert ("POST", "/hop") in second.requests
     assert fakes.plain_target.received == []
+
+
+@pytest.mark.parametrize("asked", [("HEAD", "/"), ("POST", _LOGIN)])
+def test_a_redirect_loop_is_left_after_a_few_requests(
+    fakes: _Fakes, asked: tuple[str, str]
+) -> None:
+    front = fakes.plain_front
+    front.routes[asked] = (307, asked[1])
+
+    with contextlib.suppress(QbitConnectionError):
+        create_qbit_client(_config(front, "http"), request_timeout=5.0)
+
+    # The first request and five redirects, each of the two times the
+    # library asks.
+    assert front.requests.count(asked) == 12
+
+
+def test_redirects_that_end_well_are_followed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with fake_web_api() as web:
+        client = create_qbit_client(
+            QbitConfig(host=web.host, username="o", password="p")
+        )
+        web.asked.clear()
+        web.leads = {"app/version": "renew", "renew": "app/version"}
+        web.failing = {"app/version": [307, 307], "renew": [307, 307]}
+
+        assert client.app_version() == "v5.0.0"
+
+    assert web.asked == ["app/version", "renew"] * 2 + ["app/version"]
 
 
 # --- the proxy and the certificate check of one connection
