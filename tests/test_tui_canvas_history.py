@@ -76,6 +76,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
 )
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows.help import keys_of
 from qbit_ops.tui.data import Reading, read_changes
 from qbit_ops.tui.formatting import visible
 from qbit_ops.tui.state import FreshUndoPlan, TuiController
@@ -636,7 +637,7 @@ def test_the_help_lists_the_keys_of_the_history_in_their_order() -> None:
     left, right = map(rows[top].index, ("On This Tab", "Everywhere"))
     said = [row[left:right].strip() for row in rows[top + 2 : top + 12]]
     wanted = [
-        *("Move +↑ ↓", "Day Before, After +← →"),
+        *("Move +↑ ↓ pgup pgdn home end", "Day Before, After +← →"),
         *("Next View +tab", "Previous View +shift tab"),
         *("Show in Torrents +enter", "Today +esc"),
         *("", "Undo This Change +u", "", ""),
@@ -645,28 +646,27 @@ def test_the_help_lists_the_keys_of_the_history_in_their_order() -> None:
         assert re.fullmatch(pattern, line), (line, pattern)
 
 
-#: The keys that move along the list: they act, and the help leaves them out.
-_UNLISTED = {"pageup", "pagedown", "home", "end"}
+_MOVES = ("up", "down", "pageup", "pagedown", "home", "end")
 _SPELLED = {
-    "↑ ↓": ("up", "down"),
+    "↑ ↓ pgup pgdn home end": _MOVES,
     "← →": ("left", "right"),
     "shift tab": ("shift+tab",),
     "esc": ("escape",),
 }
 
 
-def test_a_key_that_acts_is_listed_unless_it_moves_along_the_list() -> None:
+def test_a_key_is_listed_when_it_acts() -> None:
     listed = {
         key
-        for entry in HistoryPage.keys
+        for entry in keys_of(_page(_shell(_events())))
         if entry
         for key in _SPELLED.get(entry[1], (entry[1],))
     }
-    named = ("up", "down", "left", "right", "tab", "shift+tab", "enter")
+    named = (*_MOVES, "left", "right", "tab", "shift+tab", "enter")
     others = ("escape", "space", "backspace", "delete", "ctrl+r", "ctrl+a")
     acting: set[str] = set()
     shell: Shell | None = None
-    for key in (*string.printable.strip(), *named, *others, *_UNLISTED):
+    for key in (*string.printable.strip(), *named, *others):
         if shell is None:
             shell = _shell(_events(), _moved(5))
             for opened in ("down", "down", "down"):  # to the change
@@ -675,8 +675,7 @@ def test_a_key_that_acts_is_listed_unless_it_moves_along_the_list() -> None:
             acting.add(key)
             shell = None
 
-    assert acting == listed | _UNLISTED
-    assert not listed & _UNLISTED
+    assert acting == listed
 
 
 def test_the_footer_announces_enter_and_escape_only_when_they_act() -> None:

@@ -35,7 +35,14 @@ EVERYWHERE: tuple[tuple[str, str] | None, ...] = (
     ("Help", "?"),
     ("Quit", "q"),
 )
+#: The line of a page moved along as a list, and what the help says of it.
+_MOVE, _ALONG = ("Move", "↑ ↓"), ("Move", "↑ ↓ pgup pgdn home end")
 _GUTTER = 8
+
+
+def keys_of(page: Page) -> tuple[tuple[str, str] | None, ...]:
+    """The keys of a page, those of every list with it when it is one."""
+    return tuple(_ALONG if key == _MOVE else key for key in page.keys)
 
 
 class HelpWindow(Window):
@@ -55,7 +62,7 @@ class HelpWindow(Window):
         self.title(frame, x, y, width, "Keyboard Shortcuts")
         left, half = x + 5, (width - 10 - _GUTTER) // 2
         right = left + half + _GUTTER
-        lists = [EVERYWHERE, *(page.keys for page in self._pages)]
+        lists = [EVERYWHERE, *map(keys_of, self._pages)]
         # Short, the blank rows and the repository go, and the version
         # stands under the shorter column.
         short = narrow.short(frame.height)

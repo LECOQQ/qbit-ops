@@ -35,4 +35,13 @@ shows the keys that matter there.
 | `?` | Help |
 | `q` | Quit |
 
+## 📜 In a list
+
+In Torrents, Trackers and History, these keys move faster than `↑` `↓`:
+
+| Key | What it does |
+|---|---|
+| `pgup` `pgdn` | One screen up or down (Page Up, Page Down) |
+| `home` `end` | First or last line |
+
 The mouse works too: click a tab, a line or a button.
