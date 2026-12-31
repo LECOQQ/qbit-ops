@@ -17,7 +17,7 @@ qbit-ops is container-integration tested against these exact versions:
 | 5.3.0 | 2.16.2 | amd64 |
 | 5.3.1 | 2.16.2 | amd64 |
 
-This does **not** mean “all qBittorrent versions from 4.6 to 5.2 are supported”. Compatibility claims must always cite exact tested versions -- never a version range.
+This does **not** mean that every version in between is supported. Compatibility claims must always cite exact tested versions -- never a version range.
 
 ## 🩺 What `doctor` reports
 
