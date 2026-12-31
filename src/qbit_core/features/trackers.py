@@ -19,7 +19,14 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cache
 from typing import Any, Literal
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import (
+    parse_qsl,
+    quote_plus,
+    unquote,
+    unquote_plus,
+    urlsplit,
+    urlunsplit,
+)
 
 from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.qbit.client import failure_text
@@ -1555,36 +1562,17 @@ def _parse_passkey_template(
     )
 
 
-def _build_query_passkey_url(
-    url: str,
-    passkey_param: str,
-    new_passkey: str,
-) -> str:
-    """Return a tracker URL with a specific query parameter replaced."""
-    parsed_url = urlsplit(url)
-    query_params = parse_qsl(parsed_url.query, keep_blank_values=True)
-
-    replaced = False
-    updated_params: list[tuple[str, str]] = []
-    for key, value in query_params:
-        if key == passkey_param:
-            updated_params.append((key, new_passkey))
-            replaced = True
-        else:
-            updated_params.append((key, value))
-
-    if not replaced:
-        updated_params.append((passkey_param, new_passkey))
-
-    return urlunsplit(
-        (
-            parsed_url.scheme,
-            parsed_url.netloc,
-            parsed_url.path,
-            urlencode(updated_params),
-            parsed_url.fragment,
-        )
-    )
+def _query_value_spans(url: str, parameter: str) -> list[tuple[int, int]]:
+    """Locate the non-empty values a URL's query gives a parameter."""
+    before_fragment = url.partition("#")[0]
+    end = len(before_fragment.partition("?")[0])
+    spans: list[tuple[int, int]] = []
+    for pair in before_fragment[end + 1 :].split("&"):
+        end += 1 + len(pair)
+        name, _, value = pair.partition("=")
+        if value and unquote_plus(name) == parameter:
+            spans.append((end - len(value), end))
+    return spans
 
 
 def _match_path_passkey(
@@ -1623,20 +1611,14 @@ def _build_path_passkey_url(
     placeholder_index: int,
     new_passkey: str,
 ) -> str:
-    """Return a tracker URL with its passkey path segment replaced."""
-    parsed_actual = urlsplit(actual_url)
-    actual_segments = parsed_actual.path.split("/")
-    actual_segments[placeholder_index] = new_passkey
-
-    return urlunsplit(
-        (
-            parsed_actual.scheme,
-            parsed_actual.netloc,
-            "/".join(actual_segments),
-            parsed_actual.query,
-            parsed_actual.fragment,
-        )
-    )
+    """Return a tracker URL with its passkey path segment replaced, and
+    every other character as it was."""
+    address = re.split(r"[?#]", actual_url, maxsplit=1)[0]
+    segments = address.split("/")
+    # Counted from the end: the scheme and the host come before the path.
+    path_length = len(urlsplit(actual_url).path.split("/"))
+    segments[placeholder_index - path_length] = new_passkey
+    return "/".join(segments) + actual_url[len(address) :]
 
 
 def fill_passkey_template(template: str, passkey: str) -> str:
@@ -1644,22 +1626,16 @@ def fill_passkey_template(template: str, passkey: str) -> str:
 
     `template` must place the placeholder the same way `replace-passkey`
     requires (see `_parse_passkey_template`): a full query parameter
-    value or a full path segment. Reuses that command's own builders, so
-    a query-position value is percent-encoded like any other query
-    parameter and a path-position value is inserted as-is -- the same
-    rules that already govern a real passkey fetched from qBittorrent.
-    Raises `RuntimeError` when the placeholder is missing, duplicated,
-    or not in one of those two positions.
+    value or a full path segment. A query-position value is
+    percent-encoded and a path-position value is inserted as-is, as that
+    command does; the rest of the template is left as written. Raises
+    `RuntimeError` when the placeholder is missing, duplicated, or not in
+    one of those two positions.
     """
-    _scheme, _netloc, mode, position = _parse_passkey_template(template)
-    stripped_template = template.strip()
-
-    if mode == "query":
-        assert isinstance(position, str)
-        return _build_query_passkey_url(stripped_template, position, passkey)
-
-    assert isinstance(position, int)
-    return _build_path_passkey_url(stripped_template, position, passkey)
+    mode = _parse_passkey_template(template)[2]
+    return template.strip().replace(
+        PASSKEY_PLACEHOLDER, quote_plus(passkey) if mode == "query" else passkey
+    )
 
 
 # Longer than the words of an announce path (`announce`, `torrents`), any
@@ -1959,15 +1935,6 @@ def plan_passkey_rotation(
     )
 
 
-def _query_passkeys(url: str, parameter: str) -> list[str]:
-    """Return the non-empty values a URL gives its passkey parameter."""
-    return [
-        value
-        for key, value in parse_qsl(urlsplit(url).query)
-        if key == parameter
-    ]
-
-
 def _hostname_or_none(url: str) -> str | None:
     try:
         return urlsplit(url).hostname
@@ -2019,23 +1986,21 @@ def plan_tracker_passkey_replacement(
         if mode == "query":
             assert isinstance(position, str)
             matching_urls = []
+            stale_urls = {}
             for url in _get_matching_tracker_urls(
                 trackers, query_base_url, "without-query"
             ):
-                current = _query_passkeys(url, position)
-                if current:
-                    matching_urls.append(url)
-                    old_passkeys.update(current)
-            stale_urls = {
-                matching_url: updated_url
-                for matching_url in matching_urls
-                if (
-                    updated_url := _build_query_passkey_url(
-                        matching_url, position, new_passkey
+                spans = _query_value_spans(url, position)
+                current = {unquote_plus(url[slice(*span)]) for span in spans}
+                if not current:
+                    continue
+
+                matching_urls.append(url)
+                old_passkeys |= current
+                if current != {new_passkey}:
+                    stale_urls[url] = _replace_spans(
+                        url, spans, quote_plus(new_passkey)
                     )
-                )
-                != matching_url
-            }
         else:
             assert isinstance(position, int)
             matching_urls = []

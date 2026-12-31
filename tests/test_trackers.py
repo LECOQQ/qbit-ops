@@ -989,6 +989,42 @@ def test_plan_passkey_replacement_preserves_dynamic_query_params() -> None:
     ]
 
 
+# (template, address), the key written `old` and the rest as no library
+# would write it back.
+ADDRESSES_WRITTEN_THEIR_OWN_WAY = [
+    (
+        "https://t.example/announce?passkey={passkey}",
+        "https://t.example/announce?name=a%20b&v2&passkey=old&x=",
+    ),
+    (
+        "https://t.example/announce?passkey={passkey}",
+        "https://t.example/announce/?passkey=old&note=old#",
+    ),
+    (
+        "https://t.example/announce/{passkey}",
+        "HTTPS://t.example/announce/old?name=a%20b&v2",
+    ),
+    ("https://t.example/{passkey}/announce", "https://t.example/old/announce?"),
+    ("https://t.example/{passkey}/old", "https://t.example/old/old#"),
+]
+
+
+@pytest.mark.parametrize(
+    ("template", "address"), ADDRESSES_WRITTEN_THEIR_OWN_WAY
+)
+def test_passkey_replacement_changes_nothing_but_the_key(
+    template: str, address: str
+) -> None:
+    client = _AppliesChanges(trackers_by_hash={"hash-a": [{"url": address}]})
+
+    apply_tracker_passkey_replacement(client, _passkey_plan(client, template))
+
+    changed = address.replace("old", NEW_KEY, 1)
+    assert client.trackers_by_hash["hash-a"] == [{"url": changed}]
+    again = _passkey_plan(client, template)
+    assert (again.already_up_to_date, again.changes) == (1, ())
+
+
 def test_plan_passkey_replacement_never_leaks_secret_in_repr() -> None:
     """`PasskeyReplacementChange.stale_urls` uses `field(repr=False)`
     specifically so an accidental `print(change)` or `logger.debug(plan)`
@@ -1268,6 +1304,14 @@ def test_fill_passkey_template_preserves_other_query_params() -> None:
     assert filled == (
         "https://tracker.example/announce"
         "?a=1&passkey=UNMISTAKABLE-NEW-PASSKEY-VALUE&b=2"
+    )
+
+
+def test_fill_passkey_template_leaves_the_rest_as_written() -> None:
+    template = "https://t.example/announce?name=a%20b&v2&passkey={passkey}#"
+
+    assert fill_passkey_template(template, NEW_KEY) == template.replace(
+        "{passkey}", NEW_KEY
     )
 
 
