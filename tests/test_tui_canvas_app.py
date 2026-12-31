@@ -476,6 +476,49 @@ async def test_peers_are_read_only_while_they_show() -> None:
         assert peers_read() == before
 
 
+async def test_a_terminal_without_the_focus_gets_one_image_a_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, images = 100.0, 0
+    app = _app(library_client(), clock=lambda: now)
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: "United States" in _screen(app))
+        draw = app.shell.draw
+
+        def counted(width: int, height: int) -> Frame:
+            nonlocal images
+            images += 1
+            return draw(width, height)
+
+        monkeypatch.setattr(app.shell, "draw", counted)
+
+        def drawn(seconds: int) -> int:
+            """The images of so many seconds, the globe turning."""
+            nonlocal now, images
+            images = 0
+            for _ in range(20 * seconds):
+                now += 0.05
+                app.canvas.tick()
+            return images
+
+        assert drawn(5) > 12
+        app.post_message(events.AppBlur())
+        await _until(pilot, lambda: not app.app_focus)
+        assert 4 <= drawn(5) <= 6
+
+        # What is read meanwhile is kept, and waits for the next image.
+        images, read = 0, app.controller.state.visible
+        app._refresh_library()
+        await _until(pilot, lambda: app.controller.state.visible is not read)
+        await pilot.pause(0.05)
+        assert images == 0
+
+        app.post_message(events.AppFocus())
+        await _until(pilot, lambda: app.app_focus)
+        assert images
+        assert drawn(5) > 12
+
+
 async def test_peers_are_read_on_the_way_back_to_the_globe() -> None:
     client = library_client()
     answer, maindata = threading.Event(), client.sync_maindata

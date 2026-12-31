@@ -17,7 +17,7 @@ from textual.widget import Widget
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.frame import Cell, Frame, changes
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.canvas.stage import DRIFTING, MOVING
+from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL
 
 #: The timer comes a little before or after its time. What is drawn every
 #: turn or two is drawn then: waiting for the turn after would halve its
@@ -67,6 +67,21 @@ class CanvasScreen(Widget, can_focus=True):
         self._frame: Frame | None = None
         self._strips: dict[int, Strip] = {}
         self._due = 0.0
+        #: Whether the terminal has the focus. One that never says keeps it.
+        self._focused = True
+
+    def on_mount(self) -> None:
+        self.watch(self.app, "app_focus", self._focus_moved, init=False)
+
+    def _focus_moved(self, focused: bool) -> None:
+        self._focused = focused
+        self.changed()
+
+    def changed(self) -> None:
+        """What is shown was read again: without the focus, it waits for the
+        next image."""
+        if self._focused:
+            self.paint()
 
     def tick(self) -> None:
         """Draw again if something may have moved since the last image."""
@@ -83,6 +98,8 @@ class CanvasScreen(Widget, can_focus=True):
         spans = changes(self._frame, frame)
         self._frame = frame
         pace = self.shell.pace()
+        if not self._focused:
+            pace = max(STILL, pace)
         self._due = now + pace - (_EARLY if pace <= DRIFTING else 0)
         # Textual sends a line from its first column for each region of it:
         # the runs of a line go as one.

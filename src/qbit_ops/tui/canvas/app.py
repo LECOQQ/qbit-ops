@@ -544,7 +544,7 @@ class CanvasApp(SafeTraceApp):
         name = event.worker.name
         if controller is None:
             self._apply_instances(result, error)
-            self.canvas.paint()
+            self.canvas.changed()
             return
         # Whoever asked for some work waits for its end, whatever happened
         # to the connection since. What the disk says is of no connection.
@@ -572,7 +572,7 @@ class CanvasApp(SafeTraceApp):
                 apply(controller, result, error)
         except Exception as defect:
             self._halt(controller, defect)
-        self.canvas.paint()
+        self.canvas.changed()
 
     def _run_work(
         self,
