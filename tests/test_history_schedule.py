@@ -48,6 +48,19 @@ MARK = "# added by qbit-ops history schedule"
 THEIRS = (
     b'# mine\nMAILTO=""\n5 4 * * *\tbackup \xe9 100\\%  \r\n\n0 0 * * * x\n'
 )
+# Debian's, from 12 on, and Ubuntu's list these two bytes as text.
+_AS_DEBIAN = f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+
+kept = Path(os.environ["HOME"], "crontab")
+if sys.argv[1] == "-l":
+    listed = kept.read_bytes().replace(b"\\r", b"\\\\r")
+    sys.stdout.buffer.write(listed.replace(b"\\b", b"\\\\b"))
+else:
+    kept.write_bytes(sys.stdin.buffer.read())
+"""
+
 runner = CliRunner()
 
 
@@ -142,7 +155,8 @@ def _apply(*arguments: str) -> Any:
 
 def _line(desk: _Desk, minutes: str = "*/15", instance: str = "") -> str:
     return (
-        f"{minutes} * * * * {desk.program} history record{instance} "
+        f"{minutes} * * * * /usr/bin/env HOME={desk.home} "
+        f"{desk.program} history record{instance} "
         f">/dev/null 2>&1 {MARK}"
     )
 
@@ -207,7 +221,9 @@ def test_the_line_is_replaced_where_it_was() -> None:
 def test_the_command_carries_what_chooses_the_files_and_no_secret(
     desk: _Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert recording_command([]) == f"{desk.program} history record"
+    assert recording_command([]) == (
+        f"/usr/bin/env HOME={desk.home} {desk.program} history record"
+    )
 
     monkeypatch.setenv("XDG_CONFIG_HOME", "/some folder/100%")
     monkeypatch.setenv("XDG_STATE_HOME", "relative/ignored")
@@ -218,7 +234,11 @@ def test_the_command_carries_what_chooses_the_files_and_no_secret(
     monkeypatch.setenv("QBIT_API_KEY", SECRET)
     command = recording_command(["--instance", "box"])
 
+    # Quoted whole: systemd takes no quote inside a word.
+    assert " 'XDG_CONFIG_HOME=/some folder/100%' " in command
     assert shlex.split(command) == [
+        "/usr/bin/env",
+        f"HOME={desk.home}",
         "XDG_CONFIG_HOME=/some folder/100%",
         f"QBIT_OPS_ENV_FILE={desk.home}/here.env",
         "TZ=Europe/Paris",
@@ -228,16 +248,6 @@ def test_the_command_carries_what_chooses_the_files_and_no_secret(
         "--instance",
         "box",
     ]
-
-
-def test_another_home_than_the_one_cron_gives_is_carried(
-    desk: _Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        history_schedule, "_login", lambda: ("user", Path("/home/user"))
-    )
-
-    assert recording_command([]).startswith(f"HOME={desk.home} ")
 
 
 @pytest.mark.parametrize(
@@ -261,7 +271,7 @@ def test_the_line_names_the_link_that_stays_through_an_upgrade(
         desk.program.symlink_to(program)
     monkeypatch.setattr(sys, "argv", [str(program)])
 
-    named = recording_command([]).split()[0]
+    named = recording_command([]).split()[2]
 
     assert named == str(desk.program if on_path else program)
 
@@ -332,6 +342,38 @@ def test_a_crontab_that_cannot_be_read_is_never_taken_as_empty(
     assert (desk.crontab, tried) == (None, [])
 
 
+@pytest.mark.parametrize("command", ["schedule", "unschedule"])
+def test_windows_line_ends_debian_lists_as_text_are_not_written_back(
+    desk: _Desk, tried: list[str], command: str
+) -> None:
+    desk.answer_crontab(_AS_DEBIAN)
+    ours = _line(desk).encode() + b"\r\n" if command == "unschedule" else b""
+    theirs = b"SHELL=/bin/bash\r\n# note\r\n5 4 * * * backup\n"
+    desk.kept.write_bytes(theirs + ours)
+
+    for asked in ([command], [command, "--no-dry-run", "--yes"]):
+        result = _run(*asked)
+        assert result.exit_code == 1
+        assert "Windows line ends" in result.stderr
+        assert "nothing was written" in result.stderr
+    assert (desk.crontab, tried) == (theirs + ours, [])
+
+    remedy = " ".join(result.stderr.split()).split("with `")[1].split("`")[0]
+    subprocess.run(["/bin/sh", "-c", remedy], check=True)
+    assert _apply(command).exit_code == 0
+    left = theirs.replace(b"\r", b"")
+    added = _line(desk).encode() + b"\n" if command == "schedule" else b""
+    assert desk.crontab == left + added
+
+
+def test_our_own_line_is_known_with_a_windows_line_end(desk: _Desk) -> None:
+    desk.answer_crontab(_AS_DEBIAN)
+    desk.kept.write_bytes(b"a\n" + _line(desk).encode() + b"\r\nb\n")
+
+    assert _apply("unschedule").exit_code == 0
+    assert desk.crontab == b"a\nb\n"
+
+
 def test_a_crontab_changed_since_it_was_shown_is_left_alone(
     desk: _Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -352,6 +394,7 @@ def test_a_crontab_changed_since_it_was_shown_is_left_alone(
     [
         ("echo 'bad minute' >&2; exit 1", "did not change: bad minute."),
         ("echo x > {kept}", "does not read back as it was written"),
+        ("cat > {kept}; chmod 0 {kept}", "cannot be read back after the write"),
     ],
 )
 def test_a_write_that_fails_is_said(
@@ -368,6 +411,7 @@ def test_a_write_that_fails_is_said(
         replace_crontab(THEIRS, THEIRS + b"0 0 * * * y\n")
 
     assert said in str(caught.value)
+    assert "othing was written" not in str(caught.value)
 
 
 @pytest.mark.parametrize("contained", [False, True])
@@ -404,6 +448,12 @@ def test_windows_is_given_a_command_of_its_own(
     )
     with pytest.raises(NoCrontabError):
         read_crontab()
+
+    # What that line has no room for is said.
+    assert "Set for it too" not in _run("schedule").stderr
+    monkeypatch.setenv("QBIT_OPS_ENV_FILE", str(desk.settings))
+    said = _run("schedule").stderr.replace("\n", "")
+    assert f"in this shell: QBIT_OPS_ENV_FILE={desk.settings}" in said
 
 
 # --- running the line as cron does ----------------------------------------
@@ -695,15 +745,15 @@ def _fill_the_calendar(desk: _Desk, web: FakeWebApi, box: FakeWebApi) -> None:
     )
     assert "Done: cron records" in applied
     [line] = our_lines(desk.kept.read_bytes())
-    # The home of this test is not the one of the user who runs it.
-    assert f"* * * * HOME={desk.home} {desk.program}" in line
+    assert f"* * * * /usr/bin/env HOME={desk.home} {desk.program}" in line
     # The readings are dated to the second.
     time.sleep(1.1)
     _has_sent(web, 105)
     _has_sent(box, 107)
     ran = subprocess.run(
         ["/bin/sh", "-c", line.split(None, 5)[5]],
-        env={"PATH": "/usr/bin:/bin", "SHELL": "/bin/sh"},
+        # As under a crontab that sets another home for all its lines.
+        env={"HOME": "/", "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh"},
         capture_output=True,
         text=True,
         check=True,

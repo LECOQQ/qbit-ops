@@ -30,6 +30,7 @@ __all__ = [
     "ScheduleError",
     "cron_line",
     "in_a_container",
+    "left_out",
     "our_lines",
     "read_crontab",
     "recording_command",
@@ -89,19 +90,26 @@ def recording_command(instance: Sequence[str]) -> str:
         # Text to show: nothing is started from it.
         # nosemgrep
         return subprocess.list2cmdline(words)
-    settings = [
-        f"{name}={shlex.quote(value)}" for name, value in _carried().items()
-    ]
-    return " ".join([*settings, shlex.join(words)])
+    # `env` rather than the shell sets them: a systemd unit runs none.
+    settings = [f"{name}={value}" for name, value in _carried().items()]
+    return shlex.join(["/usr/bin/env", *settings, *words])
+
+
+def left_out() -> list[str]:
+    """The variables a Windows command line cannot carry, to be said."""
+    if os.name != "nt":
+        return []
+    carried = _carried()
+    del carried["HOME"]
+    return [f"{name}={value}" for name, value in carried.items()]
 
 
 def _carried() -> dict[str, str]:
-    """What this shell sets that decides which files are read, or on which
-    day an amount counts, and that cron would not have. Never a secret."""
-    carried: dict[str, str] = {}
+    """What decides here which files are read, or on which day an amount
+    counts, and may be otherwise under cron. Never a secret."""
     home = Path.home()
-    if home != _login()[1]:
-        carried["HOME"] = str(home)
+    # Always: a crontab may set another one for all its lines.
+    carried = {"HOME": str(home)}
     for name, usual in (
         ("XDG_CONFIG_HOME", ".config"),
         ("XDG_STATE_HOME", ".local/state"),
@@ -179,7 +187,13 @@ def replace_crontab(before: bytes, after: bytes) -> None:
             "the command again."
         )
     answer = _run_crontab("-", text=after)
-    found = read_crontab()
+    try:
+        found = read_crontab()
+    except ScheduleError:
+        raise ScheduleError(
+            "Your crontab cannot be read back after the write: check it with "
+            "`crontab -l`."
+        ) from None
     if found == after:
         return
     if found == before:
@@ -236,14 +250,24 @@ def our_lines(crontab: bytes) -> list[str]:
 
 
 def _is_ours(line: bytes) -> bool:
-    return line.rstrip().endswith(_MARK.encode())
+    # A line end of Windows, as Debian's lists it, may have been added.
+    return line.rstrip().removesuffix(b"\\r").endswith(_MARK.encode())
 
 
 def with_line(crontab: bytes, line: str | None) -> bytes:
     """`crontab` with `line` where ours was, at the end when it had none, or
-    without ours for `None`. Every other byte is kept."""
+    without ours for `None`. Every other byte is kept, or it is refused."""
     lines = crontab.split(b"\n")
     ours = [index for index, each in enumerate(lines) if _is_ours(each)]
+    # How Debian's lists a carriage return: written back, it would be those
+    # two characters, and break a `SHELL=` for every line below it.
+    if any(each.endswith(b"\\r") and not _is_ours(each) for each in lines):
+        raise ScheduleError(
+            "Your crontab has Windows line ends, which cannot be written back "
+            "as they were: nothing was written. Take them out with "
+            "`crontab -l | sed 's/\\\\r$//' | crontab -`, then run the command "
+            "again."
+        )
     if line is not None:
         written = os.fsencode(line)
         if ours:

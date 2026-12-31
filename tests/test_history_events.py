@@ -182,11 +182,11 @@ def test_a_silence_that_spans_an_absence_says_so() -> None:
     ("silent_at", "back_at", "watched"),
     [
         ((0, 172_800), 172_805, False),
-        ((0, 60, 3_660, 3_720), 3_780, False),
-        ((0, 60), 3_660, False),
-        ((0,), 301, False),
-        ((0,), 300, True),
-        ((0, 300, 600), 900, True),
+        ((0, 60, 3_961, 4_021), 4_081, False),
+        ((0, 60), 3_961, False),
+        ((0,), 3_901, False),
+        ((0,), 3_900, True),
+        ((0, 3_900, 7_800), 11_700, True),
     ],
 )
 def test_a_silence_remembers_a_hole_however_many_readings_follow(
@@ -211,25 +211,28 @@ def test_a_silence_remembers_a_hole_however_many_readings_follow(
         assert (back.seconds, back.observed) == (back_at, watched)
 
 
-def test_a_tracker_nothing_is_said_about_is_not_watched() -> None:
+@pytest.mark.parametrize(("back_at", "watched"), [(65, True), (66, False)])
+def test_a_tracker_nothing_is_said_about_for_long_is_not_watched(
+    back_at: int, watched: bool
+) -> None:
     down = {"one.example": False}
     unknown = [
         _read(NOON + timedelta(minutes=minute), _torrent())
-        for minute in (4, 8, 12)
+        for minute in (20, 40, 60)
     ]
 
     steps = _run(
         _read(NOON, _torrent(), answers=down),
         *unknown,
         _read(
-            NOON + timedelta(minutes=13),
+            NOON + timedelta(minutes=back_at),
             _torrent(),
             answers={"one.example": True},
         ),
     )
 
     (back,) = steps[-1].events
-    assert (back.seconds, back.observed) == (13 * 60, False)
+    assert (back.seconds, back.observed) == (back_at * 60, watched)
 
 
 def test_a_silent_instance_is_dated_and_keeps_the_counters() -> None:

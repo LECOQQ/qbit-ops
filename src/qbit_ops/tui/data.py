@@ -38,9 +38,10 @@ from qbit_ops.changes_store import (
 )
 from qbit_ops.history_store import HistoryFileError
 
-#: How often each datum is read while its instance is on screen. History
-#: calls a tracker watched only when it hears of it every five minutes, and
-#: a server that embeds no tracker list costs one call per torrent.
+#: How often each datum is read while its instance is on screen. A page says
+#: since when a tracker is silent only when it heard of it in the last five
+#: minutes, and a server that embeds no tracker list costs one call per
+#: torrent.
 TRACKERS_SECONDS = 240.0
 #: One call per save path, 32 at most.
 FREE_SPACE_SECONDS = 300.0

@@ -45,6 +45,7 @@ from qbit_ops.history_schedule import (
     ScheduleError,
     cron_line,
     in_a_container,
+    left_out,
     our_lines,
     read_crontab,
     recording_command,
@@ -151,15 +152,16 @@ def schedule(
         except NoCrontabError as error:
             _leave_to_another_scheduler(error, command, every)
         line = cron_line(command, every)
-        after = with_line(before, line)
-        if after == before:
+        replaced = our_lines(before)
+        if replaced == [line]:
             _show("Already in your crontab:", [line])
             if not dry_run:
                 _try(line)
                 rendering.print_notice("It works when run as cron runs it.")
             rendering.print_notice("Nothing to change.")
             return
-        if replaced := our_lines(before):
+        after = with_line(before, line)
+        if replaced:
             _show("To take out of your crontab:", replaced)
         _show("To add to your crontab:", [line])
         if _goes_ahead("history schedule", dry_run, assume_yes):
@@ -193,9 +195,10 @@ def unschedule(
                 "Nothing to change: qbit-ops has no line in your crontab."
             )
             return
+        after = with_line(before, None)
         _show("To take out of your crontab:", lines)
         if _goes_ahead("history unschedule", dry_run, assume_yes):
-            replace_crontab(before, with_line(before, None))
+            replace_crontab(before, after)
             rendering.print_notice("Done: cron no longer records the history.")
 
 
@@ -285,6 +288,10 @@ def _leave_to_another_scheduler(
             f"Have another scheduler run this every {every} minutes:"
         )
         rendering.print_under_error(command)
+        if missing := left_out():
+            rendering.print_under_error(
+                f"Set for it too, as in this shell: {', '.join(missing)}"
+            )
     raise typer.Exit(code=ExitCode.ERROR)
 
 
