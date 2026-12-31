@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs
@@ -20,11 +21,13 @@ import requests
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.errors import QbitAuthenticationError
 from qbit_core.features.space import read_free_space
 from qbit_core.qbit.client import create_qbit_client
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
 from qbit_ops.cli.commands import status as status_module
+from qbit_ops.tui.state import TuiController
 
 _KEY = "UNMISTAKABLE-SESSION-KEY"
 # The timeout of a request the server stays silent on, until the test ends.
@@ -402,6 +405,23 @@ def test_a_login_that_fails_on_renewal_is_the_last_one_tried(
     listed = (_DEFAULT, *_USED) if expiring == "/b" else _USED
     assert _disks(payload) == [(path, read.get(path)) for path in listed]
     assert server.logins == 2
+
+
+@pytest.mark.tui
+@pytest.mark.parametrize("expiring", ["app/defaultSavePath", "/b"])
+@pytest.mark.parametrize("answer", ["500", "503", "cut", "403"])
+def test_a_login_that_fails_on_renewal_is_the_last_one_of_the_tui(
+    server: _Server, answer: str, expiring: str
+) -> None:
+    controller = TuiController(client_factory=lambda: _client(server))
+    controller.refresh()
+    server.expiring = {expiring}
+    server.renewal = _ANSWERS[answer]
+
+    with suppress(QbitAuthenticationError):
+        controller.collect_free_space()
+
+    assert (server.logins, server.rebuffed) == (2, [expiring])
 
 
 @pytest.mark.parametrize(

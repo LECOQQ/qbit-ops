@@ -99,7 +99,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         MAX_FREE_SPACE_READS DiskFreeSpace
         SpaceDisk SpaceFolder SpaceRest SpaceTorrent SpaceUsage
         build_space_usage disk_path free_space_by_disk free_space_of
-        read_free_space split_smallest
+        read_free_space read_free_space_lent split_smallest
     """,
     "qbit_core.features.history": """
         Bucket Counter HistoryDay HistoryEvent HistoryGrouping HistoryReport

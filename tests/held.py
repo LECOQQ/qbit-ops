@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 
 from qbit_ops.tui.state import TuiController
@@ -46,7 +47,12 @@ class _Lock:
         if not blocking:
             return False
         self.waited.set()
-        return self._lock.acquire(timeout=timeout)
+        if timeout >= 0:
+            return self._lock.acquire(timeout=timeout)
+        # Slow to wake: a thread that asks again at once comes first.
+        while not self._lock.acquire(blocking=False):
+            time.sleep(0.01)
+        return True
 
     def release(self) -> None:
         self._lock.release()
