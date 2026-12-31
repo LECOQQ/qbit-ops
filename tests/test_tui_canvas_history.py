@@ -1065,6 +1065,99 @@ def test_a_silence_gets_longer_with_nothing_new(
     assert not _current(shell).ongoing
 
 
+def _told() -> RecordedHistory:
+    """An instance and a tracker silent since 10:00, after two arrivals."""
+    since = _at(0, 10)
+    history = _recorded(d0=1)
+    history.events = [
+        _silent(0, "tracker.example"),
+        HistoryEvent(at=since, kind="instance_silent"),
+        _arrived(1, "example-1.iso"),
+        _arrived(1, "example-2.iso"),
+    ]
+    history.state = RecorderState(
+        seen_at=since + 60,
+        silent_trackers={"tracker.example": Silence(since, since)},
+        silence=Silence(since, since),
+        answered={"tracker.example": since - 60},
+    )
+    return history
+
+
+def _state(**fields: Any) -> Callable[[RecordedHistory], RecordedHistory]:
+    def changed(history: RecordedHistory) -> RecordedHistory:
+        assert history.state is not None
+        return replace(history, state=replace(history.state, **fields))
+
+    return changed
+
+
+def _other_arrival(history: RecordedHistory) -> RecordedHistory:
+    events = [*history.events]
+    events[2] = replace(events[2], subject="other.iso")
+    return replace(history, events=events)
+
+
+_LATER = Silence(_at(0, 10) + 60, _at(0, 10) + 60)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        _state(silence=None),
+        _state(silent_trackers={"tracker.example": _LATER}),
+        _state(answered={}),
+        _other_arrival,
+        {"hash": f"{9:040x}"},
+        {"added_on": _at(0)},
+        {"size": 7 * _GIB},
+    ],
+    ids=[
+        "the instance answers",
+        "the tracker is silent again",
+        "its start was not seen",
+        "another event",
+        "another torrent of that name",
+        "added again",
+        "another size",
+    ],
+)
+def test_a_page_already_read_shows_what_a_new_one_would(
+    change: Callable[[RecordedHistory], RecordedHistory] | dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "time", lambda: float(_at(0, 12)))
+    there = [torrent(n, added_on=_at(1), size=n * _GIB) for n in (1, 2)]
+    shell = shell_on(library_client(torrents=there))
+    state = shell.stage.controller.state
+    state.history, state.history_recording = Reading(_told()), True
+    state.changes = Reading((_moved(2),))
+    shell.press_key("5")
+
+    def every() -> list[str]:
+        shell.press_key("escape")
+        images = [screen(shell)]
+        for _ in range(3):
+            shell.press_key("down")
+            images.append(screen(shell))
+        return images
+
+    before = every()
+    if isinstance(change, dict):
+        there[0].update(change)
+    else:
+        state.history = Reading(change(_told()))
+    shell.stage.controller.refresh()
+    kept = every()
+    shell.pages = tuple(
+        HistoryPage(shell.stage) if isinstance(page, HistoryPage) else page
+        for page in shell.pages
+    )
+
+    assert kept != before
+    assert kept == every()
+
+
 def test_an_arrival_shows_its_torrent_as_it_is_now() -> None:
     there = torrent(1, added_on=_at(1), size=3 * _GIB, ratio=1.0)
     shell = shell_on(library_client(torrents=[there]))

@@ -127,8 +127,9 @@ _FIND_TORRENTS_DESCRIPTION = (
     "`tracker` and `unregistered` read trackers: add a cheaper filter.\n\n"
     f"`sort` is one of {_SORT_FIELDS}; `descending` reverses it. Results "
     "are capped: `matched` counts them all, `next_offset` is where to "
-    "resume (`null` at the end). `unknown_values` counts torrents a bound "
-    "could not judge."
+    "resume (`null` at the end). Later pages come from the list the first "
+    "one read, for a minute at most: call without `offset` for the current "
+    "state. `unknown_values` counts torrents a bound could not judge."
 )
 
 

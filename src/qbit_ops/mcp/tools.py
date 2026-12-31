@@ -239,8 +239,8 @@ def _found(
     descending: bool,
     minute: int,
 ) -> tuple[Selection, FreedEstimate | None]:
-    """All that `find_torrents` pages through, in order. The last one is kept
-    for the pages that follow, until `minute` changes."""
+    """All that `find_torrents` pages through, in order. Kept until the next
+    list, for the pages asked in the same `minute`."""
     selection, _ = select_torrents(client, torrent_filter(**vars(filters)))
     freed = None
     if order is TorrentSortField.FREED:
@@ -282,11 +282,11 @@ def find_torrents(
     in context.
 
     Filters go through `torrent_filter` and `select_torrents`, the same
-    engine `aggregate_stats` and every CLI selector use, so this tool's
-    answer can never diverge from theirs on the same arguments.
+    engine `aggregate_stats` and every CLI selector use, so a first page
+    can never diverge from their answer on the same arguments.
 
-    A first page always reads the library. The next ones come from what it
-    read, for a minute at most.
+    A first page always reads the library. The next ones, in any order, come
+    from what it read, for a minute at most.
     """
     order = sort_field(sort, descending)
     bound = _bounded(limit)
@@ -300,7 +300,7 @@ def find_torrents(
     snapshots = selection.matched
     shown = snapshots[start : start + bound]
     next_offset = start + len(shown)
-    if next_offset >= len(snapshots):
+    if not start and next_offset >= len(snapshots):
         _found.cache_clear()
     return {
         "matched": len(snapshots),

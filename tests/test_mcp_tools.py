@@ -437,6 +437,22 @@ def test_the_pages_of_one_list_read_the_library_once(
     assert _listings(client) == 1
 
 
+def test_pages_in_any_order_neither_skip_nor_repeat_a_torrent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    client = _library(200)
+    seen: list[str] = []
+    for offset in (0, 150, 50, 100):
+        page = tools.find_torrents(client, limit=50, offset=offset)
+        seen += [row["hash"] for row in page["torrents"]]
+        # Between two pages, the first ones leave.
+        del client.torrents[:2]
+
+    assert len(set(seen)) == len(seen) == 200
+    assert _listings(client) == 1
+
+
 def test_a_page_of_another_list_reads_the_library_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
