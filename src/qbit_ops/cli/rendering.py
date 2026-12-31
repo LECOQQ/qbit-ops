@@ -1369,7 +1369,7 @@ def _render_torrent_explanation(report: ExplanationReport) -> None:
 
         for command in finding.next_commands:
             console.print()
-            console.print(Text.assemble("  Next  ", literal(command)))
+            print_line(f"  Next  {command}")  # a wrap would cut it
 
 
 def render_explanation(report: ExplanationReport) -> None:
@@ -1438,7 +1438,7 @@ def render_explanation(report: ExplanationReport) -> None:
         if finding.next_commands:
             console.print("  [bold]Consider[/bold]")
             for command in finding.next_commands:
-                console.print(Text.assemble("    ", literal(command)))
+                print_line(f"    {command}")
 
 
 def render_explanation_report(
