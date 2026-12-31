@@ -86,6 +86,7 @@ from qbit_core.shared.selection import (
     torrent_filter_to_dict,
     validate_selection_request,
     validate_torrent_filter,
+    whole_hash,
     without_inspection_criteria,
 )
 from qbit_core.shared.torrent_states import (
@@ -165,7 +166,7 @@ NO_RATE_LIMIT_MESSAGE = (
 
 _CATEGORY_ACTIONS = ("category_set", "category_clear")
 
-_WHOLE_HASH = re.compile(r"[0-9a-f]{40}")
+_WHOLE_HASH = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 # Shared unbounded defaults. `Range` is frozen, so one instance per type
 # is safe to share -- and it keeps a constructor call out of the
@@ -631,9 +632,23 @@ def list_torrent_snapshots(
     if hashes is None:
         items = client.torrents_info()
     else:
-        wanted = list(hashes)
-        items = client.torrents_info(torrent_hashes=wanted) if wanted else []
+        items = _read_by_hash(client, hashes)
     return tuple(build_torrent_snapshot(torrent) for torrent in items)
+
+
+def _read_by_hash(client: Any, hashes: Collection[str]) -> list[Any]:
+    """The torrents these whole hashes name, and no other one read."""
+    wanted = {value.strip().lower() for value in hashes} - {""}
+    if not wanted:
+        return []
+    # qBittorrent finds a v2 torrent by the first 40 characters alone.
+    asked = sorted({value[:40] for value in wanted})
+    return [
+        torrent
+        for torrent in client.torrents_info(torrent_hashes=asked)
+        if wanted
+        & {get_field_as_string(torrent, "hash").lower(), whole_hash(torrent)}
+    ]
 
 
 def read_torrent_items(client: Any) -> list[Any]:
@@ -718,10 +733,9 @@ def find_torrent(client: Any, torrent_hash: str) -> Any | None:
     empty selector) so the caller can present candidates instead of
     silently picking one torrent.
     """
-    wanted = torrent_hash.strip().lower()
     listed: list[Any] = []
-    if _WHOLE_HASH.fullmatch(wanted):
-        listed = list(client.torrents_info(torrent_hashes=[wanted]))
+    if _WHOLE_HASH.fullmatch(torrent_hash.strip().lower()):
+        listed = _read_by_hash(client, [torrent_hash])
     if not listed:
         listed = list(client.torrents_info())
 
