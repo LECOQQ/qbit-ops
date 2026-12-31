@@ -1055,11 +1055,18 @@ def test_a_tag_a_shell_would_split_gives_no_command(
 
 
 @pytest.mark.parametrize("mode", _MODES)
-def test_a_change_that_fails_is_said_unknown(
-    monkeypatch: pytest.MonkeyPatch, mode: str
+@pytest.mark.parametrize(
+    ("failure", "said"),
+    [(ConnectionError, "unknown"), (RuntimeError, "not_applied")],
+)
+def test_a_change_that_fails_is_said_so_in_our_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    failure: type[Exception],
+    said: str,
 ) -> None:
     fake = _serve(monkeypatch)
-    fake.add_tags_error = RuntimeError(f"/announce/{_SECRET}")
+    fake.add_tags_error = failure(f"/announce/{_SECRET}")
 
     async def use(client: Client) -> Any:
         plan_id = (await _preview(client, **_CHANGES["tag_add"][0]))["plan_id"]
@@ -1067,7 +1074,7 @@ def test_a_change_that_fails_is_said_unknown(
 
     result = _run(use, user=_User(), mode=mode)
 
-    assert result.structured_content["status"] == "unknown"
+    assert result.structured_content["status"] == said
     assert _SECRET not in _text(result)
     assert len(_mutations(fake)) == 1
 
@@ -1153,10 +1160,18 @@ def cutting(monkeypatch: pytest.MonkeyPatch) -> Iterator[_CuttingServer]:
         fake.server_close()
 
 
-@pytest.mark.parametrize("status", [0, 500, 503])
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (0, "unknown"),
+        (503, "unknown"),
+        (409, "not_applied"),
+        (500, "not_applied"),
+    ],
+)
 @pytest.mark.parametrize("change", ["pause", "tag_add"])
 def test_a_change_is_sent_once_whatever_comes_back(
-    cutting: _CuttingServer, change: str, status: int
+    cutting: _CuttingServer, change: str, status: int, said: str
 ) -> None:
     cutting.status = status
     arguments = {**_CHANGES[change][0]}
@@ -1167,8 +1182,29 @@ def test_a_change_is_sent_once_whatever_comes_back(
 
     answer = _run(use, user=_User())
 
-    assert answer["status"] == "unknown"
+    assert answer["status"] == said
     assert len(cutting.changes) == 1
+
+
+def test_a_second_limit_refused_leaves_the_first_in_doubt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _serve(monkeypatch)
+
+    def refuse(**_: Any) -> None:
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(fake, "torrents_set_upload_limit", refuse)
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(
+            client, **_CHANGES["throttle"][0], download_limit="1MB"
+        )
+        return await _apply(client, previewed["plan_id"])
+
+    answer = _run(use, user=_User()).structured_content
+
+    assert answer["status"] == "unknown"
 
 
 def test_a_login_refused_while_sending_is_the_last_thing_sent(
@@ -1186,7 +1222,7 @@ def test_a_login_refused_while_sending_is_the_last_thing_sent(
 
     applied, sent, again = _run(use, user=_User())
 
-    assert applied["status"] == "unknown"
+    assert applied["status"] == "not_applied"
     assert sent.count("auth/login") == 2
     assert again.is_error and cutting.requests == sent
 
@@ -1315,7 +1351,7 @@ def test_a_refused_login_is_not_tried_again_to_fill_the_journal(
 
     applied, sent = _run(use, user=_User())
 
-    assert applied["status"] == "unknown"
+    assert applied["status"] == "not_applied"
     assert sent[-1] == "auth/login" and sent.count("auth/login") == 2
     (entry,) = changes_store.read_journal()
     assert entry.state == "unconfirmed"

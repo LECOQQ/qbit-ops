@@ -23,6 +23,7 @@ from qbit_core.features.trackers import (
     normalize_tracker_host,
     sanitize_tracker_text,
 )
+from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, parse_rate
 from qbit_core.shared.selection import TorrentFilter, normalize_tags
@@ -461,6 +462,19 @@ def apply(
             on_refused_login(error.__cause__)
         if warnings:
             answer["warnings"] = warnings
+        # Two limits are two requests: the first may have been taken.
+        two_requests = None not in (
+            planned.download_limit,
+            planned.upload_limit,
+        )
+        if not (two_requests or went_unanswered(error)):
+            return answer | {
+                "status": "not_applied",
+                "reason": (
+                    "qBittorrent refused the request, or never got it: "
+                    "nothing changed. It is not sent again."
+                ),
+            }
         return answer | {
             "status": "unknown",
             "note": (
