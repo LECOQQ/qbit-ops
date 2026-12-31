@@ -201,6 +201,11 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
         "unterminated subpattern at position 0.",
     ),
     (
+        _built(name_regex="(" * 5000 + ")" * 5000),
+        "--name-regex is not a valid regular expression: too many nested "
+        "groups.",
+    ),
+    (
         _selected(torrent_hash=HASH, select_all=True),
         "Use --hash alone, without --all or any other filter.",
     ),
