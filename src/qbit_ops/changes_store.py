@@ -495,12 +495,23 @@ def _parse(found: Any, unreadable: JournalEntry) -> JournalEntry:
     _expect(undone_at is None or isinstance(undone_at, str))
     count = found["count"]
     _expect(type(count) is int and 0 <= count <= _MAX_COUNT)
+    torrents = tuple(_torrent(item) for item in _list(found["torrents"]))
+    kept = tuple(_recordable(note) for note in _list(found["kept"]))
+    left_out = sum(len(item["changes"]) for item in found["torrents"]) - sum(
+        len(torrent.changes) for torrent in torrents
+    )
+    if left_out:
+        kept = (
+            *kept,
+            f"{left_out} value(s) that look like an address or a secret are "
+            "left out: undo will not restore them.",
+        )
     record = ChangeRecord(
         # An action this version does not know is not guessed at.
         action=MutationOperation(found["action"]).value,
-        torrents=tuple(_torrent(item) for item in _list(found["torrents"])),
+        torrents=torrents,
         count=count,
-        kept=tuple(_recordable(note) for note in _list(found["kept"])),
+        kept=kept,
         files=_files_said(found.get("files", "")),
         freed_bytes=_size(found.get("freed_bytes")),
         shared=_counted(found.get("shared", 0)),
@@ -556,11 +567,17 @@ def _torrent(found: Any) -> RecordedTorrent:
     return RecordedTorrent(
         hash=torrent_hash,
         name=shown_name(_text(found["name"])),
-        changes=tuple(_change(item) for item in _list(found["changes"])),
+        changes=tuple(
+            change
+            for item in _list(found["changes"])
+            if (change := _change(item)) is not None
+        ),
     )
 
 
-def _change(found: Any) -> ValueChange:
+def _change(found: Any) -> ValueChange | None:
+    """`None` for a text that an earlier version wrote and this one would
+    not: the rest of the entry can still be undone."""
     kind = found["kind"]
     _expect(kind in VALUE_KINDS)
     before, after = found["before"], found["after"]
@@ -582,10 +599,12 @@ def _change(found: Any) -> ValueChange:
     if kind == "tracker":
         _expect(is_recordable_tracker(key))
         _expect(not into or is_recordable_tracker(into))
-    else:
-        for value in (before, after, key, into):
-            if isinstance(value, str):
-                _recordable(value)
+    elif not all(
+        is_recordable_text(value)
+        for value in (before, after, key, into)
+        if isinstance(value, str)
+    ):
+        return None
     return ValueChange(
         kind=kind,
         before=before,
