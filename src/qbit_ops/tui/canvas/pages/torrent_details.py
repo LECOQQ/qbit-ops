@@ -203,6 +203,70 @@ def _one_tracker_row(
     return Value(label, clipped(said, 24), ink)
 
 
+def _figures(
+    frame: Frame, torrent: TorrentSnapshot, moment: datetime
+) -> list[Value]:
+    seeds = torrent.swarm_seeds
+    return [
+        Value("Ratio", f"{torrent.ratio:.2f}"),
+        Value("Uploaded", _amount(torrent.uploaded)),
+        Value("Wasted", _amount(torrent.wasted)),
+        Value(
+            "Seeds",
+            "?" if seeds is None else counted(seeds),
+            frame.palette.warning if seeds == 0 else None,
+        ),
+        Value("Added", since(torrent.added_at, moment)),
+    ]
+
+
+def _facts(torrent: TorrentSnapshot) -> list[Value]:
+    return [
+        Value("Hash", f"{torrent.hash[:16]}…"),
+        Value("Category", spelled(torrent.category) or "none"),
+        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
+        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
+    ]
+
+
+def _draw_head(
+    frame: Frame,
+    x: int,
+    y: int,
+    width: int,
+    name: Sequence[str],
+    torrent: TorrentSnapshot,
+    age: str,
+) -> int:
+    """The name, then how far the torrent is and how old what was read is.
+    Returns the line after them."""
+    palette = frame.palette
+    for line, text in enumerate(name, start=y):
+        frame.write(x, line, text, palette.text, bold=True)
+    y += len(name)
+    size = format_bytes(torrent.size) if torrent.size > 0 else ""
+    of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
+    frame.write(x, y, of, palette.faint)
+    frame.write_right(x + width, y, age, palette.faint)
+    return y + 1
+
+
+def _draw_rates(
+    frame: Frame, x: int, y: int, torrent: TorrentSnapshot, apart: int
+) -> None:
+    palette = frame.palette
+    for sign, ramp, rate in (
+        ("↑", palette.upload, torrent.upload_rate),
+        ("↓", palette.download, torrent.download_rate),
+    ):
+        ink = ramp[1] if rate > 0 else palette.faint
+        at = frame.write(x, y, sign, ink)
+        number, _, unit = rounded(format_byte_rate(rate)).partition(" ")
+        at = frame.write(at + 1, y, number, ink, bold=rate > 0)
+        frame.write(at + 1, y, unit, palette.faint)
+        x += apart
+
+
 def draw_small_detail(
     frame: Frame,
     x: int,
@@ -220,30 +284,14 @@ def draw_small_detail(
     left, room = x + 3, width - 6
     name = _lines(spelled(torrent.name), room, max(1, height - 7))
 
-    seeds = torrent.swarm_seeds
     worst = _worst(detail.trackers or ())
     answer = _answer(worst, room - 2) if worst else []
     figures = [
-        Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value("Uploaded", _amount(torrent.uploaded)),
-        Value("Wasted", _amount(torrent.wasted)),
-        Value(
-            "Seeds",
-            "?" if seeds is None else counted(seeds),
-            palette.warning if seeds == 0 else None,
-        ),
-        Value("Added", since(torrent.added_at, moment)),
+        *_figures(frame, torrent, moment),
         _one_tracker_row(frame, detail, room),
     ]
-    facts = [
-        Value("Category", spelled(torrent.category) or "none"),
-        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
-        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
-    ]
-    last = [
-        Value("Limits", _limits(torrent, room)),
-        Value("Hash", f"{torrent.hash[:16]}…"),
-    ]
+    named, *facts = _facts(torrent)
+    last = [Value("Limits", _limits(torrent, room)), named]
     # Without its blank row under the rates, the card holds `height - 2` rows
     # less those of the name. The answer goes on one line first, then the name
     # on two.
@@ -254,15 +302,8 @@ def draw_small_detail(
         name = _lines(spelled(torrent.name), room, 2)
     rows = [*figures, *answer, *facts, *last]
 
-    for number, text in enumerate(name, 5):
-        frame.write(left, number, text, palette.text, bold=True)
-    size = format_bytes(torrent.size) if torrent.size > 0 else ""
-    of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
-    line = 5 + len(name)
-    frame.write(left, line, of, palette.faint)
-    frame.write_right(left + room, line, _age(detail, now), palette.faint)
-
-    line, tall = line + 1, min(10, height - 4 - len(name) - len(rows))
+    line = _draw_head(frame, left, 5, room, name, torrent, _age(detail, now))
+    tall = min(10, height - 4 - len(name) - len(rows))
     if tall >= 3:
         if (torrent.upload_rate or torrent.download_rate) and trail:
             above = 1 if torrent.download_rate else tall - 1
@@ -279,19 +320,7 @@ def draw_small_detail(
         else:
             frame.write(left, line + tall - 1, "─" * room, palette.line)
         line += tall + 1
-    for column, (sign, ramp, rate) in enumerate(
-        (
-            ("↑", palette.upload, torrent.upload_rate),
-            ("↓", palette.download, torrent.download_rate),
-        )
-    ):
-        ink = ramp[1] if rate > 0 else palette.faint
-        frame.write(left + 17 * column, line, sign, ink)
-        number, _, unit = rounded(format_byte_rate(rate)).partition(" ")
-        at = frame.write(
-            left + 17 * column + 2, line, number, ink, bold=rate > 0
-        )
-        frame.write(at + 1, line, unit, palette.faint)
+    _draw_rates(frame, left, line, torrent, apart=17)
     # The blank row under the rates is the first thing given up.
     line += 1 + (len(rows) <= height + 3 - line)
 
@@ -313,17 +342,8 @@ def draw_detail(
     draw_box(frame, x, y, width, height - 2, palette.border)
     left, room, bottom = x + 3, width - 6, y + height - 1
 
-    seeds = torrent.swarm_seeds
     figures = [
-        Value("Ratio", f"{torrent.ratio:.2f}"),
-        Value("Uploaded", _amount(torrent.uploaded)),
-        Value("Wasted", _amount(torrent.wasted)),
-        Value(
-            "Seeds",
-            "?" if seeds is None else counted(seeds),
-            palette.warning if seeds == 0 else None,
-        ),
-        Value("Added", since(torrent.added_at, moment)),
+        *_figures(frame, torrent, moment),
         Value(
             "Finished",
             (
@@ -334,29 +354,17 @@ def draw_detail(
         ),
         Value("Last Active", since(torrent.last_activity_at, moment)),
     ]
-    facts = [
-        Value("Hash", f"{torrent.hash[:16]}…"),
-        Value("Category", spelled(torrent.category) or "none"),
-        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
-        Value("Folder", spelled(torrent.save_path or "") or "unknown"),
-    ]
+    facts: list[Value | _Quoted] = [*_facts(torrent)]
     sharing = _sharing(detail)
     said = [sharing] if sharing else []
     if said and width_of(sharing) > room:
         cut = sharing.rfind(" ", 0, room)
         said = [sharing[:cut], sharing[cut + 1 :]]
 
-    line = y
     # A name without end leaves the figures their room.
-    for text in _lines(spelled(torrent.name), room, height - len(figures) - 10):
-        line += 1
-        frame.write(left, line, text, palette.text, bold=True)
-    line += 1
-    size = format_bytes(torrent.size) if torrent.size > 0 else ""
-    of = f"{percent(torrent.progress)} of {size}" if size else "Size unknown"
-    frame.write(left, line, of, palette.faint)
+    name = _lines(spelled(torrent.name), room, height - len(figures) - 10)
     age = _age(detail, now)
-    frame.write_right(left + room, line, age, palette.faint)
+    line = _draw_head(frame, left, y + 1, room, name, torrent, age) - 1
 
     trackers = _tracker_rows(frame, detail, width - 10)
     limits = Value("Limits", _limits(torrent, width - 10))
@@ -382,17 +390,7 @@ def draw_detail(
             floor=128 * 1024,
         )
     line += max(0, tall) + 1
-    for column, (sign, ramp, rate) in enumerate(
-        (
-            ("↑", palette.upload, torrent.upload_rate),
-            ("↓", palette.download, torrent.download_rate),
-        )
-    ):
-        ink = ramp[1] if rate > 0 else palette.faint
-        at = frame.write(left + 19 * column, line, sign, ink)
-        number, _, unit = rounded(format_byte_rate(rate)).partition(" ")
-        at = frame.write(at + 1, line, number, ink, bold=rate > 0)
-        frame.write(at + 1, line, unit, palette.faint)
+    _draw_rates(frame, left, line, torrent, apart=19)
     line += 1
     for rows in (figures, facts):
         if line + len(rows) + 2 > bottom:
