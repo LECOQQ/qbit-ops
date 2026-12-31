@@ -4,7 +4,7 @@ description: "qbit-ops tui montre vos pairs sur un globe, vos torrents, trackers
 lang: fr
 translation: tui/
 ---
-<!-- translates: docs/tui/index.md ebd7ab7672d4 -->
+<!-- translates: docs/tui/index.md 77883dcf54d9 -->
 
 # La TUI
 
@@ -65,3 +65,7 @@ Appuyez sur `o` pour passer d'un qBittorrent à l'autre, ou pour les voir tous e
 | `t` | Thème : l'un des [sept](../themes.md) |
 | `?` | [Toutes les touches](clavier.md) |
 | `q` | Quitter |
+
+## 🪟 En arrière-plan
+
+Tant que son terminal n'a pas le focus, la TUI dessine une image par seconde et continue de lire. Dans tmux, ajoutez `set -g focus-events on` à `~/.tmux.conf` pour qu'elle le sache.

@@ -75,3 +75,9 @@ See [Several instances](instances.md).
 | `t` | Theme: pick one of [seven](../THEMES.md) |
 | `?` | [Every key](keyboard.md) |
 | `q` | Quit |
+
+## 🪟 In the background
+
+While its terminal does not have the focus, the TUI draws one image per second
+and goes on reading. In tmux, add `set -g focus-events on` to `~/.tmux.conf`
+so that it knows.
