@@ -306,6 +306,16 @@ def test_a_day_read_for_a_minute_says_so() -> None:
     assert "Only part of this day was read." in yesterday
 
 
+@pytest.mark.parametrize(("today", "best"), [(1, "≥ 2.0 GiB"), (3, "3.0 GiB")])
+def test_a_best_day_read_in_part_is_a_least(today: int, best: str) -> None:
+    history = _recorded(d0=today, d1=2)
+    history.first = _ago(1)
+
+    said = screen(_shell(history), 160, 45)
+
+    assert f"Best Day {best}," in said
+
+
 @pytest.mark.parametrize(
     ("recording", "failure", "said"),
     [
@@ -398,7 +408,8 @@ def test_a_silence_whose_start_was_not_seen_has_no_length(
     fact = _page(shell)._current
     assert fact is not None
     assert "Lasting" not in dict(fact.figures)
-    assert fact.phrase and fact.phrase != "It still does not answer."
+    unseen = "It still does not answer. qbit-ops did not see it stop."
+    assert fact.phrase == unseen
     # Still a problem of now, and coloured as one.
     ((row, column),) = [
         (row, line.index(fact.phrase[:12]))
