@@ -74,9 +74,7 @@ def test_a_driver_of_textual_replaces_the_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(os, "isatty", lambda _descriptor: False)
-    monkeypatch.setenv(
-        "TEXTUAL_DRIVER", "textual.drivers.web_driver:WebDriver"
-    )
+    monkeypatch.setenv("TEXTUAL_DRIVER", "textual.drivers.web_driver:WebDriver")
 
     assert _has_terminal()
 
