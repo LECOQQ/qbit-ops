@@ -293,12 +293,17 @@ class AddWindow(SheetWindow):
         controller = self._controller
         return self._plan is not None and controller.lists_client_of(self._plan)
 
+    def _is_unlisted(self) -> bool:
+        """Whether another client than the one of the plan read the page. It
+        may not be read again for long: that is said, not waited for."""
+        waits = self._plan is None or self._sending or self._is_current()
+        return not waits
+
     def _is_left_behind(self) -> bool:
         """Whether the page was read by another client since: the one of
         the plan will not come back."""
         listing = self._controller.listed_client_identity
-        waits = self._plan is None or self._sending or self._is_current()
-        return not waits and listing != self._listing
+        return self._is_unlisted() and listing != self._listing
 
     def pace(self) -> float:
         waits = self._request() != self._asked or self._ask_at < float("inf")
@@ -362,18 +367,18 @@ class AddWindow(SheetWindow):
         if self._refusal:
             return [(self._refusal, palette.error)]
         if self._plan is None:
-            if self._asked is not None and is_batch(self._asked.source):
-                return [("Reading…", palette.soft)]
-            return []
+            if self._asked is None:
+                return []
+            batch = is_batch(self._asked.source)
+            said = "Reading…" if batch else "Reading the library…"
+            return [(said, palette.soft)]
+        if self._is_unlisted():
+            return [("The connection changed", palette.error)]
         if isinstance(self._plan, FreshImportPlan):
-            if not self._is_current():
-                return [("Reading the library…", palette.soft)]
             return [(text, getattr(palette, ink)) for text, ink in self._counts]
         plan = self._plan.plan
         (source,) = plan.sources
         told = [(_name(source), palette.text)]
-        if not self._is_current():
-            return [*told, ("Reading the library…", palette.soft)]
         if not plan.ready:
             return [*told, ("Already here", palette.warning)]
         where = "qBittorrent chooses the folder"
@@ -386,7 +391,12 @@ class AddWindow(SheetWindow):
 
     @property
     def action(self) -> str:
-        return "Try Again" if self._again else "Add"
+        return "Try Again" if self.again else "Add"
+
+    @property
+    def again(self) -> bool:
+        """Whether all there is to do is to read again."""
+        return self._again or self._is_unlisted()
 
     @property
     def frozen(self) -> bool:
@@ -395,13 +405,13 @@ class AddWindow(SheetWindow):
     def ready(self) -> bool:
         if self._request() != self._asked:
             return False
-        if self._again:
+        if self.again:
             return True
         plan = self._plan
         return plan is not None and self._is_current() and bool(plan.plan.ready)
 
     def confirm(self) -> None:
-        if self._again:
+        if self.again:
             # Read again first: it may have been added after all.
             self._asked = None
             return
