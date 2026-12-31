@@ -742,15 +742,21 @@ def _lines(cell: str | list[str]) -> list[str]:
 def _hash_under_name(
     columns: list[str], row: Sequence[str | list[str]], width: int
 ) -> list[str | list[str]]:
-    """The row with its hash, folded to `width`, under its name."""
+    """The row with its hash, folded to `width`, under its name, cut to it."""
     at = columns.index("Name")
     (torrent_hash,) = _lines(row[at + 1])
     folded = [
         torrent_hash[start : start + width]
         for start in range(0, len(torrent_hash), width)
     ]
-    name = [line for line in _lines(row[at]) if line]
-    return [*row[:at], [*name, *folded], *row[at + 2 :]]
+    names = [literal(line) for line in _lines(row[at]) if line]
+    for name in names:
+        name.truncate(width, overflow="ellipsis")
+    return [
+        *row[:at],
+        [*(name.plain for name in names), *folded],
+        *row[at + 2 :],
+    ]
 
 
 def _fit(
@@ -789,6 +795,9 @@ def _fit(
                 min(room + spared, hash_width),
                 _READABLE_TEXT_WIDTH,
             )
+            if stacked > room + spared:
+                # Rich narrows it further: a hash folds, it is never cut.
+                column.overflow = "fold"
     return stacked
 
 

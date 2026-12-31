@@ -314,6 +314,24 @@ def test_every_table_keeps_a_readable_name_in_80_columns(
         assert values[column] in out, out
 
 
+def test_a_hash_stays_whole_when_the_short_values_do_not_fit(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    values = _WIDEST | {
+        "Instance": "seedbox-in-the-attic",
+        "Name": LONG_NAMES[0],
+        "Hash": FIRST_HASH,
+    }
+    columns = ["Instance", "Name", "Hash", "State", "Progress", "Size"]
+    monkeypatch.setattr(rendering.console, "width", 60)
+
+    rendering.print_table("Title", columns, [[values[c] for c in columns]])
+
+    out = capsys.readouterr().out
+    pieces = re.findall(r"^ .*?(?<![^ ])([0-9a-f]+) *$", out, re.MULTILINE)
+    assert "".join(pieces) == FIRST_HASH, out
+
+
 def test_a_terminal_too_narrow_for_a_hash_folds_it_uncut(
     runner: CliRunner,
     configure_qbit_backend,
