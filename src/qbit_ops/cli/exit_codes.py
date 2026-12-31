@@ -27,7 +27,7 @@ class StatusExitCode(IntEnum):
     code, and warning/critical/unavailable snapshots must never stop the
     loop. Its exit code instead reports how the process ended: `0` for a
     clean `Ctrl+C`, `INVALID_USAGE` (4) for a pre-loop failure, and
-    `ExitCode.ERROR` (1) for an unexpected fatal error.
+    `ExitCode.INTERNAL` (70) for a defect.
     """
 
     HEALTHY = 0
