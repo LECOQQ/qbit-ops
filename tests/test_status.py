@@ -654,6 +654,57 @@ def test_a_watched_removal_no_delta_reported_ends_at_the_reread() -> None:
     assert client.torrents_info_calls == 0
 
 
+def _free_space(snapshot: StatusSnapshot) -> dict[str, int | None]:
+    return {disk.path: disk.free_bytes for disk in snapshot.disks}
+
+
+def _client_with_disks(api_version: str = "2.16.0") -> FakeQbitClient:
+    client = FakeQbitClient(
+        api_version=api_version,
+        torrents=[make_torrent(hash=_KEPT, save_path="/a")],
+    )
+    client.free_space_at = {"/data": 1, "/a": 2, "/b": 3}
+    return client
+
+
+def test_a_watch_reads_the_free_space_of_a_new_path_at_once() -> None:
+    client = _client_with_disks()
+    _, cache = collect_watched_status(client, now=0.0)
+    client.free_space_at = {"/data": 10, "/a": 20, "/b": 30}
+
+    same, cache = collect_watched_status(client, cache=cache, now=1.0)
+    client.torrents.append(make_torrent(hash=_NEW, save_path="/b"))
+    moved, _ = collect_watched_status(client, cache=cache, now=2.0)
+
+    assert _free_space(same) == {"/data": 1, "/a": 2}
+    assert _free_space(moved) == {"/data": 10, "/a": 20, "/b": 30}
+
+
+def test_a_watch_asks_again_for_a_missing_free_space_after_a_minute() -> None:
+    client = _client_with_disks()
+    client.free_space_at = {"/data": 1, "/a": -1}
+    first, cache = collect_watched_status(client, now=0.0)
+    client.free_space_at = {"/data": 10, "/a": 20}
+
+    early, cache = collect_watched_status(client, cache=cache, now=59.0)
+    late, _ = collect_watched_status(client, cache=cache, now=60.0)
+
+    assert _free_space(first) == _free_space(early) == {"/data": 1, "/a": None}
+    assert _free_space(late) == {"/data": 10, "/a": 20}
+
+
+def test_a_watch_of_an_older_server_shows_the_free_space_it_is_sent() -> None:
+    client = _client_with_disks(api_version="2.15.1")
+    client.free_space = 1000
+    first, cache = collect_watched_status(client, now=0.0)
+    client.free_space = 900
+
+    second, _ = collect_watched_status(client, cache=cache, now=1.0)
+
+    assert _free_space(first)["/data"] == 1000
+    assert _free_space(second)["/data"] == 900
+
+
 def test_a_kept_server_state_holds_what_the_stats_read_and_no_more() -> None:
     read: set[str] = set()
 

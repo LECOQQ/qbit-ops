@@ -26,7 +26,8 @@ The exit code is `0` healthy, `1` warning, `2` critical, `3` unavailable.
 - A figure that was not measured is `unavailable` (`null` in JSON), never
   `0`.
 - It shows the free space of each save path in use (before Web API `2.15.2`,
-  only the default path).
+  only the default path). With `--watch`, it is read every five minutes, and
+  at once for a new path.
 
 ## 📟 A line for your status bar
 

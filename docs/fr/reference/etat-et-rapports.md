@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md 42aa72b1bf7c -->
+<!-- translates: docs/reference/status-and-reports.md 82eb1e6fb45a -->
 
 # État et rapports
 
@@ -29,7 +29,9 @@ c'est critique, `3` si c'est indisponible.
 - Un chiffre qui n'a pas été mesuré vaut `unavailable` (`null` en JSON),
   jamais `0`.
 - La commande montre la place libre de chaque dossier de destination utilisé
-  (avant l'API Web `2.15.2`, seulement celle du dossier par défaut).
+  (avant l'API Web `2.15.2`, seulement celle du dossier par défaut). Avec
+  `--watch`, elle est lue toutes les cinq minutes, et aussitôt pour un nouveau
+  dossier.
 
 ## 📟 Une ligne pour votre barre d'état
 

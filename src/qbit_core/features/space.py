@@ -35,6 +35,7 @@ from qbit_core.shared.torrent_states import (
 )
 
 __all__ = [
+    "FREE_SPACE_SECONDS",
     "MAX_FREE_SPACE_READS",
     "DiskFreeSpace",
     "SpaceDisk",
@@ -54,6 +55,8 @@ __all__ = [
 _FREE_SPACE_AT_PATH_VERSION = Version("2.15.2")
 # A save path per torrent would otherwise mean a call per torrent.
 MAX_FREE_SPACE_READS = 32
+#: How long a surface that refreshes shows the figures it read.
+FREE_SPACE_SECONDS = 300.0
 #: What may be written to a disk, or freed on it, while its paths are read.
 _DRIFT = 256 * 1024**2
 #: The widest folder of a path that may be a disk: a drive, a network share,
@@ -186,7 +189,9 @@ def _in_turn(paths: Iterable[str]) -> list[str]:
     return order
 
 
-def _reads_any_path(api_version: str | None) -> bool:
+def reads_any_path(api_version: str | None) -> bool:
+    """Whether the server gives the free space of a path it is asked for,
+    and not of the default one alone."""
     try:
         return Version(api_version or "") >= _FREE_SPACE_AT_PATH_VERSION
     except InvalidVersion:
@@ -272,7 +277,7 @@ def read_free_space_lent(
     first = [default] if default else []
     paths = [*first, *others]
 
-    if not _reads_any_path(api_version):
+    if not reads_any_path(api_version):
         known = _free_bytes(default_path_free)
         return tuple(
             DiskFreeSpace(path, known if path == default else None)

@@ -13,6 +13,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -23,7 +24,8 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError
-from qbit_core.features.space import read_free_space
+from qbit_core.features import status as status_features
+from qbit_core.features.space import FREE_SPACE_SECONDS, read_free_space
 from qbit_core.qbit.client import create_qbit_client
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.app import app
@@ -312,7 +314,10 @@ def test_a_failed_read_costs_its_own_figure_and_keeps_the_session(
 def _watch(
     monkeypatch: pytest.MonkeyPatch, interval: float
 ) -> list[dict[str, Any]]:
+    """Three cycles, long enough apart for each to read the disks."""
     cycles = []
+    clock = SimpleNamespace(monotonic=lambda: len(cycles) * FREE_SPACE_SECONDS)
+    monkeypatch.setattr(status_features, "time", clock)
 
     def sleep(seconds: float) -> None:
         cycles.append(seconds)
