@@ -104,7 +104,7 @@ qbit-ops torrents list --sort added_on                 # oldest first
 `ratio`, `seeds`, `wasted`, `category`, `size`, `added_on`, `seeding_time` or
 `freed`. `--desc` reverses it. Sorting comes before `--limit`, and never
 changes what is selected. Torrents with no value for the sorted field come
-last.
+last. The table always shows the field you sort by.
 
 `--sort freed` adds a `Frees` column: what `torrents delete --with-data` would
 free for each torrent alone. The column does not read hardlinks:

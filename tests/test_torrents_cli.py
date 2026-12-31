@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features.torrents import plan_bulk_torrent_action
+from qbit_core.shared.sorting import TorrentSortField
 from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -41,6 +42,56 @@ def test_inspect_shows_a_whole_name_and_values_people_read(
     assert UNIQUE_HASH in result.stdout
     assert "4.0 GiB" in result.stdout
     assert "2026-11-01 19:32:22 UTC" in result.stdout
+
+
+# The column of each field, and what it says of the torrent below.
+_SHOWN_WHEN_SORTED = {
+    TorrentSortField.NAME: ("Name", "Alpha"),
+    TorrentSortField.STATE: ("State", "uploading"),
+    TorrentSortField.PROGRESS: ("Progress", "100.0%"),
+    TorrentSortField.DOWN: ("Down", "3.0 MiB/s"),
+    TorrentSortField.UP: ("Up", "5.0 MiB/s"),
+    TorrentSortField.RATIO: ("Ratio", "1.50"),
+    TorrentSortField.CATEGORY: ("Category", "linux"),
+    TorrentSortField.SEEDS: ("Seeds", "77"),
+    TorrentSortField.SIZE: ("Size", "4.0 GiB"),
+    TorrentSortField.ADDED_ON: ("Added", "2026-11-01 UTC"),
+    TorrentSortField.SEEDING_TIME: ("Seeded", "2d 3h"),
+    TorrentSortField.FREED: ("Frees", "unknown"),
+    TorrentSortField.WASTED: ("Wasted", "9.0 MiB"),
+}
+
+
+@pytest.mark.parametrize("field", TorrentSortField)
+def test_the_list_shows_the_field_it_is_sorted_by(
+    field: TorrentSortField,
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    torrent = make_torrent(
+        hash=UNIQUE_HASH,
+        name="Alpha",
+        state="uploading",
+        category="linux",
+        progress=1,
+        ratio=1.5,
+        size=4 * 1024**3,
+        added_on=1_793_561_542,
+        seeding_time=2 * 86400 + 3 * 3600,
+        dlspeed=3 * 1024**2,
+        upspeed=5 * 1024**2,
+        num_complete=77,
+        total_wasted=9 * 1024**2,
+    )
+    configure_qbit_backend(client=FakeQbitClient(torrents=[torrent]))
+    monkeypatch.setattr(rendering.console, "width", 80)
+
+    result = runner.invoke(app, ["torrents", "list", "--sort", field])
+
+    assert result.exit_code == 0, result.output
+    column, value = _SHOWN_WHEN_SORTED[field]
+    assert column in result.stdout and value in result.stdout
 
 
 def test_inspect_resolves_a_unique_hash_prefix(
