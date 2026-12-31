@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import IntEnum
+from functools import cached_property
 from typing import ClassVar, Protocol
 
 from qbit_core.config import HOST_VARIABLE
@@ -88,7 +89,8 @@ class Target:
     """The torrents an action is asked of, as they were when asked.
 
     A torrent is named by its `together.key`: its hash, and its instance
-    while every instance is on screen.
+    while every instance is on screen. What is worked out of them is kept:
+    each image asks for it many times.
     """
 
     torrents: tuple[TorrentSnapshot, ...]
@@ -101,11 +103,11 @@ class Target:
     #: With every instance on screen, the one each torrent is on.
     owners: tuple[together.Member, ...] = ()
 
-    @property
+    @cached_property
     def hashes(self) -> tuple[str, ...]:
         return tuple(torrent.hash for torrent in self.torrents)
 
-    @property
+    @cached_property
     def keys(self) -> tuple[str, ...]:
         if not self.owners:
             return self.hashes
@@ -114,16 +116,17 @@ class Target:
             for owner, torrent in zip(self.owners, self.torrents, strict=True)
         )
 
+    @cached_property
     def shares(
         self,
-    ) -> list[tuple[together.Member, tuple[TorrentSnapshot, ...]]]:
+    ) -> tuple[tuple[together.Member, tuple[TorrentSnapshot, ...]], ...]:
         """The torrents of each instance, the first aimed at first."""
         found: dict[str, list[TorrentSnapshot]] = {}
         members: dict[str, together.Member] = {}
         for owner, torrent in zip(self.owners, self.torrents, strict=False):
             members[owner.name] = owner
             found.setdefault(owner.name, []).append(torrent)
-        return [(members[name], tuple(found[name])) for name in found]
+        return tuple((members[name], tuple(found[name])) for name in found)
 
     def on_screen(self) -> Collection[int]:
         """The lines of the screen these torrents are on."""
@@ -150,7 +153,7 @@ class Target:
     def where(self) -> str:
         """Which instances the torrents are on, said before anything is
         sent. Nothing while one instance is on screen."""
-        names = [spelled(member.name) for member, _ in self.shares()]
+        names = [spelled(member.name) for member, _ in self.shares]
         return f", on {' and '.join(names)}" if names else ""
 
     @property
@@ -909,7 +912,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
         self._target = target
         self._generations = {
             member.name: member.controller.connection_generation
-            for member, _ in target().shares()
+            for member, _ in target().shares
         }
 
     @property
@@ -917,13 +920,13 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
         return any(
             member.controller.connection_generation
             != self._generations.get(member.name)
-            for member, _ in self._target().shares()
+            for member, _ in self._target().shares
         )
 
     def listed(self) -> object:
         return tuple(
             member.controller.listed_client_identity
-            for member, _ in self._target().shares()
+            for member, _ in self._target().shares
         )
 
     @property
@@ -958,7 +961,7 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
 
     def _collect(self, asked: tuple[Asked, ...]) -> Parts[Asked, Fresh] | None:
         parts: list[Part[Asked, Fresh]] = []
-        for member, torrents in self._target().shares():
+        for member, torrents in self._target().shares:
             share = self._share(asked, torrents)
             try:
                 fresh = self._read_one(member.controller, share)
@@ -1136,7 +1139,7 @@ def shares(target: Target, shown: Preview | None) -> Iterable[
     if not isinstance(shown, Parts):
         yield "", target.torrents, shown.plans, None
         return
-    torrents = {member.name: found for member, found in target.shares()}
+    torrents = {member.name: found for member, found in target.shares}
     for part in shown.parts:
         plans = () if part.fresh is None else part.fresh.plans
         name = part.member.name
