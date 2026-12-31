@@ -751,11 +751,17 @@ def validate_torrent_filter(filters: TorrentFilter) -> None:
     if filters.name_regex is not None:
         try:
             re.compile(filters.name_regex)
-        except re.error as error:
+        except (re.error, RecursionError) as error:
+            reason = (
+                "too many nested groups"
+                if isinstance(error, RecursionError)
+                else str(error)
+            )
             raise InvalidInputError(
-                f"The name pattern is not a valid regular expression: {error}.",
+                "The name pattern is not a valid regular expression: "
+                f"{reason}.",
                 code=RefusalCode.INVALID_NAME_PATTERN,
-                reason=str(error),
+                reason=reason,
             ) from None
 
 
