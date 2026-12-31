@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from qbit_core.features.trackers import (
     normalize_tracker_host,
     plan_tracker_replacement,
     sanitize_tracker_text,
+    shown_name,
     tracker_host_or_none,
 )
 from qbit_core.shared.inspection import select_and_inspect
@@ -409,3 +411,59 @@ def test_hides_more_forms_of_a_tracker_key(written: str) -> None:
 )
 def test_ordinary_text_stays_readable(text: str) -> None:
     assert sanitize_tracker_text(text) == text
+
+
+#: Shaped like the key of an ordinary tracker: letters and digits mixed.
+HEX_KEY = "0a1b2c3d" * 4
+NAMES = Path(__file__).parent / "fixtures" / "ordinary_torrent_names.txt"
+
+
+def test_no_ordinary_torrent_name_is_hidden() -> None:
+    names = NAMES.read_text(encoding="utf-8").splitlines()
+
+    assert len(names) > 150
+    assert [name for name in names if shown_name(name) != name] == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "https://tracker.example/{k}/announce",
+        "https://tracker.example/announce?passkey={k}",
+        "https://tracker.example/announce.php?pid={s}",
+        "https://tracker.example/{s}",
+        "udp://tracker.example:6969/{k}",
+        "https://{k}.tracker.example/announce",
+        "https://{k}.tracker.example",
+        "https://user:{s}@tracker.example/announce",
+        "https%3A%2F%2Ftracker.example%2F{s}%2Fannounce",
+        "tracker.example/{k}/announce",
+        "tracker.example:2710/{k}/announce",
+        "tracker.example/announce?key={s}",
+        "tracker.example/{k}",
+        "lantracker/{s}/announce",
+        "[2001:db8::1]:80/{k}/announce",
+        "https://[2001:db8::1]:80/{k}/announce",
+        "user:{s}@tracker.example/announce",
+        "Example [https://tracker.example/{k}/announce]",
+        "[https://site.example]tracker.example/{k}/announce",
+        "Example passkey={s}",
+        "Example [passkey:{s}]",
+        "Example.passkey={k}.mkv",
+        "Example passkey: {k}",
+        "Example passkey {k}",
+        "Example passkey is {k}",
+        "Example passkey: {u}",
+        "Example authkey={s}",
+        "Example torrent_pass={k}",
+        "Example rss-key: {k}",
+        "Example apikey={s}",
+        'Example "api_key": "{k}"',
+        "Example apikey%3D{k}",
+    ],
+)
+def test_a_name_that_holds_an_announce_key_is_hidden(name: str) -> None:
+    uuid = "5f2b51ca-2dd9-4b9e-8f0a-3c0f5e1d2a77"
+    name = name.format(k=HEX_KEY, s="a1b2c3d4e5", u=uuid)
+
+    assert shown_name(name) == "<redacted>"

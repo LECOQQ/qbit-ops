@@ -28,7 +28,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     UndoPlan,
     irreversible_reason,
-    shown_name,
+    is_recordable_text,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -419,11 +419,13 @@ def _left(
 @lru_cache(maxsize=1 << 16)
 def _same_name(name: str) -> str:
     """`name` as the journal and the history both can hold it: each hides
-    a link its own way.
+    a link its own way, and has hidden more names than it does now.
 
     Kept: every name of the year comes back each time the facts are read.
     """
-    return "<redacted>" if name == "(link)" else shown_name(name)
+    if name == "(link)" or not is_recordable_text(name):
+        return "<redacted>"
+    return name
 
 
 def _arrival(event: HistoryEvent, library: _Library) -> Fact:

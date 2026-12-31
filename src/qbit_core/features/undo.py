@@ -12,7 +12,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
-from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_core.features.trackers import sanitize_tracker_text, shown_name
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_active_tracker_urls, get_field
 from qbit_core.qbit.protocols import (
@@ -196,11 +196,6 @@ def is_recordable_tracker(url: str) -> bool:
 def is_recordable_text(text: str) -> bool:
     """Whether `text` reads as neither an address nor a secret."""
     return sanitize_tracker_text(text) == text.strip()
-
-
-def shown_name(name: str) -> str:
-    """A torrent name as the journal holds and shows it."""
-    return name if is_recordable_text(name) else "<redacted>"
 
 
 def irreversible_reason(operation: MutationOperation) -> str | None:

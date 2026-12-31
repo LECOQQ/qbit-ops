@@ -177,7 +177,8 @@ _FROZEN_SURFACE: dict[str, str] = {
         plan_passkey_rotation plan_tracker_addition
         plan_tracker_passkey_replacement plan_tracker_removal
         plan_tracker_replacement redact_tracker_identity
-        sanitize_tracker_text tracker_host_or_none tracker_message_sanitizer
+        sanitize_tracker_text shown_name tracker_host_or_none
+        tracker_message_sanitizer without_keys
     """,
     "qbit_core.features.transfer": """
         SpeedLimits TransferInfo TransferSettings read_transfer_info
