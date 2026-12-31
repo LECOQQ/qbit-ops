@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -207,13 +208,16 @@ def _tui_reading(clock: _Clock, sent: int) -> LibraryReading:
     return library_reading(_library(sent).torrents, at=clock.now)
 
 
+@pytest.mark.parametrize("journaled", [True, False])
 @pytest.mark.parametrize("tui_first", [True, False])
 def test_an_open_tui_and_the_command_never_count_an_amount_twice(
     configure_qbit_backend: ConfigureQbitBackend,
     clock: _Clock,
     tui_first: bool,
+    journaled: bool,
 ) -> None:
     tui = HistoryRecorder(_path())
+    journal = _path().with_suffix(".journal")
 
     for turn in range(12):
         sent = 100 * turn
@@ -224,10 +228,17 @@ def test_an_open_tui_and_the_command_never_count_an_amount_twice(
             configure_qbit_backend(client=_library(sent))
             assert _record().exit_code == 0
         assert _sent() == sent
+        if journaled and not journal.exists():
+            # Written whole: as if when the clock of the test says.
+            os.utime(_path(), (clock.now.timestamp(),) * 2)
         clock.forward(2)
+    lines = journal.read_bytes().count(b"\n") if journal.exists() else 0
     tui.close()
 
     assert _sent() == 1100
+    if journaled:
+        # A TUI that opens writes the file whole once.
+        assert lines == (11 if tui_first else 10)
 
 
 def test_a_reading_the_tui_overtook_adds_nothing(

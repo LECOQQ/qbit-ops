@@ -952,6 +952,32 @@ def test_the_journal_says_what_whole_writes_would_have() -> None:
     assert not whole.path.with_suffix(".journal").exists()
 
 
+def test_recorders_of_one_reading_share_the_journal_of_the_day() -> None:
+    lasting = HistoryRecorder(history_path("http://other.example"), zone=PARIS)
+    path = history_path(HOST)
+    whole, lines = [], 0
+
+    for hour in range(0, 36, 3):
+        reading = _read(
+            NOON + timedelta(hours=hour), _torrent(uploaded=100 * hour)
+        )
+        lasting.observe(reading)
+        alone = _recorder()
+        alone.resume()
+        alone.observe(reading)
+        assert alone.outcome is HistoryWrite.WRITTEN
+        if not _journal().exists():
+            whole.append(hour)
+            # As if written when it was read.
+            os.utime(path, (reading.at.timestamp(),) * 2)
+        else:
+            lines += 1
+        assert load_history(path) == load_history(lasting.path)
+
+    # At noon, then at midnight: the days are counted from Paris.
+    assert (whole, lines) == ([0, 12], 10)
+
+
 def test_a_history_already_shown_is_not_changed_by_the_next_write() -> None:
     recorder = _recorder()
     _see(recorder, 0)
