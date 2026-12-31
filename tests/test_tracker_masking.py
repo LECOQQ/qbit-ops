@@ -11,8 +11,11 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.features.backup import (
+    BackupRestoreCategoryChange,
     BackupRestoreFailure,
+    BackupRestorePlan,
     BackupRestoreResult,
+    BackupRestoreTagChange,
     diff_backup_exports,
     redact_backup_diff,
 )
@@ -601,6 +604,8 @@ def _keyed_client(name: str, url: str) -> Any:
             make_torrent(
                 hash=each,
                 name=name,
+                category=name,
+                tags=name,
                 state="stalledUP",
                 tracker=url,
                 save_path="/data",
@@ -618,6 +623,7 @@ def _keyed_client(name: str, url: str) -> Any:
         ["torrents", "list"],
         ["torrents", "list", "--format", "lines"],
         ["torrents", "search", "one"],
+        ["torrents", "categories"],
         ["torrents", "inspect", "--hash", "a" * 40],
         ["torrents", "inspect", "--hash", "a" * 12],
         ["torrents", "pause", "--all", "--verbose"],
@@ -701,13 +707,25 @@ def test_no_line_nor_cell_of_a_report_holds_an_announce_key(
     rendering._print_left_out_by_links(plan)
     columns = ["Trackers Added", "Trackers Removed"]
     rendering.print_table("Diff", columns, [[[KEYED_HOST], [KEYED_HOST]]])
+    rendering.print_table("Diff", ["Baseline", "Target"], [[name, name]])
+    columns = ["Tags Added", "Tags Removed"]
+    rendering.print_table("Diff", columns, [[[name], [name]]])
+    restored = BackupRestorePlan(
+        matched=1,
+        unmatched_hashes=(),
+        categories_to_create=(),
+        category_changes=(BackupRestoreCategoryChange("a" * 40, "One", name),),
+        tag_changes=(BackupRestoreTagChange("a" * 40, "One", (name,)),),
+        tracker_changes=(),
+    )
+    rendering.print_backup_restore_details(restored, applied=False)
     said = capsys.readouterr().out
     for kind, subject in (("arrived", name), ("tracker_silent", KEYED_HOST)):
         event = HistoryEvent(at=0, kind=kind, subject=subject)
         said += rendering._describe_history_event(event)
 
     assert HEX_KEY[:8] not in said
-    assert said.count("<redacted>") == 2
+    assert said.count("<redacted>") == 8
     assert said.count("<key>.alpha") == 3
 
 

@@ -308,6 +308,16 @@ def test_merge_populates_a_fresh_entry() -> None:
     assert entry.cold_start_probe_failed is False
 
 
+def test_a_name_that_no_page_shows_whole_is_not_offered() -> None:
+    hidden = f"films-passkey:{'0123456789abcdef' * 2}"
+    merge_instance_vocabulary(
+        HOST, categories=["Movies", hidden], tags=[hidden]
+    )
+
+    entry = read_instance_vocabulary(HOST)
+    assert (entry.categories, entry.tags) == (("Movies",), ())
+
+
 def test_merge_unions_new_values_into_an_existing_entry() -> None:
     merge_instance_vocabulary(HOST, categories=["Movies"])
     merge_instance_vocabulary(HOST, categories=["TV"], tags=["archived"])
