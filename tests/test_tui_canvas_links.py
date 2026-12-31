@@ -1217,6 +1217,28 @@ def test_a_selection_on_one_disk_says_what_is_free_on_it(
     assert "Free 10.0 GiB + 6.0 GiB = 16.0 GiB" in screen(shell, 80, 24)
 
 
+def test_the_free_space_of_a_selection_is_read_where_it_is(
+    tmp_path: Path,
+) -> None:
+    """`anime` is on a disk not mounted here: its empty mount point is on
+    the disk of the others."""
+    client = _two_paths(tmp_path)
+    away = _held(tmp_path, 3, 1, folder="anime")
+    os.remove(away["content_path"])
+    client.torrents.append(away)
+    client.api_version = "2.16.0"
+    client.free_space_at = {
+        str(tmp_path / folder): gib * GIB
+        for folder, gib in (("anime", 7), ("data", 100), ("films", 100))
+    }
+    client.default_save_path = str(tmp_path / "anime")
+
+    shell = _space(client, 1, 2)
+
+    assert _figure(shell, "Free now") == "100.0 GiB"
+    assert _figure(shell, "Free after") == "106.0 GiB"
+
+
 def test_a_selection_on_two_disks_does_not_say_what_is_free(
     tmp_path: Path,
 ) -> None:
