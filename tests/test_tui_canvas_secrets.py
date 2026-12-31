@@ -25,12 +25,19 @@ from tests.canvas_library import (
     library_client,
     screen,
     shell_on,
+    torrent,
     wait,
 )
+from tests.support import FakeQbitClient
 from tests.test_qbit_client import _FakeQbit
 from tests.test_tui_canvas_actions import _keys
 
 _SECRET = "UNMISTAKABLE-secret"
+_KEY = "0a1b2c3d" * 4
+_KEYED = {
+    "address": f"tracker.example/{_KEY}/announce",
+    "named key": f"passkey={_KEY}",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -71,6 +78,80 @@ def _elsewhere(name: str) -> tuple[Callable[[], Any], str]:
 def _unwrapped(text: str) -> str:
     """A screen as one line, the sides of its windows gone."""
     return " ".join(text.replace("│", " ").split())
+
+
+def _labelled(name: str) -> FakeQbitClient:
+    """A torrent under the category and the tag `name`, one under none."""
+    return library_client(
+        torrents=[torrent(1, category=name, tags=name), torrent(2)],
+        categories={name: {"name": name}},
+        tags=[name, *(f"zz-{number}" for number in range(20))],
+    )
+
+
+@pytest.mark.parametrize("name", _KEYED.values(), ids=_KEYED)
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ("2",),
+        ("2", "enter"),
+        ("2", "/", "c"),
+        ("2", "/", *"category:"),
+        ("2", "/", *"tag:"),
+        ("2", "a", "c"),
+        ("2", "a", "t"),
+        ("2", "a", "t", "space"),
+        ("2", "a", "t", "space", *["down"] * 19),
+        ("i",),
+        ("+", "down", "right"),
+    ],
+    ids=" ".join,
+)
+def test_a_category_and_a_tag_are_shown_as_a_name_is(
+    keys: tuple[str, ...], name: str
+) -> None:
+    shell = shell_on(_labelled(name))
+
+    _keys(shell, *keys)
+    wait(shell, 1)
+
+    drawn = "".join(screen(shell, *size) for size in ((80, 24), (240, 70)))
+    assert "<redacted>" in drawn
+    assert _KEY[:3] not in drawn
+
+
+@pytest.mark.parametrize(
+    ("size", "keys"),
+    [
+        ((120, 36), ("2",)),
+        ((110, 30), ("2",)),
+        ((80, 24), ("2", "s", "down", "down", "enter")),
+    ],
+)
+def test_the_column_of_the_categories_shows_one_as_a_name_is(
+    size: tuple[int, int], keys: tuple[str, ...]
+) -> None:
+    held = [torrent(1, category=_KEYED["named key"])]
+    shell = shell_on(library_client(torrents=held))
+
+    _keys(shell, *keys)
+
+    assert "<reda" in screen(shell, *size)
+
+
+@pytest.mark.parametrize("name", _KEYED.values(), ids=_KEYED)
+def test_a_filter_and_a_change_keep_the_name_not_shown(name: str) -> None:
+    client = _labelled(name)
+    filtered, changed = shell_on(client), shell_on(client)
+
+    _keys(filtered, "2", "/", *"category:", "tab", "enter")
+    wait(filtered, 1)
+    _keys(changed, "2", "down", "a", "c", "up", "enter")
+    wait(changed, 1)
+
+    kept = screen(filtered)
+    assert "example-1.iso" in kept and "example-2.iso" not in kept
+    assert client.set_categories == [([f"{2:040x}"], name)]
 
 
 @pytest.mark.parametrize("asked", ["torrents_info", "torrents_pause"])

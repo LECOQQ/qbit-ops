@@ -242,10 +242,11 @@ def _figures(
 
 
 def _facts(torrent: TorrentSnapshot) -> list[Value]:
+    tags = ", ".join(map(torrent_name, sorted(torrent.tags)))
     return [
         Value("Hash", f"{torrent.hash[:16]}…"),
-        Value("Category", spelled(torrent.category) or "none"),
-        Value("Tags", spelled(", ".join(sorted(torrent.tags))) or "none"),
+        Value("Category", torrent_name(torrent.category) or "none"),
+        Value("Tags", tags or "none"),
         Value("Folder", spelled(torrent.save_path or "") or "unknown"),
     ]
 

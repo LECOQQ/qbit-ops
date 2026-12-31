@@ -10,7 +10,13 @@ from qbit_core.shared.selection import normalize_tags
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    torrent_name,
+    width_of,
+)
 from qbit_ops.tui.canvas.pages.history_data import Said
 from qbit_ops.tui.canvas.sheet import Field, TextField
 from qbit_ops.tui.canvas.stage import Stage, reason
@@ -78,7 +84,7 @@ class _Option(Field):
             frame.write(x, y, "✓", palette.text, bold=True)
         ink = palette.text if self.chosen else palette.soft
         room = width - width_of(self.count) - 6
-        label = clipped(spelled(self.label), room)
+        label = clipped(torrent_name(self.label), room)
         frame.write(x + 3, y, label, ink, bold=self.chosen)
         faint = palette.soft if here else palette.faint
         frame.write_right(x + width, y, self.count, faint)
@@ -110,7 +116,7 @@ class _Tag(Field):
         # The count of a tag some carried stays once it is switched.
         note = self.count if self.initial is None else ""
         room = width - width_of(note) - 8
-        label = clipped(spelled(self.name), room)
+        label = clipped(torrent_name(self.name), room)
         frame.write(x, y, label, ink, bold=here)
         frame.write(end - 4, y, "━━━━", palette.ok if on else palette.faint)
         knob = {True: end - 1, None: end - 3, False: end - 4}[on]
@@ -519,7 +525,7 @@ class TagsWindow(_ListSheet):
         width = self.note_width - 1
         said = ""
         for number, tag in enumerate(tags, start=1):
-            name = spelled(tag)
+            name = torrent_name(tag)
             more = len(tags) - number
             rest = f" and {counted(more)} more" if more else ""
             longer = f"{said}, {name}" if said else f"{verb} {name}"

@@ -80,8 +80,8 @@ _keyless = lru_cache(maxsize=1 << 14)(shown_name)
 
 
 def torrent_name(name: str) -> str:
-    """The name of a torrent as every page writes it, without an announce
-    key."""
+    """The name of a torrent, a category or a tag as every page writes it,
+    without an announce key."""
     return spelled(_keyless(bounded(name, most=MOST_READ)))
 
 

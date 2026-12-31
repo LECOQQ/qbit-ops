@@ -1180,7 +1180,13 @@ def test_an_arrival_shows_its_torrent_as_it_is_now() -> None:
     shell.press_key("down")
     figures = [dict(_current(shell).figures)]
 
-    for changed in ({"ratio": 2.5}, {"size": 5 * _GIB}, {"name": "other.iso"}):
+    keyed = {"category": "passkey=" + "0a1b2c3d" * 4}
+    for changed in (
+        {"ratio": 2.5},
+        {"size": 5 * _GIB},
+        keyed,
+        {"name": "other.iso"},
+    ):
         there.update(changed)
         shell.stage.controller.refresh()
         figures.append(dict(_current(shell).figures))
@@ -1189,6 +1195,7 @@ def test_an_arrival_shows_its_torrent_as_it_is_now() -> None:
         {"Size": "3.0 GiB", "Ratio": "1.00", "Category": "none"},
         {"Size": "3.0 GiB", "Ratio": "2.50", "Category": "none"},
         {"Size": "5.0 GiB", "Ratio": "2.50", "Category": "none"},
+        {"Size": "5.0 GiB", "Ratio": "2.50", "Category": "<redacted>"},
         {},  # no longer found by the name it arrived under
     ]
 
