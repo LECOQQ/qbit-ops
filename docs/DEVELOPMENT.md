@@ -431,6 +431,10 @@ over OIDC: the job requests `id-token: write`, runs in the `pypi`
 GitHub Environment, and exchanges a short-lived token for upload
 credentials. **No PyPI API token is stored in the repository.**
 
+The `build` job installs `poetry-core` and nothing else, at the version and
+hashes of `.github/build-requirements.txt`, which Renovate moves together, and
+calls it directly: the files are those `poetry build` makes.
+
 Before uploading, the workflow cross-checks the release tag against the
 declared version (`scripts/check_version_sync.py --tag`), runs
 `twine check --strict`, and installs the built wheel into a throwaway

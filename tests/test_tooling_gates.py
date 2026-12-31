@@ -105,7 +105,11 @@ def test_the_dockerfile_installs_from_the_lock_and_ships_no_pip() -> None:
     ).replace("\\\n", " ")
     builder, runtime = text.split("AS runtime", 1)
 
-    assert 'pip install "poetry==$(cat .poetry-version)"' in builder
+    assert re.findall(r"\bpip install (.+?) +&&", builder) == [
+        '"poetry==$(cat .poetry-version)"',
+        "--no-deps dist/*.whl",
+    ]
+    assert "poetry build --format wheel" in builder
     assert 'poetry install --only main --no-root --extras "tui"' in builder
     assert "pip uninstall --yes pip" in builder
     assert "pip uninstall --yes pip" in runtime

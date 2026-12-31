@@ -17,10 +17,10 @@ name: Publish to PyPI
 # https://docs.github.com/en/actions/concepts/security/github_token
 #
 # Six jobs, so that none holding the OIDC permission runs code of this
-# project: `build` resolves and builds the package with no `id-token` and
-# uploads `dist/` right away; `verify` downloads that artifact to check and
-# install it (twine and pip resolve dependencies the lock does not pin, so
-# they stay out of `build`); `publish` only downloads the artifacts and
+# project: `build` builds the package with no `id-token` and uploads `dist/`
+# right away; `verify` downloads that artifact to check and install it (twine
+# and pip resolve dependencies nothing pins, so they stay out of `build`);
+# `publish` only downloads the artifacts and
 # hands them to the PyPI action; `formula` then writes the Homebrew formula,
 # and `bump-tap` sends it to the tap. Beside the last two, `mcp-registry`
 # starts mcp-registry.yml, which lists the MCP server.
@@ -79,18 +79,19 @@ jobs:
         with:
           python-version-file: .python-version
 
-      # From PyPI, whose downloads pip tries again: the installer of Poetry comes
-      # from a server that answers 503 now and then, and failed the job at once.
-      - name: Install Poetry
-        run: pipx install "poetry==$(cat .poetry-version)"
+      # The backend alone, held to its version and hashes: nothing else runs
+      # beside the files that are published.
+      - name: Install the build backend
+        run: python -m pip install --require-hashes -r .github/build-requirements.txt
 
       - name: Verify the declared version agrees with the release tag
         # Reuses the repository's existing version-consistency check
         # rather than introducing a second notion of "the version".
         run: python3 scripts/check_version_sync.py --tag "$TAG"
 
+      # What `poetry build` calls: the files are the same.
       - name: Build wheel and sdist
-        run: poetry build
+        run: python -c "from poetry.core.masonry import api; api.build_sdist('dist'); api.build_wheel('dist')"
 
       - name: Keep the built artifacts for the next jobs
         id: dist

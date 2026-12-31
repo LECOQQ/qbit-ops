@@ -152,6 +152,27 @@ def test_a_publication_takes_nothing_from_the_actions_cache() -> None:
     assert sorted(seen) == sorted(CACHE_SWITCHES)
 
 
+def test_the_package_is_built_by_a_backend_held_to_its_hashes() -> None:
+    build = _jobs(_read("publish.yml"))["build"]
+    listed = ".github/build-requirements.txt"
+    pins = without_comments(
+        (REPO_ROOT / listed).read_text(encoding="utf-8")
+    ).replace("\\\n", "")
+
+    assert re.findall(
+        r"^ +(?:run: )?(.*\b(?:install|poetry|pipx|uvx?)\b.*)$", build, re.M
+    ) == [
+        f"python -m pip install --require-hashes -r {listed}",
+        'python -c "from poetry.core.masonry import api; '
+        "api.build_sdist('dist'); api.build_wheel('dist')\"",
+    ]
+    for line in filter(None, map(str.strip, pins.splitlines())):
+        assert re.fullmatch(
+            r"[\w.-]+==[\w.]+(?: +--hash=sha256:[a-f0-9]{64})+", line
+        ), line
+    assert "==" in pins
+
+
 def test_a_publication_by_hand_skips_the_files_already_on_pypi() -> None:
     job = _jobs(_read("publish.yml"))["publish"]
 
