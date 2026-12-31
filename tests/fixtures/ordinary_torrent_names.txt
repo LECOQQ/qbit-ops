@@ -126,7 +126,7 @@ Paper Kingdom?name=Alt&year=2020
 Paper Office 2021 LTSC v16.0.14332.20481 x64 Preactivated
 Paper OS 12.3.1 (21E258) Universal
 Paper Quest (Europe) (En,Fr,De,Es,It) (Rev 1).chd
-Paper Quest [0100F2C0115B6000][v262144] (1.4.0)
+Paper Quest [0100A1B2C3D4E000][v262144] (1.4.0)
 Paper Quest v1.2.3b (GOG) (12345)
 Paper.Kingdom.2020.1080p.BluRay.x264.DTS-GRP@FakeBits
 Paper.Kingdom.S01.COMPLETE.1080p.10bit.WEBRip.6CH.x265.HEVC-FAKE
@@ -179,3 +179,6 @@ x=1&y=2 algebra
 مملكة الورق 2020 1080p
 紙の王国 第01話 「始まり」 (BS11 1280x720 x264 AAC).mp4
 종이왕국.E01.200101.720p-NEXT
+Join https://t.me/paper_kingdom Paper Kingdom S01
+【https://www.site.example】Paper Kingdom S01
+https://site.example|Paper Kingdom S01

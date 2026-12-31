@@ -45,7 +45,6 @@ from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
     ListedHash,
     SelectionRequest,
-    describe_torrent_filter,
     validate_selection_request,
 )
 from qbit_core.shared.sorting import (
@@ -1225,7 +1224,7 @@ def inspect_qbit_torrent(
         rendering.print_filtered_torrent_inspection(
             report,
             output_format,
-            description=describe_torrent_filter(filters),
+            description=rendering.describe_shown_filter(filters),
         )
         rendering.print_unreported_wasted(wasted_unreported)
         exit_if_no_targeted_matches(report["summary"]["matched"])

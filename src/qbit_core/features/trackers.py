@@ -247,9 +247,11 @@ _UUID_PATTERN = re.compile(
 )
 
 
-# A UUID or a long word: what a key looks like, in a host name included.
+# A UUID or a long word: what a key looks like, in a host name included. The
+# long word of an I2P or an onion address is the host itself.
 _KEY_SHAPE_PATTERN = re.compile(
-    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{16,}",
+    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[a-z0-9]*"
+    r"|(?<![a-z0-9])[a-z0-9]{16,}+(?!\.(?:b32\.i2p|onion)(?![\w.-]))",
     re.IGNORECASE,
 )
 
@@ -266,9 +268,14 @@ def without_keys(text: str) -> str:
 
 
 # What an address in a name ends at: a title goes on after a bracket.
-_NAME_PIECE_PATTERN = re.compile(r"[^\s\])}>]+")
-# The address of a site, which an ordinary name may quote: a host alone.
-_SITE_PATTERN = re.compile(r"[^:]+://([\w.-]+(?::\d{1,5})?)/?[^\w/?#@%&=]*")
+_NAME_PIECE_PATTERN = re.compile(r"[^\s\])}>|】》」』）]+")
+# The address of a site, which an ordinary name may quote: a host, then short
+# words without a digit, none of them the path of an announce.
+_SITE_PATTERN = re.compile(
+    r"[^:]+://([\w.-]+(?::\d{1,5})?)"
+    r"(?:/(?!announce|scrape)[a-z_.-]{1,23})*/?[^\w/?#@%&=]*",
+    re.IGNORECASE,
+)
 # What an address without a scheme has to hold to be one of a tracker. A title
 # may join a dotted word and a long one by a slash.
 _TRACKER_ADDRESS_PATTERN = re.compile(
@@ -295,7 +302,11 @@ def _is_a_named_key(found: re.Match[str]) -> bool:
     not: past a space, the word has to look like one."""
     label = found.group(1)
     value = found.group()[len(label) :]
-    return not re.search(r"[ \t]", label) or without_keys(value) != value
+    return (
+        not re.search(r"[ \t]", label)
+        or without_keys(value) != value
+        or (bool(re.search(r"[:=]", label)) and _is_key_shaped(value))
+    )
 
 
 def _is_an_announce_address(piece: str) -> bool:
