@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+from fnmatch import fnmatch
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1653,6 +1654,45 @@ def test_the_alert_secret_stays_out_of_pull_requests() -> None:
         "if: ${{ !cancelled() && needs.scan-scheduled.result == 'failure' && "
         "(github.event_name == 'push' || github.event_name == 'schedule') }}"
     ) in job
+
+
+@pytest.mark.parametrize(
+    ("name", "inputs"),
+    [
+        ("osv-pr.yml", ["poetry.lock"]),
+        (
+            "sast-engines.yml",
+            [
+                ".sast/rules/python.yml",
+                ".sast/sources",
+                "scripts/sast.sh",
+                "tests/fixtures/sast/sample.py",
+                "tests/fixtures/sast/sources",
+                "tests/scanner_versions.py",
+                "tests/test_sast_engines.py",
+            ],
+        ),
+    ],
+)
+def test_a_filtered_check_runs_when_one_of_its_inputs_changes(
+    name: str, inputs: list[str]
+) -> None:
+    found = re.search(r"^    paths:\n((?:      - .+\n)+)", _read(name), re.M)
+    assert found
+    paths = [line.strip(" -") for line in found.group(1).splitlines()]
+
+    for path in (f".github/workflows/{name}", *inputs):
+        assert (REPO_ROOT / path).is_file(), path
+        assert any(fnmatch(path, pattern) for pattern in paths), path
+
+
+def test_no_filter_holds_back_the_required_check_or_a_complete_scan() -> None:
+    """A required check that never starts would block its pull request."""
+    for name in ("ci.yml", "security.yml"):
+        assert not re.search(r"^ +paths(-ignore)?:", _read(name), re.M), name
+    for name in ("security.yml", "sast-engines.yml"):
+        assert re.search(r"^  schedule:\n    - cron: ", _read(name), re.M), name
+    assert "  push:\n    branches:\n      - main\n" in _read("security.yml")
 
 
 def test_the_aggregate_check_waits_for_every_job_of_a_pull_request() -> None:

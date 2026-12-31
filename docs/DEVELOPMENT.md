@@ -244,10 +244,11 @@ English and in French: `tests/test_site_pages.py` and
 
 `.github/workflows/security.yml` runs Google's
 [osv-scanner](https://github.com/google/osv-scanner-action) on
-`poetry.lock`: a pull request fails only on vulnerabilities it
-introduces; pushes to `main` and the weekly run report everything, and
-the SARIF goes to code scanning. Renovate also raises vulnerability
-alerts from the same database.
+`poetry.lock`: pushes to `main` and the weekly run report everything, and
+the SARIF goes to code scanning. A pull request that touches the lock is
+scanned by `.github/workflows/osv-pr.yml`, which fails only on
+vulnerabilities it introduces. Renovate also raises vulnerability alerts
+from the same database.
 
 A full scan that fails, after a push or on the schedule, blocks nothing:
 the `notify` job sends the link to the run by `POST`, under `curl`'s default
@@ -277,7 +278,9 @@ house rule in `.sast/rules/` covers what they miss.
 (so `uv` must be on `PATH` the first time) and passes `--metrics=off`.
 `SAST_ENGINE=opengrep` runs the pinned Opengrep instead, after
 verifying its cosign signature (so `cosign` must be on `PATH`);
-`tests/test_sast_engines.py` checks that both report the same findings.
+`tests/test_sast_engines.py` checks that both report the same findings, in
+CI weekly and when a pull request touches what it reads
+(`.github/workflows/sast-engines.yml`).
 Locally, the tests of a scanner (these, and the gitleaks ones) are skipped,
 with the version found, when it is not the pinned one. With `CI` set, none
 is skipped for its version.
