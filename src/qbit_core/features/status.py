@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
@@ -32,11 +33,11 @@ from qbit_core.qbit.fields import (
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     TorrentStateGroup,
+    TorrentVerdict,
     build_torrent_snapshot,
     classify_torrent_direction,
-    classify_torrent_state,
     is_completed_torrent,
-    is_stalled_up_without_network_load,
+    judge_torrent,
 )
 
 __all__ = [
@@ -561,9 +562,8 @@ def read_status_glance(client: Any) -> StatusGlance:
 
     torrents = list(library.values())
     snapshots = [build_torrent_snapshot(torrent) for torrent in torrents]
-    counts, _, unexplained_stalled = _count_torrents(torrents, snapshots)
     return StatusGlance(
-        health=_compute_health(counts, unexplained_stalled),
+        health=_compute_health(_build_alerts(snapshots)),
         rates=TransferRates(
             download_bytes_per_second=download,
             upload_bytes_per_second=upload,
@@ -572,7 +572,7 @@ def read_status_glance(client: Any) -> StatusGlance:
             snapshot.download_rate > 0 or snapshot.upload_rate > 0
             for snapshot in snapshots
         ),
-        errored=counts.errored,
+        errored=sum(snapshot.has_error for snapshot in snapshots),
     )
 
 
@@ -649,21 +649,17 @@ def build_status_snapshot_from_data(
     rates = _transfer_rates_from_data(transfer_info_data)
     if snapshots is None:
         snapshots = [build_torrent_snapshot(torrent) for torrent in torrents]
-    counts, unknown_states, unexplained_stalled = _count_torrents(
-        torrents, snapshots
-    )
-    alerts = _build_alerts(counts, unknown_states, unexplained_stalled)
-    health = _compute_health(counts, unexplained_stalled)
+    alerts = _build_alerts(snapshots)
 
     return StatusSnapshot(
         schema_version=SCHEMA_VERSION,
         generated_at=datetime.now(UTC),
-        health=health,
+        health=_compute_health(alerts),
         connected=True,
         host=redact_host(host) if host else None,
         qbittorrent_version=qbittorrent_version,
         api_version=api_version,
-        counts=counts,
+        counts=_count_torrents(torrents, snapshots),
         rates=rates,
         alerts=alerts,
     )
@@ -860,116 +856,72 @@ def _transfer_rates_from_data(transfer_info: Any) -> TransferRates:
 def _count_torrents(
     torrents: list[Any],
     snapshots: Sequence[TorrentSnapshot],
-) -> tuple[TransferCounts, frozenset[str], int]:
-    """Group torrents by state and count completed/unexplained-stalled ones.
-
-    `unexplained_stalled` excludes `stalledUP` torrents completed purely
-    from local data (see `is_stalled_up_without_network_load`) -- they
-    need no action, so neither health nor the `torrents_stalled` alert
-    may count them. `TransferCounts.stalled` itself stays the raw
-    per-state tally reported to callers.
-    """
-    group_totals: dict[TorrentStateGroup, int] = {
-        "downloading": 0,
-        "seeding": 0,
-        "stalled": 0,
-        "checking": 0,
-        "errored": 0,
-        "unknown": 0,
-    }
-    unknown_states: set[str] = set()
-    completed = 0
-    unexplained_stalled = 0
-
-    for torrent, snapshot in zip(torrents, snapshots, strict=True):
-        state = snapshot.state
-        group = classify_torrent_state(state)
-        # The counters keep a stopped torrent in its direction.
-        group_totals[classify_torrent_direction(state)] += 1
-        if group == "unknown" and state != "":
-            unknown_states.add(state)
-
-        if group == "stalled" and not is_stalled_up_without_network_load(
-            state, snapshot.downloaded, snapshot.progress
-        ):
-            unexplained_stalled += 1
-
-        if is_completed_torrent(torrent):
-            completed += 1
-
-    counts = TransferCounts(
-        total=len(torrents),
-        downloading=group_totals["downloading"],
-        seeding=group_totals["seeding"],
-        completed=completed,
-        stalled=group_totals["stalled"],
-        checking=group_totals["checking"],
-        errored=group_totals["errored"],
-        unknown=group_totals["unknown"],
+) -> TransferCounts:
+    """Tally torrents by state, a stopped one in its direction."""
+    groups: Counter[TorrentStateGroup] = Counter(
+        classify_torrent_direction(snapshot.state) for snapshot in snapshots
     )
-    return counts, frozenset(unknown_states), unexplained_stalled
+    return TransferCounts(
+        total=len(torrents),
+        downloading=groups["downloading"],
+        seeding=groups["seeding"],
+        completed=sum(map(is_completed_torrent, torrents)),
+        stalled=groups["stalled"],
+        checking=groups["checking"],
+        errored=groups["errored"],
+        unknown=groups["unknown"],
+    )
 
 
 def _build_alerts(
-    counts: TransferCounts,
-    unknown_states: frozenset[str],
-    unexplained_stalled: int,
+    snapshots: Sequence[TorrentSnapshot],
 ) -> tuple[StatusAlert, ...]:
-    """Build structured alerts from computed torrent counts.
-
-    `torrents_stalled` counts `unexplained_stalled`, not
-    `counts.stalled` -- see `_count_torrents`.
-    """
-    alerts: list[StatusAlert] = []
-
-    if counts.errored > 0:
-        alerts.append(
-            StatusAlert(
-                code="torrents_errored",
-                severity=Health.CRITICAL,
-                message=f"{counts.errored} torrent(s) reporting an error",
-                count=counts.errored,
-            )
+    """The torrents to look at, by `judge_torrent`. No tracker is read here:
+    what they say of a torrent raises no alert."""
+    verdicts = Counter(map(judge_torrent, snapshots))
+    unknown_states = {
+        snapshot.state
+        for snapshot in snapshots
+        if snapshot.state_group == "unknown" and snapshot.state
+    }
+    return tuple(
+        StatusAlert(
+            code=code,
+            severity=(
+                Health.CRITICAL
+                if verdict.severity == "critical"
+                else Health.WARNING
+            ),
+            message=f"{verdicts[verdict]} {said}",
+            count=verdicts[verdict],
         )
-
-    if unexplained_stalled > 0:
-        alerts.append(
-            StatusAlert(
-                code="torrents_stalled",
-                severity=Health.WARNING,
-                message=f"{unexplained_stalled} stalled torrent(s)",
-                count=unexplained_stalled,
-            )
+        for verdict, code, said in (
+            (
+                TorrentVerdict.ERROR,
+                "torrents_errored",
+                "torrent(s) reporting an error",
+            ),
+            (
+                TorrentVerdict.STALLED,
+                "torrents_stalled",
+                "stalled download(s)",
+            ),
+            (
+                TorrentVerdict.UNKNOWN,
+                "torrents_unknown_state",
+                "torrent(s) in an unrecognized state"
+                f" ({', '.join(sorted(unknown_states))})",
+            ),
         )
-
-    if counts.unknown > 0:
-        state_list = ", ".join(sorted(unknown_states))
-        alerts.append(
-            StatusAlert(
-                code="torrents_unknown_state",
-                severity=Health.WARNING,
-                message=(
-                    f"{counts.unknown} torrent(s) in an unrecognized state"
-                    f" ({state_list})"
-                ),
-                count=counts.unknown,
-            )
-        )
-
-    return tuple(alerts)
+        if verdicts[verdict]
+    )
 
 
-def _compute_health(counts: TransferCounts, unexplained_stalled: int) -> Health:
-    """Compute overall health, keeping the most severe condition.
-
-    Uses `unexplained_stalled`, not `counts.stalled` -- see
-    `_count_torrents`.
-    """
-    if counts.errored > 0:
+def _compute_health(alerts: Sequence[StatusAlert]) -> Health:
+    """The most severe of the alerts."""
+    if any(alert.severity is Health.CRITICAL for alert in alerts):
         return Health.CRITICAL
-    if unexplained_stalled > 0 or counts.unknown > 0:
-        return Health.WARNING
-    return Health.HEALTHY
+    return Health.WARNING if alerts else Health.HEALTHY
 
 
 def _get_optional_value(client: Any, method_name: str) -> str | None:

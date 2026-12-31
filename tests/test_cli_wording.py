@@ -337,7 +337,8 @@ def test_a_refusal_nothing_catches_names_the_cli_flag(
     ("state", "command"),
     [
         ("uploading", f"qbit-ops torrents inspect --hash {HASH}"),
-        ("stalledUP", f"qbit-ops torrents reannounce --hash {HASH} --dry-run"),
+        ("stalledUP", f"qbit-ops torrents inspect --hash {HASH}"),
+        ("stalledDL", f"qbit-ops torrents reannounce --hash {HASH} --dry-run"),
         ("pausedDL", f"qbit-ops torrents start --hash {HASH} --dry-run"),
         ("queuedDL", "qbit-ops torrents list --active"),
     ],
@@ -373,8 +374,8 @@ def test_mcp_names_its_own_parameter() -> None:
 @pytest.mark.parametrize(
     ("state", "suggested"),
     [
-        # A stalled upload suggests a reannounce, which MCP does not offer.
-        ("stalledUP", []),
+        # A stalled download suggests a reannounce, which MCP does not offer.
+        ("stalledDL", []),
         ("uploading", [f'inspect_torrent(torrent_hash="{HASH}")']),
     ],
 )

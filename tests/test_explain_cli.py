@@ -20,19 +20,14 @@ SECRET_PASSKEY = "SUPER_SECRET_PASSKEY_918273"
 PASSKEY_URL = f"https://tracker.example/announce/{SECRET_PASSKEY}"
 
 
-def _client_with_stalled_upload() -> FakeQbitClient:
-    """A `stalledUP` torrent that did receive network data -- an
-    actionable stall (`WARNING`), not one completed from local data
-    alone. See `tests/test_explain.py` for the `downloaded == 0` rule
-    this deliberately avoids triggering.
-    """
+def _client_with_stalled_download() -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[
             make_torrent(
                 hash=TORRENT_A,
                 name="Debian ISO",
-                state="stalledUP",
-                downloaded=1,
+                state="stalledDL",
+                progress=0.4,
             )
         ],
         trackers_by_hash={
@@ -49,7 +44,7 @@ def _client_with_stalled_upload() -> FakeQbitClient:
 def test_explain_torrent_by_full_hash(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    configure_qbit_backend(client=_client_with_stalled_upload())
+    configure_qbit_backend(client=_client_with_stalled_download())
 
     result = runner.invoke(
         app, ["explain", "torrent", "--hash", TORRENT_A, "--format", "json"]
@@ -58,13 +53,13 @@ def test_explain_torrent_by_full_hash(
     assert result.exit_code == ExplainExitCode.WARNING
     payload = json.loads(result.stdout)
     assert payload["target_identity"] == TORRENT_A
-    assert payload["findings"][0]["code"] == "TORRENT_STALLED_UP"
+    assert payload["findings"][0]["code"] == "TORRENT_STALLED_DL"
 
 
 def test_explain_torrent_by_unique_prefix(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    configure_qbit_backend(client=_client_with_stalled_upload())
+    configure_qbit_backend(client=_client_with_stalled_download())
 
     result = runner.invoke(
         app,
@@ -116,13 +111,13 @@ def test_explain_torrent_ambiguous_hash_fails_clearly(
 def test_explain_torrent_table_output(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    configure_qbit_backend(client=_client_with_stalled_upload())
+    configure_qbit_backend(client=_client_with_stalled_download())
 
     result = runner.invoke(app, ["explain", "torrent", "--hash", TORRENT_A])
 
     assert result.exit_code == ExplainExitCode.WARNING
     lines = result.stdout.splitlines()
-    assert lines[0].startswith("Debian ISO is complete and uploads nothing")
+    assert lines[0].startswith("Debian ISO is stalled at 40%")
     assert lines[1] == ""
     assert lines[-1] == (
         f"  Next  qbit-ops torrents reannounce --hash {TORRENT_A} --dry-run"
@@ -163,7 +158,7 @@ def test_explain_torrent_table_leads_with_the_answer(
 def test_explain_torrent_jsonl_matches_json(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    configure_qbit_backend(client=_client_with_stalled_upload())
+    configure_qbit_backend(client=_client_with_stalled_download())
 
     json_result = runner.invoke(
         app, ["explain", "torrent", "--hash", TORRENT_A, "--format", "json"]
@@ -181,13 +176,9 @@ def test_explain_torrent_jsonl_matches_json(
     assert jsonl_payload == json_payload
 
 
-def test_explain_torrent_stalled_upload_without_network_load_exits_info(
+def test_explain_torrent_exits_info_on_a_seed_nobody_asks_for(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    """A `stalledUP` torrent completed from local data alone (`downloaded
-    == 0`, `progress == 1`) reports `INFO` and exits `0` -- the public
-    rupture this feature introduces: `explain torrent` used to exit `1`
-    on every `stalledUP` torrent, regardless of arithmetic."""
     configure_qbit_backend(
         client=FakeQbitClient(
             torrents=[
@@ -195,7 +186,6 @@ def test_explain_torrent_stalled_upload_without_network_load_exits_info(
                     hash=TORRENT_A,
                     name="Debian ISO",
                     state="stalledUP",
-                    downloaded=0,
                 )
             ],
             trackers_by_hash={
@@ -513,7 +503,7 @@ def test_explain_tracker_help_documents_tracker_and_format(
 def test_explain_torrent_machine_readable_success_is_silent_on_stderr(
     runner: CliRunner, configure_qbit_backend
 ) -> None:
-    configure_qbit_backend(client=_client_with_stalled_upload())
+    configure_qbit_backend(client=_client_with_stalled_download())
 
     result = runner.invoke(
         app, ["explain", "torrent", "--hash", TORRENT_A, "--format", "json"]

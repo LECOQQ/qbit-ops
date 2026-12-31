@@ -18,7 +18,6 @@ from qbit_core.features.status import (
     build_instance_stats_from_server_state,
     build_status_snapshot_from_data,
     build_unavailable_snapshot,
-    classify_torrent_state,
     collect_instance_stats,
     collect_instance_stats_delta,
     collect_library_delta,
@@ -36,6 +35,7 @@ from qbit_core.qbit.fields import (
     get_optional_float,
     get_optional_int,
 )
+from qbit_core.shared.torrent_states import classify_torrent_state
 from qbit_ops.cli.app import app
 from qbit_ops.cli.rendering import format_byte_rate, format_bytes
 from tests.support import FakeQbitClient, make_config, make_torrent
@@ -294,19 +294,14 @@ def test_collect_status_snapshot_reports_warning_for_stalled_torrents() -> None:
     assert snapshot.alerts[0].count == 1
 
 
-def test_stalled_up_completed_from_local_data_does_not_warn() -> None:
-    """A `stalledUP` torrent with `downloaded == 0` and `progress == 1`
-    was assembled from local data, not the network: it needs no action,
-    so it must not turn the library's health to warning nor raise the
-    `torrents_stalled` alert."""
+@pytest.mark.parametrize("downloaded", [0, 1])
+def test_seeds_nobody_asks_for_are_counted_without_an_alert(
+    downloaded: int,
+) -> None:
     client = FakeQbitClient(
         torrents=[
-            make_torrent(
-                hash="a", state="stalledUP", progress=1.0, downloaded=0
-            ),
-            make_torrent(
-                hash="b", state="stalledUP", progress=1.0, downloaded=0
-            ),
+            make_torrent(hash=key, state="stalledUP", downloaded=downloaded)
+            for key in "ab"
         ],
     )
 
@@ -314,28 +309,22 @@ def test_stalled_up_completed_from_local_data_does_not_warn() -> None:
 
     assert snapshot.health == Health.HEALTHY
     assert snapshot.alerts == ()
-    # The raw per-state breakdown still reports both torrents as stalled.
     assert snapshot.counts.stalled == 2
 
 
-def test_one_unexplained_stall_among_explained_ones_still_warns() -> None:
+def test_the_alert_on_stalls_counts_the_downloads_alone() -> None:
     client = FakeQbitClient(
         torrents=[
-            make_torrent(
-                hash="a", state="stalledUP", progress=1.0, downloaded=0
-            ),
-            make_torrent(
-                hash="b", state="stalledUP", progress=1.0, downloaded=1
-            ),
+            make_torrent(hash="a", state="stalledUP"),
+            make_torrent(hash="b", state="stalledDL", progress=0.4),
         ],
     )
 
     snapshot = collect_status_snapshot(client)
 
     assert snapshot.health == Health.WARNING
-    assert len(snapshot.alerts) == 1
-    assert snapshot.alerts[0].code == "torrents_stalled"
-    assert snapshot.alerts[0].count == 1
+    (alert,) = snapshot.alerts
+    assert (alert.code, alert.count) == ("torrents_stalled", 1)
     assert snapshot.counts.stalled == 2
 
 
@@ -343,10 +332,7 @@ def test_collect_status_snapshot_reports_critical_for_errored() -> None:
     client = FakeQbitClient(
         torrents=[
             make_torrent(hash="a", state="error"),
-            # `downloaded > 0`: an actionable stall, not a torrent
-            # completed from local data alone (see
-            # `is_stalled_up_without_network_load`).
-            make_torrent(hash="b", state="stalledUP", downloaded=1),
+            make_torrent(hash="b", state="stalledDL"),
         ],
     )
 

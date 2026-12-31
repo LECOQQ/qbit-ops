@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 6e31469232d0 -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 421aa6706fe9 -->
 
 # Erreurs et codes de sortie
 
@@ -38,11 +38,21 @@ Face à un problème de connexion, d'identification ou de configuration,
 `status --format bar`, `waybar` et `xbar` sortent toujours avec le code `0` :
 ils affichent `offline` sur stdout et rien sur stderr.
 
-`explain torrent` sort avec le code `1` quand tous les trackers activés disent
-que le torrent n'est pas enregistré alors qu'il est en partage, en
-téléchargement, bloqué ou en train de récupérer ses métadonnées. Un torrent
-arrêté, en file d'attente, en vérification, en déplacement ou en erreur garde
-le code de son état.
+Un torrent terminé que personne ne demande n'est pas un problème : `status`
+le compte parmi les torrents bloqués et sort avec le code `0`, et
+`explain torrent` aussi. Un téléchargement bloqué est un avertissement pour les
+deux.
+
+`explain torrent` lit aussi les trackers, ce que `status` ne fait pas. Il sort
+avec le code `1` quand tous ceux qui sont activés :
+
+- disent que le torrent n'est pas enregistré, alors qu'il est en partage, en
+  téléchargement, bloqué ou en train de récupérer ses métadonnées ;
+- échouent alors que le torrent est en partage : plus aucun tracker ne lui
+  envoie de pairs.
+
+Un torrent arrêté, en file d'attente, en vérification, en déplacement ou en
+erreur garde le code de son état.
 
 ## 🚫 Refusé avant tout changement
 
