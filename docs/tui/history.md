@@ -19,8 +19,22 @@ Press `5` in `qbit-ops tui`.
   stopped answering, changes you made.
 - Below, the day or event under the cursor.
 
-The history grows while the TUI is open. **Keep History** in the settings
-(`,`) sets how long it stays.
+**Keep History** in the settings (`,`) sets how long it stays.
+
+## 🌙 With the TUI closed
+
+The history grows while the TUI is open. On Linux and macOS, cron can fill the
+other days, with a reading every 15 minutes:
+
+```bash
+qbit-ops history schedule                 # shows the line for your crontab
+qbit-ops history schedule --no-dry-run    # adds it
+```
+
+Run it on the machine where you open the TUI: the history stays where the
+readings are taken. `qbit-ops history unschedule --no-dry-run` takes the line
+out, and [the reference](../reference/status-and-reports.md#with-the-tui-closed)
+covers Docker and other schedulers.
 
 ## 🎯 What you can do
 

@@ -4,7 +4,7 @@ description: "La page History de qbit-ops tui dessine ce que vous envoyez chaque
 lang: fr
 translation: tui/history/
 ---
-<!-- translates: docs/tui/history.md 91557584915d -->
+<!-- translates: docs/tui/history.md 9e9b108f72cf -->
 
 # History
 
@@ -19,7 +19,18 @@ Appuyez sur `5` dans `qbit-ops tui`.
 - Les événements, le plus récent d'abord : torrents arrivés ou partis, trackers qui ne répondent plus, changements que vous avez faits.
 - En dessous, le jour ou l'événement sous le curseur.
 
-L'historique grandit tant que la TUI est ouverte. **Keep History** dans les réglages (`,`) fixe sa durée.
+**Keep History** dans les réglages (`,`) fixe la durée de l'historique.
+
+## 🌙 Quand la TUI est fermée
+
+L'historique grandit tant que la TUI est ouverte. Sous Linux et macOS, cron peut remplir les autres jours, avec un relevé toutes les 15 minutes :
+
+```bash
+qbit-ops history schedule                 # montre la ligne pour votre crontab
+qbit-ops history schedule --no-dry-run    # l'ajoute
+```
+
+Lancez-la sur la machine où vous ouvrez la TUI : l'historique reste là où les relevés sont faits. `qbit-ops history unschedule --no-dry-run` retire la ligne, et [la référence](../reference/etat-et-rapports.md#quand-la-tui-est-fermée) couvre Docker et les autres planificateurs.
 
 ## 🎯 Ce que vous pouvez faire
 

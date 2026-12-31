@@ -77,7 +77,7 @@ TOP_LEVEL_COMMAND_NAMES = {
 }
 
 GROUP_SUBCOMMAND_NAMES = {
-    "history": {"record"},
+    "history": {"record", "schedule", "unschedule"},
     "connection": {"check", "list", "rename", "remove", "default"},
     "backup": {"export", "diff", "restore"},
     "torrents": {
@@ -189,9 +189,9 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_forty_four_commands() -> None:
+def test_exit_code_table_covers_exactly_forty_six_commands() -> None:
     """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 44
+    assert len(EXIT_CODE_TABLE) == 46
 
 
 @pytest.mark.parametrize(

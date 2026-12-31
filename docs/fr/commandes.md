@@ -4,7 +4,7 @@ description: "Lister, chercher, taguer, brider, importer et supprimer des torren
 lang: fr
 translation: COMMANDS/
 ---
-<!-- translates: docs/COMMANDS.md 158347be7024 -->
+<!-- translates: docs/COMMANDS.md 341472c1a6ab -->
 
 # Commandes
 
@@ -27,7 +27,9 @@ qbit-ops
 ├── version
 ├── report
 ├── history
-│   └── record
+│   ├── record
+│   ├── schedule
+│   └── unschedule
 ├── tui
 ├── undo
 ├── connection
@@ -80,7 +82,7 @@ qbit-ops
 | `init`, `connection` | règlent et vérifient la connexion | [Connexion](reference/connexion.md) |
 | `status`, `doctor`, `version` | disent si tout va bien | [État](reference/etat-et-rapports.md) |
 | `torrents stats`, `report`, `peers` | comptent ce que vous gardez, avez envoyé et échangez | [État et rapports](reference/etat-et-rapports.md#-les-statistiques-de-la-bibliothèque) |
-| `history record` | ajoute un relevé à ce que montre `report` | [État et rapports](reference/etat-et-rapports.md#-ce-qui-a-été-envoyé-et-reçu) |
+| `history record`, `schedule`, `unschedule` | remplissent ce que montre `report`, une fois ou avec cron | [État et rapports](reference/etat-et-rapports.md#quand-la-tui-est-fermée) |
 | `torrents list`, `inspect`, `search`, `categories` | trouvent des torrents | [Listes et recherche](reference/listes-et-recherche.md) |
 | `torrents pause`, `resume`, `start`, `reannounce` | changent ce que font les torrents | [Filtres](filtres.md) |
 | `torrents delete` | retirent des torrents et libèrent de la place | [Suppression](reference/suppression-et-espace.md) |
@@ -147,7 +149,8 @@ relit les fichiers, et n'envoie rien si la réponse a changé.
 
 `--yes` répond à la confirmation, ce qu'il faut dans un script, et n'applique
 jamais rien à lui seul. `init` est à part : il écrit le fichier de réglages de
-qbit-ops.
+qbit-ops. `history schedule` et `unschedule` montrent un aperçu, puis demandent,
+avant de toucher à votre crontab.
 
 ## 📤 La sortie
 

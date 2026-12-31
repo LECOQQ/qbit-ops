@@ -73,8 +73,8 @@ class ExamplesCommand(TyperCommand):
 
 
 class ConfigurationCommand(ExamplesCommand):
-    """A command on the list of instances: it reads no instance, so it takes
-    no ``--instance``."""
+    """A command on the list of instances, or on the crontab: it reads no
+    instance, so it takes no ``--instance``."""
 
     reads_an_instance = False
 

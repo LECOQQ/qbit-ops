@@ -17,9 +17,14 @@ proves is worse than none:
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
+import pytest
+
 from qbit_ops import config as config_module
+from qbit_ops.history_schedule import read_crontab, replace_crontab
 from tests.conftest import ISOLATED_QBIT_HOST
 
 
@@ -93,6 +98,20 @@ def test_each_test_writes_under_a_home_of_its_own(
     assert list(home.iterdir()) == []
     for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"):
         assert Path(os.environ[name]).is_relative_to(home)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="there is no cron on Windows")
+def test_the_crontab_is_one_of_the_test(
+    _isolate_qbit_configuration: Path,
+) -> None:
+    found = shutil.which("crontab")
+    assert found is not None
+    assert Path(found).is_relative_to(_isolate_qbit_configuration)
+    assert read_crontab() == b""
+
+    replace_crontab(b"", b"0 0 * * * x\n")
+
+    assert (Path.home() / "crontab").read_bytes() == b"0 0 * * * x\n"
 
 
 def test_the_completion_cache_cannot_reach_a_real_cache_directory() -> None:

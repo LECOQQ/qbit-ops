@@ -69,8 +69,8 @@ A long total reads in `1y` (365 days) and `1mo` (30 days).
 `--calendar` gives one line per day, without `--by`. The tracker,
 category and tag filters narrow it.
 
-- `qbit-ops tui` records the history while it is open, and
-  `qbit-ops history record` adds one reading, then exits.
+- `qbit-ops tui` records the history while it is open; cron can do it
+  [with the TUI closed](#with-the-tui-closed).
 - A day with no reading is `unknown`, never zero. Daily detail per torrent is
   kept 31 days, then by month.
 - A torrent on two trackers or with two tags counts in each, so rows can add
@@ -79,6 +79,39 @@ category and tag filters narrow it.
   default), with a `.journal` file: copy or remove them together.
 - `keep_history` (`off`, `3months`, `1year`, `3years`) and
   `history_max_megabytes` (20) are in `tui.json`.
+
+### With the TUI closed
+
+`qbit-ops history record` adds one reading and exits; an amount takes two.
+To have cron run it, on Linux or macOS:
+
+```bash
+qbit-ops history schedule                 # shows the line for your crontab
+qbit-ops history schedule --no-dry-run    # adds it, once you confirm
+qbit-ops history unschedule --no-dry-run  # takes it out
+```
+
+- `--every` takes 5, 6, 10, 12, 15 (default), 20, 30 or 60 minutes. What a
+  torrent sends between the last reading and its removal is not counted.
+- The line is first run as cron runs it, and not added when it fails: cron has
+  neither the variables of your shell nor an unlocked vault. Your password never
+  goes in the crontab: it stays in the file `qbit-ops init` writes.
+- The line prints nothing, so cron sends no mail. When days stay unknown, run
+  the same `history schedule --no-dry-run` again: it says why the line fails.
+- The history stays on the machine that takes the readings: schedule them where
+  you read it. The TUI can be open at the same time, nothing counts twice.
+- Without cron, `history schedule` prints the command to give to another
+  scheduler (a systemd timer, Windows Task Scheduler).
+
+With Docker, the line goes in the crontab of the host, and the history in a
+volume. The file holds `QBIT_HOST`, `QBIT_USER` and `QBIT_PASSWORD`, one
+`NAME=value` per line, without quotes:
+
+```text
+*/15 * * * * docker run --rm --env-file /path/to/qbit-ops.env -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
+```
+
+`report` and `tui` read it with the same `-v` and `-e`.
 
 ## 👥 Peers
 

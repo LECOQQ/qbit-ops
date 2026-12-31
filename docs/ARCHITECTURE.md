@@ -33,6 +33,8 @@ qbit_ops/
 ├── tui/        # Textual app: canvas/ draws it, state.py reads and applies
 ├── tui_preferences.py  # what the TUI remembers, never a connection value
 ├── changes_store.py    # the journal of applied changes, read by `undo`
+├── history_store.py    # what was sent each day, read by `report`
+├── history_schedule.py  # the crontab line that fills it
 ├── config.py   # .env/environment loading -> qbit_core.config.QbitConfig,
 │               # and the changes to the instances of the user file
 └── app_services.py  # create_qbit_client() env wrapper + TUI refresh glue
