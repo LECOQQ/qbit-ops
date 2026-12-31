@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from qbit_ops.tui.canvas.shell import Shell
@@ -73,3 +74,31 @@ def wait(shell: Shell, seconds: float) -> None:
 
 def screen(shell: Shell, width: int = 120, height: int = 36) -> str:
     return shell.draw(width, height).text()
+
+
+def moved(shown: str, name: str) -> list[str]:
+    """The figures of a line of the traffic of Statistics, without its
+    balance."""
+    line = next(line for line in shown.split("\n") if f"│  {name} " in line)
+    said = line.split(name)[1].split("│")[0].replace("━", " ")
+    return re.split(r" {2,}", said.strip())
+
+
+def figures(shown: str) -> dict[str, str]:
+    """The figures of the library in Statistics, each by the name under it."""
+    lines = shown.split("\n")
+    names = next(n for n, line in enumerate(lines) if "Median Seeding" in line)
+    middle = lines[names].index("Median Seeding")
+    left = lines[names].rindex("│", 0, middle) + 1
+    right = lines[names].index("│", middle)
+    above, under = (
+        [
+            (found.start() + found.end(), found.group())
+            for found in re.finditer(r"[^ ]+(?: [^ ]+)*", row[left:right])
+        ]
+        for row in lines[names - 1 : names + 1]
+    )
+    return {
+        name: min(above, key=lambda one: abs(one[0] - middle))[1]
+        for middle, name in under
+    }

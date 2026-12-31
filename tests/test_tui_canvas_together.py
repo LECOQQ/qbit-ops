@@ -38,7 +38,9 @@ from qbit_ops.tui.data import Reading
 from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
+    figures,
     library_client,
+    moved,
     screen,
     torrent,
     wait,
@@ -397,12 +399,11 @@ def test_statistics_sum_every_instance() -> None:
 
     said = both.press("i")
 
-    assert re.search(r"Torrents +7 ", said)
-    assert "Instances, Deleted Torrents Included" in said
-    assert re.search(r"Uploaded +5\.5 TiB", said)
-    assert re.search(r"Downloaded +1\.8 TiB", said)
+    assert figures(said)["Torrents"] == "7"
+    ever = moved(said, "Deleted Ones Included")
+    assert ever[:2] == ["5.5 TiB", "1.8 TiB"]
     # The limits, the queue and the load are of one instance.
-    assert "Instance Settings" not in said and "Load" not in said
+    assert "Queueing" not in said and "Limit" not in said
     assert "answering" not in said.split("Statistics")[1]
 
 
@@ -413,8 +414,8 @@ def test_statistics_leave_out_a_silent_instance() -> None:
     said = both.press("i")
 
     assert "answering" not in said.split("Statistics")[1]
-    assert re.search(r"Torrents +5 ", said)
-    assert re.search(r"Uploaded +2\.7 TiB", said)
+    assert figures(said)["Torrents"] == "5"
+    assert moved(said, "Deleted Ones Included")[0] == "2.7 TiB"
 
 
 def test_statistics_count_the_tags_of_every_instance() -> None:
@@ -453,7 +454,7 @@ def test_statistics_of_every_instance_tell_of_no_load(tags: str) -> None:
 
     said = screen(both.shell, 120, 50)
 
-    assert "Torrents" in said and " Load " not in said
+    assert "Torrents" in said and "Announces" not in said
 
 
 # -- the peers of a country --------------------------------------------------
@@ -603,8 +604,8 @@ def test_the_totals_of_statistics_are_short_of_an_instance_not_read(
     both.press("i")
     said = both.shell.draw(*size).text()
 
-    assert re.search(r"Uploaded +≥ 2\.7 TiB", said)
-    assert re.search(r"Downloaded +≥ 931\.3 GiB", said)
+    name = "Deleted Ones Included" if size[0] > 100 else "With Deleted Ones"
+    assert moved(said, name)[:2] == ["≥ 2.7 TiB", "≥ 931.3 GiB"]
 
 
 @pytest.mark.parametrize("size", [(80, 24), (144, 44)])
@@ -612,14 +613,14 @@ def test_the_totals_of_statistics_are_short_of_an_instance_not_read(
     ("keys", "name", "said"),
     [
         (("o", "o"), "Free Space", "≥ 931.3 GiB"),
-        (("i",), "Uploaded", "≥ 2.7 TiB"),
+        (("i",), "Deleted Ones", "≥ 2.7 TiB"),
     ],
 )
 def test_the_unit_of_a_sum_short_of_an_instance_steps_back(
     keys: tuple[str, ...], name: str, said: str, size: tuple[int, int]
 ) -> None:
     both = _partly_known() if name == "Free Space" else _Together()
-    if name == "Uploaded":
+    if name == "Deleted Ones":
         both.controllers["attic"].state.instance_stats = None
 
     both.press(*keys)
@@ -627,7 +628,7 @@ def test_the_unit_of_a_sum_short_of_an_instance_steps_back(
     row, line = next(
         (row, line)
         for row, line in enumerate(frame.text().splitlines())
-        if re.search(f"{name} +{said}", line)
+        if re.search(f"{name}[ a-zA-Z━]+{said}", line)
     )
     at = line.index(said)
     sign, number, unit = (
@@ -667,7 +668,7 @@ def test_statistics_say_wasted_is_short_of_an_unknown_value() -> None:
 
     said = both.press("i")
 
-    assert re.search(r"Wasted +≥ 1\.0 KiB", said)
+    assert moved(said, "Torrents You Have")[3] == "≥ 1.0 KiB"
 
 
 def test_the_totals_in_all_are_short_of_an_instance_without_them() -> None:

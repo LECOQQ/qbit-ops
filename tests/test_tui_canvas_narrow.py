@@ -1666,9 +1666,8 @@ def test_a_narrow_statistics_window_holds_its_titles(
 
     said = screen(shell, 80, 24)
 
-    assert "With Deleted Torrents" in said
-    assert "Included" not in said
-    assert "Deleted Torrents Included" in screen(shell, 100, 30)
+    assert "With Deleted Ones" in said
+    assert "Deleted Ones Included" in screen(shell, 100, 30)
 
 
 def _restore_window(folder: Path, **fields: Any) -> _Instances:

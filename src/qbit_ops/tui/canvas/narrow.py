@@ -171,8 +171,8 @@ def instance_row(cells: int) -> InstanceRow:
     return InstanceRow(14, 18, 40, 36, True)
 
 
-def owner_named(width: int) -> bool:
-    """Whether a group of the statistics says whose figures it holds."""
+def statistics_whole(width: int) -> bool:
+    """Whether the window of the statistics has all its columns."""
     return width >= 96
 
 
