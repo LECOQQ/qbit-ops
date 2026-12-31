@@ -7,7 +7,7 @@ import re
 import ssl
 import sys
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
@@ -27,9 +27,12 @@ from requests.exceptions import (
 )
 from requests.models import PreparedRequest, Response
 from requests.utils import (
+    address_in_network,
     get_auth_from_url,
     get_environ_proxies,
     get_netrc_auth,
+    is_ipv4_address,
+    is_valid_cidr,
     prepend_scheme_if_needed,
     select_proxy,
 )
@@ -85,6 +88,11 @@ _GATEWAY_STATUSES = (502, 503, 504)
 _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
+# Whichever is set, even empty, the library checks no certificate.
+_UNCHECKED = (
+    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+)
 _LOGIN_PATH = "/auth/login"
 # What answered the login of the current thread: whether one is running,
 # whether the last answer is a page, whether it is a 401.
@@ -240,6 +248,9 @@ def create_qbit_client(
         # HTTP on that port. Other hosts keep the library's detection,
         # which can only move them from HTTP to HTTPS.
         extra["FORCE_SCHEME_FROM_HOST"] = True
+    if config.network and not _checks_certificates(config.network):
+        # Said here too, or `urllib3` would warn at every request.
+        extra["VERIFY_WEBUI_CERTIFICATE"] = False
     if config.api_key:
         api_key = validate_api_key(config.api_key)
         requests_args["auth"] = _ApiKeyAuth(api_key)
@@ -273,7 +284,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
-    _watch_what_is_sent(client, guard)
+    _watch_what_is_sent(client, guard, config.network)
     if send_while is not None:
         _hear_writes()
         client._request = _checked_at_each_write(client._request, gate.check)
@@ -301,10 +312,62 @@ class _HttpsAnnounced(RequestException):
     """A request kept from HTTP: the server has announced HTTPS."""
 
 
-def _watch_what_is_sent(client: Any, guard: _RedirectGuard) -> None:
+def _goes_direct(url: str, no_proxy: str) -> bool:
+    """Whether `no_proxy` covers `url`, as `requests` reads it: its own
+    function writes `no_proxy` to the environment, which threads share."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    by_number = is_ipv4_address(host)
+    names = (host,) if by_number else (host, f"{host}:{parts.port}")
+    for covered in no_proxy.replace(" ", "").lower().split(","):
+        if by_number and is_valid_cidr(covered):
+            if address_in_network(host, covered):
+                return True
+        elif covered := covered.lstrip("."):
+            if any(f".{name}".endswith(f".{covered}") for name in names):
+                return True
+    return no_proxy == "*"
+
+
+def _checks_certificates(network: Mapping[str, str | None]) -> bool:
+    return all(network.get(name) is None for name in _UNCHECKED)
+
+
+def _own_route(
+    url: str, network: Mapping[str, str | None] | None
+) -> dict[str, Any]:
+    """The `proxies` and `verify` of a request for `url` when `network` is
+    not what the process has: what `requests` and the library would read, had
+    the environment held it. Empty when they read the same by themselves."""
+    if network is None or all(
+        os.environ.get(name) == value for name, value in network.items()
+    ):
+        return {}
+
+    def named(kind: str) -> str:
+        value = network.get(f"{kind}_proxy")
+        if value is None:
+            value = network.get(f"{kind}_PROXY".upper())
+        return value or ""
+
+    proxy = named(urlsplit(url).scheme) or named("all")
+    direct = not proxy or _goes_direct(url, named("no"))
+    bundle = network.get("REQUESTS_CA_BUNDLE") or network.get("CURL_CA_BUNDLE")
+    return {
+        "proxies": {} if direct else {"all": proxy},
+        "verify": bundle or _checks_certificates(network),
+    }
+
+
+def _watch_what_is_sent(
+    client: Any,
+    guard: _RedirectGuard,
+    network: Mapping[str, str | None] | None,
+) -> None:
     """Send the library's `HEAD`, which tells HTTP from HTTPS, with no
-    `Authorization` header and no cookie, at every hop; and nothing else over
-    HTTP once `guard` saw the server announce HTTPS.
+    `Authorization` header and no cookie, at every hop; nothing else over
+    HTTP once `guard` saw the server announce HTTPS; and everything through
+    the proxy of `network`, its certificates checked as `network` says.
 
     Set on each session: this one, and those the library builds again.
     """
@@ -326,7 +389,11 @@ def _watch_what_is_sent(client: Any, guard: _RedirectGuard) -> None:
             # Stay on HTTPS once the server has announced it.
             elif guard.https_announced and urlsplit(request.url)[0] == "http":
                 raise _HttpsAnnounced
-            return send(request, **kwargs)
+            own = _own_route(request.url or "", network)
+            if own:
+                # `requests` adds that of the environment on a redirect.
+                request.headers.pop("Proxy-Authorization", None)
+            return send(request, **{**kwargs, **own})
 
         session.send = checked
 
@@ -655,9 +722,7 @@ def _connection_failure(
             f"{HOST_VARIABLE}."
         )
     if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
-        if not (
-            isinstance(raised, TypeError) and _proxy_without_host(config.host)
-        ):
+        if not (isinstance(raised, TypeError) and _proxy_without_host(config)):
             return raised
     if isinstance(error, qbittorrentapi.HTTPError):
         # It did answer, so it is not said unreachable.
@@ -758,12 +823,14 @@ def _address_reads(host: str) -> bool:
     return not any(character.isspace() for character in name)
 
 
-def _proxy_without_host(host: str) -> bool:
-    """Whether the environment's proxy for `host` has a user part and no
+def _proxy_without_host(config: QbitConfig) -> bool:
+    """Whether the proxy for the host of `config` has a user part and no
     host, on which `requests` fails with a `TypeError`."""
     for scheme in ("http", "https"):
-        url = _requested_url(host, scheme)
-        proxy = select_proxy(url, get_environ_proxies(url))
+        url = _requested_url(config.host, scheme)
+        own = _own_route(url, config.network)
+        proxies = own["proxies"] if own else get_environ_proxies(url)
+        proxy = select_proxy(url, proxies)
         if proxy:
             try:
                 prepend_scheme_if_needed(proxy, "http")

@@ -13,7 +13,7 @@ from textual import events
 
 from qbit_ops import config, connecting
 from qbit_ops.config import _forget_project_env_history
-from qbit_ops.tui.canvas.app import CanvasApp
+from qbit_ops.tui.canvas.app import CanvasApp, connect_instance
 from tests.canvas_library import HOST
 from tests.test_qbit_client import _FakeQbit
 from tests.test_tui_canvas_instances import (
@@ -39,6 +39,43 @@ def others() -> Iterator[tuple[_FakeQbit, _FakeQbit, _FakeQbit]]:
     yield fakes
     for fake in fakes:
         fake.close()
+
+
+@pytest.mark.parametrize("launched", ["home", "nas"])
+def test_an_instance_opened_later_uses_its_own_proxy(
+    launched: str, target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell names another `home` than the file, whose proxy is then for
+    `nas` alone, whichever one the session started on."""
+    _without_shared_settings(monkeypatch)
+    home, nas, proxy = _FakeQbit(), _FakeQbit(), _FakeQbit()
+    monkeypatch.setenv("QBIT_HOME_HOST", _address(home))
+    monkeypatch.setenv("QBIT_HOME_API_KEY", KEY)
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        "QBIT_INSTANCES=home,nas\n"
+        "QBIT_HOME_HOST=http://home.invalid:8080\n"
+        f"QBIT_NAS_HOST={_address(nas)}\n"
+        f"QBIT_NAS_API_KEY={KEY}\n"
+        f"HTTP_PROXY={_address(proxy)}\n"
+    )
+    target.chmod(0o600)
+    config.select_instance(launched)
+    try:
+        config.load_qbit_config()
+
+        for name in ("home", "nas"):
+            factory, _ = connect_instance(name)
+            factory()
+
+        assert home.requests
+        assert not nas.requests
+        assert proxy.requests
+        for _, address in proxy.requests:
+            assert address.startswith(_address(nas))
+    finally:
+        for fake in (home, nas, proxy):
+            fake.close()
 
 
 def _holding_its_first_read(

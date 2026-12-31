@@ -346,16 +346,22 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
             + (f" {resolution.key_note}" if resolution.key_note else "")
         )
 
+    network = _network(resolution)
     if command:
         return _CommandConfig(
             host=host,
             username=username,
+            network=network,
             command=command,
             variable=names.password_command,
             origin=resolution.origin.get(names.password_command),
         )
     return QbitConfig(
-        host=host, username=username, password=password, api_key=api_key
+        host=host,
+        username=username,
+        password=password,
+        api_key=api_key,
+        network=network,
     )
 
 
@@ -428,6 +434,7 @@ def with_password(config: QbitConfig) -> QbitConfig:
         host=config.host,
         username=config.username,
         password=_password_from_command(config),
+        network=config.network,
     )
 
 
@@ -1025,14 +1032,13 @@ def load_instance_config(
 
 
 @_one_pass()
-def load_saved_instance(name: str) -> tuple[QbitConfig, bool]:
-    """The connection settings of `name`, just saved, and whether the
-    process has the proxy and certificate settings its file gives it.
+def load_saved_instance(name: str) -> QbitConfig:
+    """The connection settings of `name`, just saved.
 
-    Those of the process serve every connection: they are taken only when
-    every instance reads the same from the files, as a restart would then
-    give. An exported host leaves a file aside for one instance and not for
-    another; nothing is then written to `os.environ`.
+    The process takes the settings beside the connection only when every
+    instance reads the same from the files, as a restart would then give. An
+    exported host leaves a file aside for one instance and not for another;
+    nothing is then written to `os.environ`.
     """
     read: dict[str, dict[str, str]] = {}
     for each in {name, *declared_instances(_trusted_listing())}:
@@ -1040,12 +1046,7 @@ def load_saved_instance(name: str) -> tuple[QbitConfig, bool]:
             given = _beside_the_connection(_resolve())
         read[each] = {key: value for key, (_, value) in given.items()}
     shared = all(other == read[name] for other in read.values())
-    config = load_instance_config(name, apply_settings=shared)
-    given, held = (
-        {key: of[key] for key in _SHARED_SETTINGS if key in of}
-        for of in (read[name], _from_files)
-    )
-    return config, shared or given == held
+    return load_instance_config(name, apply_settings=shared)
 
 
 class InstanceExistsError(ConfigError):
@@ -1865,6 +1866,20 @@ def _beside_the_connection(
         if key not in resolution.names.settings:
             given.setdefault(key, (name, value))
     return given
+
+
+def _network(resolution: _Resolution) -> dict[str, str | None]:
+    """The TLS and proxy settings of the instance read: the shell's, then
+    those its files give."""
+    given = _beside_the_connection(resolution)
+    network: dict[str, str | None] = {}
+    for name in _SHARED_SETTINGS:
+        key = _environment_name(name)
+        if _set_by_the_shell(name):
+            network[name] = os.environ[name]
+        else:
+            network[name] = given[key][1] if key in given else None
+    return network
 
 
 @_one_pass()
