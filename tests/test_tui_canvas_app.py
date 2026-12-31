@@ -870,6 +870,30 @@ async def test_the_data_beside_the_library_enters_the_state(
         assert state.load is not None
 
 
+async def test_a_folder_new_in_use_is_read_at_the_next_refresh_and_alone(
+    own_state: Path,
+) -> None:
+    client = library_client(
+        api_version="2.16.0", torrents=[torrent(1, save_path="/data")]
+    )
+    client.free_space_at = {"/data": 1, "/new": 2}
+    app = _app(client, refresh_interval=0.05)
+
+    def free() -> dict[str, int | None]:
+        read = app.controller.state.free_space.value or ()
+        return {disk.path: disk.free_bytes for disk in read}
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(pilot, lambda: free() == {"/data": 1})
+        client.calls.clear()
+        client.torrents.append(torrent(9, save_path="/new"))
+        await _until(pilot, lambda: len(free()) == 2)
+
+    assert free() == {"/data": 1, "/new": 2}
+    asked = [call for call in client.calls if "path" in call[0]]
+    assert asked == [("app_get_free_space_at_path", (), {"path": "/new"})]
+
+
 async def test_the_history_is_recorded_and_written_on_the_way_out(
     own_state: Path,
 ) -> None:

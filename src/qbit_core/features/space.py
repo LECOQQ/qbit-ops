@@ -50,6 +50,7 @@ __all__ = [
     "read_free_space",
     "read_free_space_lent",
     "split_smallest",
+    "unread_paths",
 ]
 
 _FREE_SPACE_AT_PATH_VERSION = Version("2.15.2")
@@ -153,6 +154,15 @@ def disk_path(torrent: Any) -> str | None:
     """The save path a listed torrent counts under, without a trailing
     separator unless it is a root, or `None` when it reports none."""
     return _trimmed(get_field_as_string(torrent, "save_path"))
+
+
+def unread_paths(
+    torrents: Iterable[Any], read: Iterable[DiskFreeSpace]
+) -> set[str]:
+    """The save paths `torrents` use and `read` does not hold: a surface that
+    keeps its figures for `FREE_SPACE_SECONDS` asks for these at once."""
+    used = {path for path in map(disk_path, torrents) if path}
+    return used - {disk.path for disk in read}
 
 
 def _trimmed(path: str) -> str | None:
@@ -267,30 +277,37 @@ def read_free_space_lent(
     *,
     api_version: str | None,
     default_path_free: int | None,
+    kept: Sequence[DiskFreeSpace] = (),
 ) -> tuple[DiskFreeSpace, ...]:
     """`read_free_space`, each request lent a client from `lend` for itself
     alone, so that others go out between two. What `lend` raises ends the
-    reads and is raised."""
-    with lend() as client:
-        answer, answering = _ask(client, client.app_default_save_path)
-    default = _trimmed(answer or "")
-    used = {disk_path(torrent) for torrent in torrents}
-    others = sorted(path for path in used if path and path != default)
+    reads and is raised. `kept` was read before: it comes first, and only the
+    paths it does not hold are asked for."""
+    default, answering = None, True
+    if not kept:
+        with lend() as client:
+            answer, answering = _ask(client, client.app_default_save_path)
+        default = _trimmed(answer or "")
+    others = sorted(unread_paths(torrents, kept) - {default})
     first = [default] if default else []
     paths = [*first, *others]
 
     if not reads_any_path(api_version):
         known = _free_bytes(default_path_free)
-        return tuple(
-            DiskFreeSpace(path, known if path == default else None)
-            for path in paths
+        return (
+            *kept,
+            *(
+                DiskFreeSpace(path, known if path == default else None)
+                for path in paths
+            ),
         )
 
-    if len(paths) > MAX_FREE_SPACE_READS:
-        asked = set(_in_turn(others)[: MAX_FREE_SPACE_READS - len(first)])
+    room = MAX_FREE_SPACE_READS - sum(not disk.over_limit for disk in kept)
+    if len(paths) > room:
+        asked = set(_in_turn(others)[: room - len(first)])
         paths = [*first, *sorted(others, key=lambda path: path not in asked)]
-    disks = []
-    for path in paths[:MAX_FREE_SPACE_READS]:
+    disks = [*kept]
+    for path in paths[:room]:
         free = None
         if answering:
             with lend() as client:
@@ -299,8 +316,7 @@ def read_free_space_lent(
                 )
         disks.append(DiskFreeSpace(path, _free_bytes(free)))
     disks += [
-        DiskFreeSpace(path, None, over_limit=True)
-        for path in paths[MAX_FREE_SPACE_READS:]
+        DiskFreeSpace(path, None, over_limit=True) for path in paths[room:]
     ]
     return tuple(disks)
 

@@ -22,9 +22,9 @@ from qbit_core.errors import QbitCoreError
 from qbit_core.features.space import (
     FREE_SPACE_SECONDS,
     DiskFreeSpace,
-    disk_path,
     read_free_space,
     reads_any_path,
+    unread_paths,
 )
 from qbit_core.qbit.address import AT_SIGN, split_host
 from qbit_core.qbit.fields import (
@@ -665,10 +665,9 @@ def _disks_still_hold(
         disk.free_bytes is None and not disk.over_limit for disk in cache.disks
     )
     kept_for = LIBRARY_REREAD_SECONDS if missing else FREE_SPACE_SECONDS
-    used = {disk_path(torrent) for torrent in torrents} - {None}
-    return now - cache.disks_read_at < kept_for and used <= {
-        disk.path for disk in cache.disks
-    }
+    return now - cache.disks_read_at < kept_for and not unread_paths(
+        torrents, cache.disks
+    )
 
 
 def build_status_snapshot_from_data(
