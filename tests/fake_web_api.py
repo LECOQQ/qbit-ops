@@ -20,7 +20,9 @@ class FakeWebApi:
     as a proxy or a captive portal does.
 
     `failing` gives what the next requests to a path get, one after the
-    other: an HTTP status, or 0 for a connection closed with no answer."""
+    other: an HTTP status, or 0 for a connection closed with no answer. A
+    307 sets the same cookie each time, and sends to the path `leads` gives,
+    or back to the same one."""
 
     # A function is given the parameters of the request, whichever way sent.
     ANSWERS: dict[str, object] = {
@@ -43,6 +45,7 @@ class FakeWebApi:
         self.answers = dict(self.ANSWERS)
         self.broken: set[str] = set()
         self.failing: dict[str, list[int]] = {}
+        self.leads: dict[str, str] = {}
         self.down = False
         self.asked: list[str] = []
         web = self
@@ -68,6 +71,10 @@ class FakeWebApi:
                     return
                 data = text.encode() if status == 200 else b""
                 self.send_response(status)
+                if status == 307:
+                    to = web.leads.get(path, path)
+                    self.send_header("Location", f"/api/v2/{to}")
+                    self.send_header("Set-Cookie", "front=1; Path=/")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if self.command != "HEAD":

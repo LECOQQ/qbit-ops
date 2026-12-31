@@ -97,6 +97,9 @@ _PROBED_PATH = "/api/v2/"
 # Seconds, and the library asks twice: a front end answers at once, and an API
 # that does not is asked again by the login.
 _PROBE_TIMEOUT = 1.0
+# Followed for one request: enough for HTTPS, a trailing slash and a cookie
+# set on the way.
+_MAX_REDIRECTS = 5
 # Seconds the version of the Web API is kept for.
 _API_VERSION_SECONDS = 60.0
 # What answered the login of the current thread: whether one is running,
@@ -482,6 +485,7 @@ def _watch_what_is_sent(
         session = client._session
         # The library knows that the variable is set, not what it says.
         session.verify = verify
+        session.max_redirects = _MAX_REDIRECTS
         send = session.send
 
         # `requests` sends every hop through here, with its headers set.

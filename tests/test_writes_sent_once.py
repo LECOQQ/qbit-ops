@@ -201,6 +201,18 @@ def test_a_change_the_server_did_not_make_is_not_said_made(
     assert not read_journal()
 
 
+def test_a_change_lost_in_a_redirect_loop_may_be_made(
+    runner: CliRunner, web: FakeWebApi
+) -> None:
+    web.failing["torrents/addTags"] = [307] * 40
+
+    result = _apply(runner, _WRITES["tag"][0])
+
+    assert result.exit_code == 1, result.output
+    assert _sent(web) == ["torrents/addTags"] * 6
+    assert _MAY_BE_MADE in " ".join(result.stderr.split())
+
+
 def test_a_value_that_cannot_be_sent_is_not_said_made(
     runner: CliRunner, web: FakeWebApi
 ) -> None:
