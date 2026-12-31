@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.status import shown_host
+from qbit_core.features.trackers import shown_name
 from qbit_core.shared.private_file import close_to_others, write_private_text
 from qbit_ops.config import instance_address, xdg_base_directory
 
@@ -211,7 +212,8 @@ def _sound_entry(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def offerable_names(values: Iterable[Any]) -> tuple[str, ...]:
-    """The plain names of `values`, in their order; none starts with `-`."""
+    """The plain names of `values` that a page shows as they are, in their
+    order; none starts with `-`."""
     return tuple(
         item
         for item in values
@@ -223,6 +225,7 @@ def offerable_names(values: Iterable[Any]) -> tuple[str, ...]:
             or unicodedata.category(character)[0] in "LMN"
             for character in item
         )
+        and shown_name(item) == item
     )
 
 

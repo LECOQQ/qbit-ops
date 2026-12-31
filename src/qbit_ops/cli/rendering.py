@@ -811,6 +811,11 @@ def _fit(
 #: JSON and CSV keep the values as they are.
 _KEYLESS: dict[str, Callable[[str], str]] = {
     "Name": shown_name,
+    "Category": shown_name,
+    "Baseline": shown_name,
+    "Target": shown_name,
+    "Tags Added": shown_name,
+    "Tags Removed": shown_name,
     "Tracker": without_keys,
     "Trackers Added": without_keys,
     "Trackers Removed": without_keys,
@@ -836,7 +841,7 @@ def print_table(
     third-party text and must not be interpreted as markup. A cell given
     as a list is one line per item: each item is made literal, then the
     items are joined with qbit-ops's own line break. No announce key is
-    shown, in a name nor in a tracker host.
+    shown, in a name, a category or a tag nor in a tracker host.
     """
     hiders = [_KEYLESS.get(column, str) for column in columns]
     rows = [
@@ -2726,7 +2731,7 @@ def print_torrent_details(report: dict[str, Any]) -> None:
             "ratio": f"{report['ratio']:.2f}",
             "size": format_bytes(report["size"]),
             "save_path": report["save_path"],
-            "category": report["category"],
+            "category": shown_name(report["category"]),
             "added_on": (
                 UNKNOWN_METRIC_LABEL
                 if report["added_on"] is None
@@ -4175,7 +4180,7 @@ def print_backup_restore_details(
                 "category",
                 change.name,
                 change.hash,
-                change.category,
+                shown_name(change.category),
             ]
         )
     for change in plan.tag_changes:
@@ -4185,7 +4190,7 @@ def print_backup_restore_details(
                 "tags",
                 change.name,
                 change.hash,
-                ", ".join(change.added_tags),
+                ", ".join(map(shown_name, change.added_tags)),
             ]
         )
     for change in plan.tracker_changes:
