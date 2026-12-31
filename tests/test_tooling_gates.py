@@ -129,27 +129,49 @@ def test_the_commit_subject_hook_is_installed_and_refuses_a_long_subject() -> (
     assert violation("fix: " + "x" * (MAX_SUBJECT - 4)) is not None
 
 
-@pytest.mark.parametrize(
-    "step",
-    [
-        "- run: pipx install poetry",
-        "- run: pip install --upgrade 'poetry'",
-        "- uses: snok/install-poetry@v1\n        with:\n          x: true",
-    ],
-    ids=["pipx", "pip", "action"],
-)
-def test_a_poetry_installed_with_no_version_is_refused(
-    step: str, tmp_path: Path
-) -> None:
-    workflows = tmp_path / ".github" / "workflows"
+def _problems_of_a_step(step: str, root: Path) -> list[str]:
+    workflows = root / ".github" / "workflows"
     workflows.mkdir(parents=True)
     (workflows / "a.yml").write_text(
         f"jobs:\n  a:\n    steps:\n      {step}\n", encoding="utf-8"
     )
+    return [problem.split(": ", 1)[1] for problem in check(root)]
 
-    assert [problem.split(": ", 1)[1] for problem in check(tmp_path)] == [
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "- run: pipx install poetry",
+        "- run: pipx install --python python3.12 poetry",
+        "- run: pipx run poetry build",
+        "- run: pip install --upgrade 'poetry'",
+        "- run: pip install --upgrade pip poetry",
+        "- run: curl -sSL https://install.python-poetry.org | python3 -",
+        "- uses: snok/install-poetry@v1\n        with:\n          x: true",
+    ],
+)
+def test_a_poetry_installed_with_no_version_is_refused(
+    step: str, tmp_path: Path
+) -> None:
+    assert _problems_of_a_step(step, tmp_path) == [
         "Poetry is installed with no version; read .poetry-version"
     ]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "# Not `pipx install poetry`, nor snok/install-poetry.",
+        "- run: make build  # with poetry==2.1, or pip install poetry",
+        '- run: pipx install "poetry==$(cat .poetry-version)"',
+        '- run: pipx run --spec "poetry==$(cat .poetry-version)" poetry build',
+        "- run: pip install tox && poetry install",
+    ],
+)
+def test_a_comment_or_a_poetry_at_its_pin_is_accepted(
+    step: str, tmp_path: Path
+) -> None:
+    assert _problems_of_a_step(step, tmp_path) == []
 
 
 def test_the_project_follows_its_own_version_pins() -> None:
