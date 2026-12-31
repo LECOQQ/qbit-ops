@@ -110,8 +110,7 @@ def _answers(tracker: Mapping[str, Any]) -> bool:
 @lru_cache(maxsize=32)
 def _cause(message: str, width: int) -> str:
     """What a tracker answered within `width` cells: a sentence too long
-    stops after a clause, or else after a word. The Trackers page has it
-    whole."""
+    stops after a clause, or else after a word."""
     said = answer_words(message)
     if width_of(said) <= width:
         return said

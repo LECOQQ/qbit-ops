@@ -33,10 +33,17 @@ _KEY_SHAPE = re.compile(
     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{16,}",
     re.IGNORECASE,
 )
-#: A tag of a web page, one cut short by the next included, and not what
-#: stands for a secret taken out.
+_TAGS = (
+    "a|abbr|b|big|blockquote|body|br|button|center|code|dd|div|dl|dt|em|font"
+    "|form|h[1-6]|head|hr|html|i|img|input|li|link|meta|ol|p|pre|s|script"
+    "|small|span|strong|style|sub|sup|table|tbody|td|th|thead|title|tr|tt|u|ul"
+)
+#: A tag of a web page, one whose address was taken out with its end included:
+#: not any words a tracker puts between `<` and `>`.
 _MARKUP = re.compile(
-    r"<(?!(?:key|secret|redacted-[a-z]+)>)[a-zA-Z/!][^<>]*(?:>|(?=<))"
+    rf"</?(?:{_TAGS})\s*/?>|<!(?:doctype|--)[^<>]*>"
+    rf"|<(?:{_TAGS})\s+[\w-]+\s*=[^<>]*(?:>|(?=<))",
+    re.IGNORECASE,
 )
 #: What a tag leaves before the end of a clause.
 _LOOSE = re.compile(r" (?=[,.](?: |$))")
@@ -52,12 +59,14 @@ def without_keys(text: str) -> str:
     return _KEY_SHAPE.sub(shown, text)
 
 
+@lru_cache(maxsize=32)
 def answer_words(message: str) -> str:
     """What a tracker answered as plain words, without a key nor the tags of
-    a web page: they are a stranger's."""
-    said = without_keys(spelled(message))
-    plain = " ".join(_MARKUP.sub(" ", said).split())
-    return _LOOSE.sub("", plain) or said
+    a web page: they are a stranger's. The tags go first, as one may stand
+    between a key and its name."""
+    plain = " ".join(_MARKUP.sub(" ", message).split())
+    said = sanitize_tracker_text(_LOOSE.sub("", plain) or message)
+    return without_keys(spelled(said))
 
 
 class Condition(Enum):
@@ -469,15 +478,10 @@ def verdict(
     figures, answer = tracker.figures, ""
     if tracker.condition is Condition.UNREGISTERED:
         if message := figures.unregistered_message:
-            answer = f"It answers “{_words(message)}”."
+            answer = f"It answers “{answer_words(message)}”."
     elif tracker.announces.failing and figures.representative_message:
-        answer = f"“{_words(figures.representative_message)}”"
+        answer = f"“{answer_words(figures.representative_message)}”"
     return _judged(tracker, library, since)._replace(answer=answer)
-
-
-@lru_cache(maxsize=32)
-def _words(message: str) -> str:
-    return answer_words(sanitize_tracker_text(message))
 
 
 def _judged(
