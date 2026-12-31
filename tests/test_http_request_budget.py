@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.features import status as status_features
-from qbit_core.features.space import FREE_SPACE_SECONDS
+from qbit_core.features.space import FREE_SPACE_SECONDS, MAX_FREE_SPACE_READS
 from qbit_core.qbit import client as client_module
 from qbit_core.qbit.client import create_qbit_client
 from qbit_ops import app_services
@@ -47,7 +47,12 @@ _REQUESTS: dict[str, list[str]] = {
     "status --format bar": ["sync/maindata"],
     "doctor": [_VERSION, _API_VERSION, "transfer/info", "sync/maindata"],
     f"torrents inspect --hash {_ONE}": ["torrents/info", "torrents/trackers"],
-    f"explain torrent --hash {_ONE}": ["torrents/info", "torrents/trackers"],
+    # The last one as this seed sends nothing.
+    f"explain torrent --hash {_ONE}": [
+        "torrents/info",
+        "torrents/trackers",
+        "transfer/info",
+    ],
     "torrents list": ["torrents/info"],
     "trackers list": ["torrents/info"],
     # Its library, what `undo` would restore, then the change.
@@ -181,6 +186,24 @@ def test_a_watch_reads_the_disks_every_five_minutes(
     # The version of the API is kept for a minute.
     assert cycle(60.0) == cycle(299.0) == Counter([*each_time, _API_VERSION])
     assert cycle(FREE_SPACE_SECONDS) == Counter([*each_time, *_DISKS])
+
+
+def test_a_watch_does_not_take_a_folder_left_out_for_a_missing_figure(
+    web: FakeWebApi, clock: _Clock
+) -> None:
+    library = _hold(web, 60)
+    for index, torrent in enumerate(library.torrents):
+        torrent["save_path"] = f"/folder/{index % (MAX_FREE_SPACE_READS + 8)}"
+    watched = _WatchClient(web.host)
+
+    def asked(now: float) -> int:
+        clock.now = now
+        web.asked.clear()
+        _collect_status_snapshot_for_watch(watched)
+        return web.asked.count("app/getFreeSpaceAtPath")
+
+    assert asked(0.0) == MAX_FREE_SPACE_READS
+    assert asked(60.0) == asked(299.0) == 0
 
 
 def test_a_tui_asks_the_versions_again_every_minute(

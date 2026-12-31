@@ -244,8 +244,8 @@ which only `sync/maindata` serves, is unavailable there. A one-shot `status`
 takes that one full answer to have it.
 
 The watch reads the free space every 5 minutes, as the TUI does: a call per
-path in use. A path new in use is read at once, a missing figure after 60
-seconds. Before Web API 2.15.2 the only figure comes with `sync/maindata`, at
+path in use. A path new in use is read at once, one shown without a figure
+after 60 seconds. Before Web API 2.15.2 the only figure comes with `sync/maindata`, at
 every cycle.
 
 The client library asks for the version of the Web API before many of its
