@@ -25,7 +25,7 @@ from qbit_ops.tui.canvas.figures import (
 )
 from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
 from qbit_ops.tui.canvas.frame import Frame, clipped
-from qbit_ops.tui.canvas.globe import STEP, Sphere
+from qbit_ops.tui.canvas.globe import TILT, TURN, Sphere
 from qbit_ops.tui.canvas.limits import switch_limits
 from qbit_ops.tui.canvas.pages import overview_small
 from qbit_ops.tui.canvas.pages.overview_data import (
@@ -316,7 +316,8 @@ class OverviewPage(Page):
             return DRIFTING
         if self._camera.calm:
             return STILL
-        return max(MOVING, min(STILL, self._camera.seconds_to_next(STEP)))
+        drift = self._camera.seconds_to_next(TILT, TURN)
+        return max(DRIFTING, min(STILL, drift))
 
     def _since(self, moment: float | None, delay: float = 0.0) -> float:
         """How far something has appeared, `delay` seconds after `moment`."""

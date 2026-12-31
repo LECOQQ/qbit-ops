@@ -137,12 +137,13 @@ class Camera:
         speed = abs(self._speed_lat) + abs(self._speed_lon)
         return self.held or self.by_hand or speed > (0.2 if self.calm else 3)
 
-    def seconds_to_next(self, step: float) -> float:
-        """How long the drift takes to round to another `step` degrees."""
+    def seconds_to_next(self, tilt: float, turn: float) -> float:
+        """How long the drift takes to round to another `tilt` degrees of
+        latitude, or `turn` degrees of longitude."""
         waits = []
-        for place, speed in (
-            (self.latitude, self._speed_lat),
-            (self.longitude, self._speed_lon),
+        for place, speed, step in (
+            (self.latitude, self._speed_lat, tilt),
+            (self.longitude, self._speed_lon, turn),
         ):
             if abs(speed) > 1e-3:
                 past = place / step - round(place / step)
@@ -244,9 +245,13 @@ def _tilt(latitude: float) -> float:
 
 def _nearness(one: Vector, other: Vector) -> float:
     """1 in the same place, nearly nothing a quarter of the globe away."""
-    return max(0.0, sum(a * b for a, b in zip(one, other, strict=True))) ** 3
+    return max(0.0, _dot(one, other)) ** 3
 
 
 def _angle(one: Vector, other: Vector) -> float:
-    dot = sum(a * b for a, b in zip(one, other, strict=True))
-    return math.acos(max(-1.0, min(1.0, dot)))
+    return math.acos(max(-1.0, min(1.0, _dot(one, other))))
+
+
+def _dot(one: Vector, other: Vector) -> float:
+    # Written out: each image asks for one per pair of active countries.
+    return one[0] * other[0] + one[1] * other[1] + one[2] * other[2]
