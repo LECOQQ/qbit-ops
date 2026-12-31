@@ -11,8 +11,10 @@ state are what a next step is chosen from.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import time
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from qbit_core.features.explain import (
@@ -37,6 +39,7 @@ from qbit_core.features.torrents import (
     select_torrents,
 )
 from qbit_core.shared.selection import (
+    Selection,
     SelectionRequest,
     TorrentFilter,
     parse_selector_ranges,
@@ -228,6 +231,31 @@ def library_summary(client: Any) -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=1)
+def _found(
+    client: Any,
+    filters: Filters,
+    order: TorrentSortField | None,
+    descending: bool,
+    minute: int,
+) -> tuple[Selection, FreedEstimate | None]:
+    """All that `find_torrents` pages through, in order. The last one is kept
+    for the pages that follow, until `minute` changes."""
+    selection, _ = select_torrents(client, torrent_filter(**vars(filters)))
+    freed = None
+    if order is TorrentSortField.FREED:
+        freed = estimate_freed_bytes(client)
+    if order is not None:
+        matched = sort_torrent_snapshots(
+            selection.matched,
+            order,
+            SortDirection.DESCENDING if descending else SortDirection.ASCENDING,
+            freed=None if freed is None else freed.freed,
+        )
+        selection = replace(selection, matched=matched)
+    return selection, freed
+
+
 def find_torrents(
     client: Any,
     *,
@@ -256,27 +284,24 @@ def find_torrents(
     Filters go through `torrent_filter` and `select_torrents`, the same
     engine `aggregate_stats` and every CLI selector use, so this tool's
     answer can never diverge from theirs on the same arguments.
+
+    A first page always reads the library. The next ones come from what it
+    read, for a minute at most.
     """
-    selector = torrent_filter(**filters)
     order = sort_field(sort, descending)
-    selection, _ = select_torrents(client, selector)
-    snapshots = selection.matched
-
-    freed = None
-    if order is TorrentSortField.FREED:
-        freed = estimate_freed_bytes(client)
-    if order is not None:
-        snapshots = sort_torrent_snapshots(
-            snapshots,
-            order,
-            SortDirection.DESCENDING if descending else SortDirection.ASCENDING,
-            freed=None if freed is None else freed.freed,
-        )
-
     bound = _bounded(limit)
     start = max(0, offset)
+    if not start:
+        _found.cache_clear()
+    minute = int(time.monotonic() // 60)
+    selection, freed = _found(
+        client, Filters(**filters), order, descending, minute
+    )
+    snapshots = selection.matched
     shown = snapshots[start : start + bound]
     next_offset = start + len(shown)
+    if next_offset >= len(snapshots):
+        _found.cache_clear()
     return {
         "matched": len(snapshots),
         "returned": len(shown),

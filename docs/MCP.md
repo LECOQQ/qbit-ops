@@ -48,7 +48,9 @@ It reads the same settings as the CLI. It only reads, unless you start it with
 
 With `--allow-changes`, two more: `preview_action` and `apply_action`.
 
-Answers are bounded: one page, and `next_offset` says where to go on.
+Answers are bounded: one page, and `next_offset` says where to go on. The next
+pages of `find_torrents` come from the list the first one read, for a minute at
+most: call it without `offset` to see the library as it is now.
 `aggregate_peers` returns no peer address, and counts as
 [`peers`](reference/status-and-reports.md#-peers) does.
 
