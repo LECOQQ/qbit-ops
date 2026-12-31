@@ -610,10 +610,11 @@ def test_an_emptied_line_says_what_leaves_the_settings_then_takes_it_out(
     assert load_path_map().pairs == (("/data/b", "/other"),)
 
 
+@pytest.mark.parametrize("name", ("same", "sa,me", "sa=me"))
 def test_a_folder_found_where_qbittorrent_says_needs_no_setting(
-    tmp_path: Path, done: list[Any]
+    name: str, tmp_path: Path, done: list[Any]
 ) -> None:
-    same = str(_place(tmp_path / "same", "1/films/0.mkv") / "1")
+    same = str(_place(tmp_path / name, "1/films/0.mkv") / "1")
     two = _place(tmp_path / "two", "1.mkv")
     shell = _library((f"{same}/films", "/data/b"))
     listed = shell.stage.controller.listed_torrents
