@@ -82,6 +82,7 @@ _LARGE_BLOCK = 80
 #: From this rate a moving block takes its colour whole.
 _FULL_RATE = 9 * 1024**2
 _NOT_HERE = "files not found here"
+_SOME_NOT_HERE = "some not found here"
 #: Seconds the files wait for the free space of the folders, then are read
 #: without the folders still not told.
 _FREE_SPACE_WAIT = 5.0
@@ -93,11 +94,6 @@ def _free(state: TuiState) -> Sequence[DiskFreeSpace] | None:
     """A reading that failed since says nothing of now: none is known."""
     read = state.free_space
     return () if read.failure is not None else read.value
-
-
-def _sized_folders(state: TuiState) -> tuple[str, ...]:
-    disks = state.free_space.value or ()
-    return tuple(d.path for d in disks if d.free_bytes is not None)
 
 
 class SpacePage(Page):
@@ -158,6 +154,8 @@ class SpacePage(Page):
         self._links_failed = False
         #: The instances the links were read of.
         self._links_of: tuple[str, ...] = ()
+        #: Those with a folder not found here, while another is.
+        self._links_partly: frozenset[str] = frozenset()
         #: What was read, and the refreshes the moved torrents come from.
         self._links_read: HardlinkScan | None = None
         self._moved_of: tuple[object, ...] = ()
@@ -232,7 +230,7 @@ class SpacePage(Page):
                 each.name,
                 each.controller.name,
                 each.controller.listed_torrents,
-                _sized_folders(each.state),
+                each.state.free_space.value or (),
             )
             for each in members
         ]
@@ -248,7 +246,7 @@ class SpacePage(Page):
         self,
         asked: int,
         of: tuple[str, ...],
-        answer: tuple[HardlinkScan, Exception | None] | None,
+        answer: space_links.Found | None,
         error: Exception | None,
     ) -> None:
         if asked != self._links_asked:
@@ -258,7 +256,7 @@ class SpacePage(Page):
             if self.shown and error is not None:
                 self.stage.warn(f"Files not read: {reason(error)}")
             return
-        scan, refused = answer
+        scan, refused, self._links_partly = answer
         self.stage.links, self._links_of = scan, of
         self._links_read, self._moved_of = scan, ()
         # A switch which can no longer be turned is not left on.
@@ -380,6 +378,18 @@ class SpacePage(Page):
             for name in missing
             if together.shown(self.stage)
         ]
+        if links is not None:
+            others += [
+                Light(
+                    name or "Files",
+                    _SOME_NOT_HERE,
+                    None,
+                    self._finder(name),
+                    switch=False,
+                )
+                for name in self._links_of
+                if name in self._links_partly
+            ]
         return [
             first,
             *others,

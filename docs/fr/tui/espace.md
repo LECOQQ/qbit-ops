@@ -4,7 +4,7 @@ description: "La page Space de qbit-ops tui dessine chaque torrent à sa taille,
 lang: fr
 translation: tui/space/
 ---
-<!-- translates: docs/tui/space.md 27588466ceea -->
+<!-- translates: docs/tui/space.md 18374ba3e656 -->
 
 # Space
 
@@ -47,7 +47,7 @@ Un lien dur donne un second nom à un fichier, souvent dans votre médiathèque.
 
 ### Find the Files
 
-qBittorrent et cet ordinateur peuvent nommer le même disque différemment. Quand aucun de vos fichiers n'est trouvé, Light Up affiche « files not found here ». `enter` ouvre alors **Find the Files** : une ligne par disque de qBittorrent, quatre au plus. Tapez où il se trouve sur cet ordinateur :
+qBittorrent et cet ordinateur peuvent nommer le même disque différemment. Quand aucun de vos fichiers n'est trouvé, Light Up affiche « files not found here ». Quand seuls ceux d'un disque manquent, une ligne sous l'interrupteur affiche « some not found here ». `enter` ouvre alors **Find the Files** : une ligne par disque de qBittorrent, quatre au plus. Tapez où il se trouve sur cet ordinateur :
 
 - qBittorrent tourne ici dans Docker : la partie du volume avant les deux-points. Avec `/mnt/films:/data/films`, tapez `/mnt/films` en face de `/data/films`. Si la ligne va plus loin, ajoutez la suite : `/mnt/films/new` en face de `/data/films/new`.
 - qBittorrent tourne sur un autre ordinateur, un NAS par exemple : le dossier où son disque est monté ici, comme `/Volumes/films` sur un Mac.
