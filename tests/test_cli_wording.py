@@ -124,6 +124,10 @@ _REFUSALS: list[tuple[Callable[[], object], str]] = [
         f"Unknown --exclude-state value 'x'. Supported values: {_STATES}.",
     ),
     (
+        _built(tags_any=["a, https://tracker.example/x"]),
+        "--tag must not be a link.",
+    ),
+    (
         _built(trackers=[" "]),
         "--tracker must not be empty or whitespace-only.",
     ),

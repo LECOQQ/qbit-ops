@@ -20,6 +20,7 @@ from qbit_core.features.torrents import (
     plan_bulk_torrent_action,
 )
 from qbit_core.features.trackers import (
+    is_link_or_credential,
     normalize_tracker_host,
     sanitize_tracker_text,
 )
@@ -194,15 +195,20 @@ def check_request(
         # qBittorrent reads an empty list of tags to remove as all of them.
         if not names:
             raise ValueError(f"{action} takes at least one tag name.")
-        # A tag is written as given, so the question shows it as given.
-        if len(names) > MAX_TAGS or any(
-            len(name) > MAX_TAG_LENGTH or shown(name, MAX_TAG_LENGTH) != name
+        if len(names) > MAX_TAGS:
+            raise ValueError(f"Give at most {MAX_TAGS} tags.")
+        # A new tag is written as given, so the question shows it as given.
+        # One to remove may be a mistake: what must not show is hidden.
+        if action == "tag_add" and any(
+            len(name) > MAX_TAG_LENGTH
+            or shown(name, MAX_TAG_LENGTH) != name
+            or is_link_or_credential(name)
             for name in names
         ):
             raise ValueError(
-                f"Give at most {MAX_TAGS} tags of {MAX_TAG_LENGTH} characters "
-                "each, that the confirmation can show as written: no hidden "
-                "character, address or key."
+                f"Give tags of at most {MAX_TAG_LENGTH} characters, that the "
+                "confirmation can show as written: no hidden character, "
+                "address or key."
             )
     elif tags is not None:
         raise ValueError(f"{action} takes no tags.")
@@ -263,7 +269,7 @@ def preview(
         "names": [shown(c.name) for c in planned.changes[:SHOWN_NAMES]],
     }
     if request.tags:
-        answer["tags"] = list(request.tags)
+        answer["tags"] = [shown(tag, MAX_TAG_LENGTH) for tag in request.tags]
     answer.update(request.rates)
     if planned.changes:
         answer["plan_id"] = store.keep(planned, command, instance, selected_by)

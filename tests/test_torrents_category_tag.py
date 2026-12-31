@@ -552,6 +552,125 @@ def test_tag_add_rejects_all_blank_tag_names(
     assert client.added_tags == []
 
 
+_KEY = "0a1b2c3d" * 4
+
+
+# An announce address without its scheme.
+_KEYED = f"tracker.example/{_KEY}/announce"
+_NEW_NAMES = [
+    (["category", "set"], ["--create", "--all"], "A category"),
+    (["tag", "add", "seen"], ["--all"], "A tag"),
+]
+
+
+@pytest.mark.parametrize(
+    "link", [f"https://{_KEYED}", f" magnet:?xt=urn:btih:{_KEY}"]
+)
+@pytest.mark.parametrize(
+    ("before", "after", "said"),
+    [
+        *_NEW_NAMES,
+        (["list", "--category"], [], "--category"),
+        (["pause", "--exclude-category"], ["--all"], "--exclude-category"),
+        (["list", "--tag"], [], "--tag"),
+        (["list", "--tag-all"], [], "--tag-all"),
+        (["list", "--exclude-tag"], [], "--exclude-tag"),
+    ],
+    ids=lambda value: " ".join(value) if isinstance(value, list) else "",
+)
+def test_a_link_is_no_category_and_no_tag(
+    runner: CliRunner,
+    configure_qbit_backend,
+    before: list[str],
+    after: list[str],
+    said: str,
+    link: str,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(hash=TORRENT_A)])
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", *before, link, *after])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert f"{said} must not be a link" in " ".join(result.stderr.split())
+    assert _KEY not in result.output + result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(("before", "after", "said"), _NEW_NAMES)
+def test_a_new_name_holds_no_key(
+    runner: CliRunner,
+    configure_qbit_backend,
+    before: list[str],
+    after: list[str],
+    said: str,
+) -> None:
+    client = FakeQbitClient(torrents=[make_torrent(hash=TORRENT_A)])
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", *before, _KEYED, *after])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert f"{said} must not be" in " ".join(result.stderr.split())
+    assert _KEY not in result.output + result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("3f2504e0-4f89-41d3-9a0c-0305e82c3301",) * 2,
+        ("Part:One@Group",) * 2,
+        (_KEYED, "<redacted>"),
+    ],
+    ids=["an identifier", "a login", "an address"],
+)
+@pytest.mark.parametrize("option", ["category", "tag", "tag-all"])
+def test_a_filter_takes_a_name_that_looks_like_a_key(
+    runner: CliRunner,
+    configure_qbit_backend,
+    option: str,
+    name: str,
+    shown: str,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=TORRENT_A, category=name, tags=name),
+            make_torrent(hash=TORRENT_B, category="", tags=""),
+        ]
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app, ["torrents", "pause", f"--{option}", name, "--no-dry-run"]
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert client.paused_hashes == [[TORRENT_A]]
+    assert f"{option}={shown}" in "".join(result.stdout.split())
+    assert _KEY not in result.output
+
+
+@pytest.mark.parametrize("link", [f"https://{_KEYED}", _KEYED])
+def test_tag_remove_takes_a_link_set_by_mistake(
+    runner: CliRunner, configure_qbit_backend, link: str
+) -> None:
+    client = FakeQbitClient(
+        torrents=[make_torrent(hash=TORRENT_A, tags=f"keep, {link}")]
+    )
+    configure_qbit_backend(client=client)
+    argv = ["torrents", "tag", "remove", link, "--all"]
+
+    listed = runner.invoke(app, [*argv, "--format", "json"])
+    result = runner.invoke(app, [*argv, "--no-dry-run", "--verbose"])
+
+    assert json.loads(listed.stdout)["tags"] == [link]
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert client.removed_tags == [([TORRENT_A], [link])]
+    assert "<redacted>" in result.stdout
+    assert _KEY not in result.output
+
+
 # --- Acceptance 9: every new operation is registered as low risk ----------
 
 

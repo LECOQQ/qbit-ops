@@ -77,6 +77,7 @@ __all__ = [
     "fill_passkey_template",
     "has_tracker_host",
     "inspect_tracker",
+    "is_link_or_credential",
     "make_control_characters_visible",
     "normalize_tracker_host",
     "plan_passkey_rotation",
@@ -234,6 +235,17 @@ def sanitize_tracker_text(text: str) -> str:
     sanitized = _WORD_PATTERN.sub(_without_schemeless_address, sanitized)
     sanitized = _LABELLED_KEY_PATTERN.sub(r"\1<secret>", sanitized)
     return sanitized.strip()
+
+
+def is_link(text: str) -> bool:
+    """Say whether `text` is a link, which no filter means as a name."""
+    return "://" in text or text.strip().lower().startswith("magnet:")
+
+
+def is_link_or_credential(text: str) -> bool:
+    """Say whether `text` is a link or holds a credential, which no new
+    category or tag is named: names are shown back."""
+    return is_link(text) or sanitize_tracker_text(text) != text.strip()
 
 
 # A shorter value is a word or a flag more often than a credential, and

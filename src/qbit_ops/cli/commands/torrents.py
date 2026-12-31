@@ -156,6 +156,7 @@ from qbit_ops.cli.validation import (
     validate_category_name,
     validate_format_support,
     validate_hash_option,
+    validate_new_tag_names,
     validate_rate_limits,
     validate_sort_option,
     validate_tag_names,
@@ -463,7 +464,7 @@ def _run_bulk_torrent_action(
 
     def _summary_rows(status: MutationStatus) -> dict[str, Any]:
         captured["status"] = status
-        return rendering.bulk_torrent_summary_rows(plan, status=status)
+        return rendering.shown_bulk_torrent_rows(plan, status=status)
 
     def _delete_details(applied: bool) -> None:
         listed.append(applied)
@@ -2458,7 +2459,7 @@ def tag_add(
 
     A tag that does not exist is created.
     """
-    validated_tags = validate_tag_names(tag_names)
+    validated_tags = validate_new_tag_names(tag_names)
     _run_bulk_torrent_action(
         operation=MutationOperation.TORRENTS_TAG_ADD,
         action="tag_add",
