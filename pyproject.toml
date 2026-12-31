@@ -47,7 +47,7 @@ tui = ["textual"]
 mcp = ["mcp"]
 
 [tool.poetry.scripts]
-qbit-ops = "qbit_ops.cli.app:app"
+qbit-ops = "qbit_ops.cli.__main__:main"
 qbit-ops-mcp = "qbit_ops.mcp.server:main"
 
 [tool.poetry.group.dev.dependencies]

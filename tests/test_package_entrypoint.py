@@ -1,5 +1,5 @@
 """Characterize the package/entrypoint contract: the console command
-resolves to `qbit_ops.cli.app:app`, importing the core package never
+resolves to `qbit_ops.cli.__main__:main`, importing the core package never
 imports Textual, and the TUI import stays deferred until the `tui`
 command is actually requested.
 
@@ -30,8 +30,8 @@ def _run(script: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_console_script_entry_point_targets_cli_app_app() -> None:
-    """The installed `qbit-ops` script must resolve to `qbit_ops.cli.app:app`.
+def test_console_script_entry_point_targets_the_package_main() -> None:
+    """The installed `qbit-ops` script must resolve to the light `main`.
 
     Reads installed distribution metadata (`importlib.metadata`), not
     `pyproject.toml` -- this is the same mechanism `pipx`/an installed
@@ -46,11 +46,39 @@ def test_console_script_entry_point_targets_cli_app_app() -> None:
         f"found {[ep.value for ep in matches]}"
     )
     entry_point = matches[0]
-    assert entry_point.value == "qbit_ops.cli.app:app"
+    assert entry_point.value == "qbit_ops.cli.__main__:main"
 
-    import qbit_ops.cli.app
+    import qbit_ops.cli.__main__
 
-    assert entry_point.load() is qbit_ops.cli.app.app
+    assert entry_point.load() is qbit_ops.cli.__main__.main
+
+
+def test_ctrl_c_while_the_commands_load_leaves_no_traceback() -> None:
+    script = (
+        "import sys\n"
+        "class Interrupted:\n"
+        "    def find_spec(self, name, *rest):\n"
+        "        if name == 'typer':\n"
+        "            raise KeyboardInterrupt\n"
+        "sys.meta_path.insert(0, Interrupted())\n"
+        "from qbit_ops.cli.__main__ import main\n"
+        "main()\n"
+    )
+    result = _run(script)
+
+    assert (result.returncode, result.stderr) == (130, "")
+
+
+def test_the_package_runs_as_a_module() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "qbit_ops.cli", "--version"],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("qbit-ops ")
 
 
 def test_importing_core_package_never_imports_textual() -> None:
@@ -138,7 +166,7 @@ def test_pyproject_console_script_matches_the_installed_entry_point() -> None:
     scripts = pyproject["tool"]["poetry"]["scripts"]
 
     assert scripts == {
-        "qbit-ops": "qbit_ops.cli.app:app",
+        "qbit-ops": "qbit_ops.cli.__main__:main",
         # Experimental MCP spike. Installed unconditionally like any
         # console script, but it only runs with the `mcp` extra present
         # -- the entry point exists, the SDK it needs may not.
