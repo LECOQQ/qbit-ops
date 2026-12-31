@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from datetime import datetime
 from enum import Enum, IntEnum
-from functools import lru_cache, partial
+from functools import partial
 from os.path import commonprefix
 from typing import NamedTuple
 
@@ -326,10 +326,6 @@ def reports_together(
     )
 
 
-#: Kept: one reading of the free space outlasts many images.
-_told_of = lru_cache(maxsize=32)(free_space_of)
-
-
 def _free_of(
     instance: str,
     names: Sequence[str],
@@ -338,32 +334,38 @@ def _free_of(
     links: HardlinkScan | None,
 ) -> tuple[int | None, int | None]:
     """What is free where the torrents `names` of `instance` are, and the disk
-    that is when their files say. A save path not read takes the figure of
-    its disk, and several that of any folder on their one disk."""
+    that is when their files say. Over several save paths, or in one too many
+    to be asked about, it takes their one disk: the figure of a folder on it.
+    The name of the folder tells the disk only where no file is found."""
     paths = {library.paths[name] for name in names}
     disks = {} if links is None else links.disks
+    past = None
     if len(paths) == 1:
         (path,) = paths
-        disk = None if path is None else disks.get((instance, path))
-        # A folder whose files are on another disk says nothing of this one.
-        held = tuple(
-            d
-            for d in free
-            if disk is None or disks.get((instance, d.path), disk) == disk
-        )
-        left = None if path is None else _told_of(held, path)
-        if left is not None:
-            return left, disk
-    else:
-        disk = None if links is None else disk_of(links, names)
-    if disk is None:
+        own = next((d for d in free if d.path == path), None)
+        if path is None or own is None or not own.over_limit:
+            left = None if own is None else own.free_bytes
+            return left, None if path is None else disks.get((instance, path))
+        past = path
+    if links is None:
         return None, None
-    known = (
-        d.free_bytes
+    disk = disk_of(links, names)
+    if disk is None and (
+        past is None
+        or any(member == instance for member, _ in disks)
+        or links.found(instance)
+    ):
+        return None, None
+    known = [
+        d
         for d in free
-        if d.free_bytes is not None and disks.get((instance, d.path)) == disk
-    )
-    return next(known, None), disk
+        if d.free_bytes is not None
+        and disk in (None, disks.get((instance, d.path)))
+    ]
+    left = None if past is None else free_space_of(known, past)
+    if left is None and disk is not None and known:
+        left = known[0].free_bytes
+    return left, disk
 
 
 def addition_together(

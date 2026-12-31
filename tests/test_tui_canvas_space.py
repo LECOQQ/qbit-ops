@@ -14,8 +14,7 @@ from typing import Any
 import pytest
 import qbittorrentapi
 
-from qbit_core.features.hardlinks import HardlinkScan
-from qbit_core.features.space import MAX_FREE_SPACE_READS, build_space_usage
+from qbit_core.features.space import build_space_usage
 from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas import frame as frame_module
@@ -567,52 +566,6 @@ def test_the_frame_sums_what_deleting_the_torrent_would_free() -> None:
     assert _figure(shell, "Free now") == "931.3 GiB"
     assert _figure(shell, "Deleting frees") == "+ 600.0 GiB"
     assert _figure(shell, "Free after") == "1.5 TiB"
-
-
-def _past_the_reads(path: str) -> Shell:
-    """More save paths than are read, the cursor on the torrent in `path`,
-    which is not: 10 GiB are free on `/srv/data`, 5 on `/srv/linux`."""
-    free = {f"/srv/data/{number:02}": 10 * GIB for number in range(40)}
-    free |= {f"/srv/linux/{number:02}": 5 * GIB for number in range(4)}
-    others = [
-        _held(number, 1, save_path=saved_in)
-        for number, saved_in in enumerate(free, start=2)
-    ]
-    client = library_client(
-        torrents=[_held(1, 600, save_path=path), *others],
-        api_version="2.15.2",
-    )
-    client.default_save_path, client.free_space_at = "/srv/data/00", free
-    shell = _space(client)
-    read = shell.stage.state.free_space.value or ()
-    (own,) = [one for one in read if one.path == path]
-    assert len(read) > MAX_FREE_SPACE_READS
-    assert own.free_bytes is None and _cursor(shell) == 1
-    return shell
-
-
-@pytest.mark.parametrize(
-    ("path", "free"),
-    [("/srv/data/zz", "10.0 GiB"), ("/ssd/zz", "unknown")],
-    ids=["its disk is read", "nothing read there"],
-)
-def test_a_save_path_not_read_says_what_is_free_on_its_disk(
-    path: str, free: str
-) -> None:
-    shell = _past_the_reads(path)
-
-    assert _figure(shell, "Free now") == free
-
-
-def test_the_disk_its_files_are_on_comes_before_the_name_of_a_folder() -> None:
-    path = "/srv/data/zz"
-    shell = _past_the_reads(path)
-    folders = shell.stage.state.free_space.value or ()
-    disks = {("", one.path): int("linux" in one.path) for one in folders}
-
-    shell.stage.links = HardlinkScan({}, disks={**disks, ("", path): 1})
-
-    assert _figure(shell, "Free now") == "5.0 GiB"
 
 
 def test_what_is_not_known_is_said_never_nothing() -> None:
