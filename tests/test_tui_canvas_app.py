@@ -1075,7 +1075,7 @@ async def test_a_crash_trace_shows_no_local_variable(
     )
 
 
-def _seconds_to_leave(blocked: str, home: Path) -> list[float]:
+def _seconds_to_leave(blocked: str, home: Path) -> tuple[float, float]:
     """Quit a canvas whose `blocked` read never answers, in a process of
     its own: what leaving took, then closing the history."""
     environment = {
@@ -1096,10 +1096,12 @@ def _seconds_to_leave(blocked: str, home: Path) -> list[float]:
     watchdog.start()
     try:
         assert probe.stdout is not None
-        taken = [float(part) for part in probe.stdout.readline().split()]
+        said = probe.stdout.readline()
+        assert said, f"with `{blocked}` held, the canvas never came to its quit"
+        leaving, closing = map(float, said.split())
         # A thread joined at exit would hold the process for the whole read.
         probe.wait(timeout=10)
-        return taken
+        return leaving, closing
     finally:
         watchdog.cancel()
         probe.kill()
