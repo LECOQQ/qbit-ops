@@ -18,6 +18,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from qbit_core.features.category_moves import category_destinations
 from qbit_core.features.trackers import (
     safe_server_text,
     sanitize_tracker_text,
@@ -969,19 +970,11 @@ def _resolve_save_path(
         return default, (
             "automatic management" if automatic else "default folder"
         )
-    own = _text_of(categories.get(category), "savePath")
-    if own and is_absolute_path(own):
-        return own, "category"
-    # A subcategory without its own path may inherit a parent's: not told.
-    parts = category.split("/")
-    inherits = not own and any(
-        _text_of(categories.get("/".join(parts[:end])), "savePath")
-        for end in range(1, len(parts))
-    )
-    if default is None or inherits:
+    folders = category_destinations(category, categories, preferences)
+    # Two folders: the version of qBittorrent decides which.
+    if len(folders) != 1 or folders[0] is None:
         return None, "unknown"
-    separator = "\\" if PureWindowsPath(default).drive else "/"
-    return default.rstrip("/\\") + separator + (own or category), "category"
+    return folders[0], "category"
 
 
 def plan_torrent_add(
