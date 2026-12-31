@@ -55,6 +55,7 @@ def test_tui_without_a_terminal_stops_at_once(
 def test_the_tui_needs_a_terminal_to_read_and_to_draw(
     missing: int | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("TEXTUAL_DRIVER", raising=False)
     other, terminal = os.openpty()
     pipe = os.pipe()
     real = os.isatty
@@ -67,6 +68,17 @@ def test_the_tui_needs_a_terminal_to_read_and_to_draw(
     for descriptor in (other, terminal, *pipe):
         os.close(descriptor)
     assert found is (missing is None)
+
+
+def test_a_driver_of_textual_replaces_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(os, "isatty", lambda _descriptor: False)
+    monkeypatch.setenv(
+        "TEXTUAL_DRIVER", "textual.drivers.web_driver:WebDriver"
+    )
+
+    assert _has_terminal()
 
 
 def test_tui_missing_extra_fails_before_creating_a_client(
