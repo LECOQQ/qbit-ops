@@ -6,7 +6,7 @@ import csv
 import io
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any
 
 import pytest
@@ -185,6 +185,53 @@ def test_each_request_is_lent_a_client_for_itself_alone() -> None:
         ["app_get_free_space_at_path"],
         ["app_get_free_space_at_path"],
     ]
+
+
+@pytest.mark.parametrize(
+    ("api_version", "asked", "free"),
+    [("2.16.0", ["/new"], 7), ("2.15.1", [], None)],
+)
+def test_the_figures_kept_are_not_asked_for_again(
+    api_version: str, asked: list[str], free: int | None
+) -> None:
+    client = FakeQbitClient()
+    client.free_space_at = {"/data": 50, "/ssd": 70, "/new": 7}
+    kept = (DiskFreeSpace("/ssd", 6), DiskFreeSpace("/data", 5))
+
+    disks = read_free_space_lent(
+        lambda: nullcontext(client),
+        [_torrent("a", "/ssd", ""), _torrent("b", "/new", "")],
+        api_version=api_version,
+        default_path_free=50,
+        kept=kept,
+    )
+
+    assert disks == (*kept, DiskFreeSpace("/new", free))
+    assert client.calls == [
+        ("app_get_free_space_at_path", (), {"path": path}) for path in asked
+    ]
+
+
+def test_the_figures_kept_count_in_the_bound() -> None:
+    client = FakeQbitClient()
+    kept = tuple(
+        DiskFreeSpace(f"/d/{index:03}", index)
+        for index in range(MAX_FREE_SPACE_READS - 1)
+    )
+
+    disks = read_free_space_lent(
+        lambda: nullcontext(client),
+        [_torrent("a", "/new/a", ""), _torrent("b", "/new/b", "")],
+        api_version="2.16.0",
+        default_path_free=None,
+        kept=kept,
+    )
+
+    assert disks[len(kept) :] == (
+        DiskFreeSpace("/new/a", None),
+        DiskFreeSpace("/new/b", None, over_limit=True),
+    )
+    assert len(client.calls) == 1
 
 
 @pytest.mark.parametrize("api_version", ["2.15.1", "2.9.3", "", "v?", None])

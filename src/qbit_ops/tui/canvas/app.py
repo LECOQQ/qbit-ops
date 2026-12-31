@@ -784,6 +784,9 @@ class CanvasApp(SafeTraceApp):
                 name, collect, controller
             ):
                 self._due[controller, name] = now + seconds
+        if controller.folders_owed:
+            read = partial(controller.collect_free_space, wanted, only_new=True)
+            self._start("free_space", read, controller)
 
     def _apply_data(
         self,
