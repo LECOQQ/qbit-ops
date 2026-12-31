@@ -73,13 +73,13 @@ An older image carries a branch as its ref: drop `--source-ref` for it.
 It installs [uv](https://docs.astral.sh/uv/), then qbit-ops: no Python needed.
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.9.0/scripts/install.sh | sh # x-release-please-version
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.10.0/scripts/install.sh | sh # x-release-please-version
 ```
 
 To check it before you run it, a checksum is published beside it:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.9.0/scripts/install.sh.sha256 # x-release-please-version
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.10.0/scripts/install.sh.sha256 # x-release-please-version
 ```
 
 ## 🪟 On Windows
