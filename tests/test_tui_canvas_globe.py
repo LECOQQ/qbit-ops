@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from qbit_core.features.peers import (
@@ -7,12 +9,12 @@ from qbit_core.features.peers import (
     TorrentTraffic,
     merge_peer_traffic,
 )
-from qbit_ops.tui.canvas.atlas import load_atlas
+from qbit_ops.tui.canvas.atlas import COLUMNS, NORTH, ROWS, load_atlas
 from qbit_ops.tui.canvas.camera import MEMORY, PATIENCE, Camera
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.flow import Flow
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere, _seen_from
+from qbit_ops.tui.canvas.globe import TILT, TURN, Glow, Sphere, _seen_from
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from tests.canvas_library import library_client, shell_on, wait
@@ -23,6 +25,8 @@ WORLD = load_atlas()
 PALETTE = PALETTES[DEFAULT_PALETTE]
 WIDTH, HEIGHT = 80, 40
 LIT = Glow(reveal=1.0, traffic=1.0, share=1.0, sending=1.0)
+#: The dots of a braille character, line by line.
+_DOT_BITS = (0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80)
 
 
 @pytest.fixture(scope="module")
@@ -35,10 +39,44 @@ def _globe(
     latitude: float,
     longitude: float,
     glows: dict[str, Glow] | None = None,
+    *,
+    daylight: float = 1.0,
 ) -> Frame:
     frame = Frame(WIDTH, HEIGHT, PALETTE)
-    sphere.draw(frame, latitude, longitude, glows or {})
+    sphere.draw(frame, latitude, longitude, glows or {}, daylight=daylight)
     return frame
+
+
+def _under(
+    sphere: Sphere, i: int, j: int, latitude: float, longitude: float
+) -> tuple[float, float, int] | None:
+    """The place under a dot and its country on the map, 0 for the sea,
+    worked out the plain way. `None` beside the globe."""
+    x = (i + 0.5 - sphere.centre_x) / sphere.radius
+    y = (sphere.centre_y - j - 0.5) / sphere.radius
+    if x * x + y * y >= 1:
+        return None
+    z = math.sqrt(1 - x * x - y * y)
+    sine = math.sin(math.radians(latitude))
+    cosine = math.cos(math.radians(latitude))
+    lat = math.degrees(math.asin(y * cosine + z * sine))
+    turned = math.degrees(math.atan2(x, z * cosine - y * sine))
+    lon = (turned + longitude + 180) % 360
+    if lat >= NORTH:
+        return lat, lon, 0
+    line = min(ROWS - 1, int((NORTH - lat) * 2))
+    return lat, lon, WORLD.grid[line * COLUMNS + int(lon * 2)]
+
+
+def _is_on_a_line(
+    sphere: Sphere, i: int, j: int, latitude: float, longitude: float
+) -> bool:
+    """Whether a parallel or a meridian passes just after a dot."""
+    here = _under(sphere, i, j, latitude, longitude)
+    right = _under(sphere, i + 1, j, latitude, longitude) or here
+    below = _under(sphere, i, j + 1, latitude, longitude) or here
+    assert here and right and below
+    return here[1] // 20 != right[1] // 20 or here[0] // 20 != below[0] // 20
 
 
 # -- the map -----------------------------------------------------------------
@@ -69,6 +107,110 @@ def test_the_sea_belongs_to_nobody(sphere: Sphere) -> None:
 
 
 # -- the image ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(46.5, 10.125), (-20, -52.375), (70, 179.875), (0, -30)],
+)
+def test_each_cell_shows_what_is_under_its_dots(
+    latitude: float, longitude: float
+) -> None:
+    # Off the middle of a dot: none then falls right on a line.
+    sphere = Sphere(40, 44.3, 45.8, WORLD)
+    lit = {"FR", "BR", "RU", "US", "CN"}
+    # The same countries send everywhere, receive everywhere, or do both.
+    sending, receiving, both = (
+        _globe(
+            sphere,
+            latitude,
+            longitude,
+            {code: Glow(1.0, 1.0, share, 1.0, 1.0) for code in lit},
+        )
+        for share in (1.0, 0.0, 0.4)
+    )
+    rim = {(column, row) for column, row, *_ in sphere._rim}
+    shining = {WORLD.numbers[code] for code in lit}
+    met = set()
+
+    for row in range(HEIGHT):
+        for column in range(WIDTH):
+            if (column, row) in rim:
+                continue
+            land = sand = lines = 0
+            sends = None
+            for dot, bit in enumerate(_DOT_BITS):
+                i, j = 2 * column + dot % 2, 4 * row + dot // 2
+                place = _under(sphere, i, j, latitude, longitude)
+                if place is None or place[0] >= NORTH:
+                    continue
+                lat, lon, country = place
+                kept = (dot + dot // 2) % 2 == 0
+                if country:
+                    land |= bit
+                    sand |= bit if kept else 0
+                elif kept and _is_on_a_line(sphere, i, j, latitude, longitude):
+                    lines |= bit
+                if country in shining and sends is None:
+                    patch = (
+                        int(lon * 2) // 6 * 7 + int((NORTH - lat) * 2) // 6 * 5
+                    )
+                    sends = (patch % 10 + 0.5) / 10 < 0.4
+            shown = lines if not sand else sand
+            if sends is not None:
+                shown = land
+                like = sending if sends else receiving
+                assert both.rows[row][column] == like.rows[row][column]
+            glyph = chr(0x2800 + shown) if shown else " "
+            assert both.rows[row][column].glyph == glyph
+            met.add((bool(lines), bool(sand), sends))
+
+    assert {(True, False, None), (False, True, None)} <= met
+    assert {(False, True, True), (False, True, False)} <= met
+
+
+def test_a_globe_half_outside_does_not_come_back_on_the_other_side() -> None:
+    shown = _globe(Sphere(20, 0, 0, WORLD), 46, 10, {"FR": LIT}).rows
+
+    assert any(cell.glyph != " " for row in shown[:6] for cell in row[:11])
+    assert all(cell.glyph == " " for row in shown for cell in row[12:])
+    assert all(cell.glyph == " " for row in shown[7:] for cell in row)
+
+
+def test_the_globe_turns_a_few_dots_at_a_time(sphere: Sphere) -> None:
+    here, next_to = (_globe(sphere, 46, 10 + by) for by in (0, TURN))
+
+    cells = [
+        (was, now)
+        for old, new in zip(here.rows, next_to.rows, strict=True)
+        for was, now in zip(old, new, strict=True)
+        if was.glyph != " "
+    ]
+
+    assert 0 < sum(was != now for was, now in cells) < len(cells) / 12
+
+
+@pytest.mark.parametrize("radius", [0.1, 0.4, 0.7, 1, 2])
+def test_a_globe_of_hardly_a_dot_is_drawn(radius: float) -> None:
+    _globe(Sphere(radius, 3, 3, WORLD), 46, 10, {"FR": LIT, "SG": LIT})
+
+
+def test_an_image_owes_nothing_to_the_ones_before_it(sphere: Sphere) -> None:
+    lit = {"FR": LIT, "BE": Glow(1.0, 0.4, 0.5, 0.2, 0.9), "SG": LIT}
+    for latitude, longitude, glows, daylight in (
+        (46, 10, lit, 0.2),
+        (46, 10, lit, 0.6),
+        (46, 10, {}, 0.6),
+        (46, 10.125, lit, 1.0),
+        (20, 100, lit, 1.0),
+        (46, 10, lit, 1.0),
+    ):
+        used = _globe(sphere, latitude, longitude, glows, daylight=daylight)
+
+        new = Sphere(sphere.radius, sphere.centre_x, sphere.centre_y, WORLD)
+        fresh = _globe(new, latitude, longitude, glows, daylight=daylight)
+
+        assert used.rows == fresh.rows
 
 
 def test_a_country_lights_its_own_cells_and_no_other(sphere: Sphere) -> None:
@@ -307,10 +449,10 @@ def test_the_drift_says_when_the_image_will_change() -> None:
     _watch(camera, 20, FR=1e6)
 
     for _ in range(50):
-        wait = min(camera.seconds_to_next(STEP), 0.5)
-        before = round(camera.latitude / STEP), round(camera.longitude / STEP)
+        wait = min(camera.seconds_to_next(TILT, TURN), 0.5)
+        before = round(camera.latitude / TILT), round(camera.longitude / TURN)
         camera.advance(0.8 * wait, {"FR": (1e6, 1)})
-        after = round(camera.latitude / STEP), round(camera.longitude / STEP)
+        after = round(camera.latitude / TILT), round(camera.longitude / TURN)
         assert before == after
         camera.advance(0.4 * wait, {"FR": (1e6, 1)})
 
