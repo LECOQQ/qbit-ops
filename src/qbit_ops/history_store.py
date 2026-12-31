@@ -51,7 +51,7 @@ from qbit_core.features.history import (
     record,
 )
 from qbit_core.shared.private_file import write_private_text
-from qbit_ops.config import xdg_base_directory
+from qbit_ops.config import address_spellings, xdg_base_directory
 from qbit_ops.tui_preferences import (
     MAX_HISTORY_MEGABYTES,
     load_tui_preferences,
@@ -129,11 +129,26 @@ class HistoryFileError(Exception):
 
 
 def history_path(host: str) -> Path:
-    """The file of the instance at `host`.
+    """The file of the instance at `host`, however its address is written.
 
     The name is a digest of the address without its userinfo: it names no
-    credential, and stays when the instance is given a name.
+    credential, and stays when the instance is given a name. A file that an
+    earlier version named after another spelling stays in use.
     """
+    written = _path_named_after(host)
+    paths = [_path_named_after(each) for each in address_spellings(host)]
+    return next(
+        (path for path in (written, *paths) if _is_kept(path)),
+        paths[0] if paths else written,
+    )
+
+
+def _is_kept(path: Path) -> bool:
+    # `os.path.exists`: a directory closed to us raises nothing here.
+    return any(map(os.path.exists, (path, path.with_suffix(".visit"))))
+
+
+def _path_named_after(host: str) -> Path:
     text = host.strip()
     parts = urlsplit(text if "://" in text else f"http://{text}")
     address = parts.netloc.rpartition("@")[2].lower()

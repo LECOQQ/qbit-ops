@@ -155,7 +155,7 @@ _files_lock = threading.RLock()
 
 # What each password command gave, (password, failure): one run per command,
 # instance, user and process, as a password manager may prompt.
-_command_runs: dict[tuple[str, tuple[str, ...], str], tuple[str, str]] = {}
+_command_runs: dict[tuple[str, str, str], tuple[str, str]] = {}
 _command_lock = threading.Lock()
 # The commands under way, each with what its caller waits on, and whether the
 # process is leaving: no command then outlives it.
@@ -1479,24 +1479,59 @@ def _save_path_map(name: str | None, change: Callable[[str, str], str]) -> Path:
     return InstanceEdit(file.path, text=text, newline=file.newline).apply()
 
 
-def _instance(host: str) -> tuple[str, ...]:
-    """`host` as compared: the case of its name, a trailing slash, spaces
-    around it and credentials in it do not tell two instances apart. A
-    host, port or path holding a character whose case libraries do not all
-    fold alike (non-ASCII, `%`) keeps the case of the name, and an address
-    with a character that they read differently is compared as written."""
-    spelled = normalize_value(host)
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def instance_address(host: str) -> str | None:
+    """The one form of every way to write the address of an instance.
+
+    The case of its name, a final slash, the default port, a missing
+    `http://`, spaces around it and credentials in it do not tell two
+    instances apart. A host or path holding a character whose case
+    libraries do not all fold alike (non-ASCII, `%`) keeps the case of the
+    name. `None` for an address with a character that they read
+    differently, or that does not read as one: it equals itself only.
+    Compared, never shown: a misread address may hold a password.
+    """
+    spelled = normalize_value(host).removeprefix("//")
     if any(character in spelled for character in "\\\t\r\n?#"):
-        return (spelled,)
+        return None
     try:
-        parts = urlsplit(spelled if "://" in spelled else f"//{spelled}")
+        parts = urlsplit(spelled if "://" in spelled else f"http://{spelled}")
+        port = parts.port
     except ValueError:
-        return (spelled,)
+        return None
     server = parts.netloc.rpartition("@")[2]
+    if port is not None or server.endswith(":"):
+        server = server.rpartition(":")[0]
+    if not server:
+        return None
     reached = server + parts.path
     if reached.isascii() and "%" not in reached:
         server = server.lower()
-    return (parts.scheme, server, parts.path.rstrip("/"))
+    if port is not None and port != _DEFAULT_PORTS.get(parts.scheme):
+        server = f"{server}:{port}"
+    return f"{parts.scheme}://{server}{parts.path.rstrip('/')}"
+
+
+def address_spellings(host: str) -> tuple[str, ...]:
+    """The `instance_address` of `host`, then its other usual spellings: up
+    to 0.11, qbit-ops kept separate files for them."""
+    address = instance_address(host)
+    if address is None:
+        return ()
+    parts = urlsplit(address)
+    port = _DEFAULT_PORTS.get(parts.scheme)
+    spellings = [address]
+    if port is not None and parts.port is None:
+        spellings.append(f"{parts.scheme}://{parts.netloc}:{port}{parts.path}")
+    if parts.scheme == "http":
+        spellings += [each.removeprefix("http://") for each in spellings]
+    return tuple(spellings)
+
+
+def _instance(host: str) -> str:
+    return instance_address(host) or normalize_value(host)
 
 
 def unused_credential_variables() -> tuple[str, ...]:

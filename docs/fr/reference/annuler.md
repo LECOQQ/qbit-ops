@@ -4,7 +4,7 @@ description: "Remettez ce qu'un changement a modifié, grâce au journal que tie
 lang: fr
 translation: reference/undo/
 ---
-<!-- translates: docs/reference/undo.md 39159f006370 -->
+<!-- translates: docs/reference/undo.md b8e48619a804 -->
 
 # Annuler
 
@@ -56,7 +56,9 @@ dit.
 - Quand une annulation échoue en route, relancez-la pour la terminer. Un
   changement ne s'annule qu'une fois.
 - Après un changement de l'adresse de l'instance, `user@` compris, `undo`
-  refuse ses changements antérieurs.
+  refuse ses changements antérieurs. [La même adresse écrite
+  autrement](connexion.md#-un-fichier-appartient-à-son-hôte) reste la même
+  instance.
 - [Codes de sortie](../erreurs-et-codes-de-sortie.md#-les-autres-commandes).
 
 ## 🗂️ Le journal des changements

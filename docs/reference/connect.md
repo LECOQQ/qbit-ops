@@ -93,8 +93,10 @@ When your shell exports a `QBIT_HOST` and a file names another one, nothing of
 that file is used: not the login, the key, the proxy or the certificate
 settings. qbit-ops names on stderr the settings it left out, never a value.
 
-- The scheme and the port count, as written: `127.0.0.1:8080` and
-  `http://127.0.0.1:8080` are not the same instance.
+- The scheme and the port count: `http://127.0.0.1:8080` and
+  `https://127.0.0.1:8080` are not the same instance.
+- Capital letters in the name, a final `/`, the default port (80, or 443 for
+  `https`) and a missing `http://` make no difference.
 - A file with an empty or unreadable `QBIT_HOST` line is left out too.
 - A file that names no host is used.
 - To keep a proxy or a certificate of the file, export it too, or give the
