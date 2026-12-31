@@ -6,7 +6,8 @@ from math import hypot
 import pytest
 
 from qbit_ops.tui.canvas import figures
-from qbit_ops.tui.canvas.colours import contrast, mix
+from qbit_ops.tui.canvas import frame as canvas_frame
+from qbit_ops.tui.canvas.colours import Colour, contrast, mix
 from qbit_ops.tui.canvas.frame import (
     Cell,
     Frame,
@@ -18,6 +19,7 @@ from qbit_ops.tui.canvas.frame import (
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.strokes import bar, wave
+from qbit_ops.tui.canvas.window import Window
 from tests.canvas_library import library_client, shell_on, torrent, wait
 
 pytestmark = pytest.mark.tui
@@ -302,6 +304,51 @@ _ABOVE_THE_PAGE = {
     "settings": [","],
     "instances": ["o"],
 }
+
+
+def _mixes(monkeypatch: pytest.MonkeyPatch) -> list[Colour]:
+    """The colours mixed from now on to push cells back."""
+    mixed: list[Colour] = []
+
+    def seen(start: Colour, end: Colour, part: float) -> Colour:
+        mixed.append(start)
+        return mix(start, end, part)
+
+    monkeypatch.setattr(canvas_frame, "mix", seen)
+    return mixed
+
+
+@pytest.mark.parametrize("lit", [(), (3, 9)], ids=["none lit", "two lit"])
+def test_a_page_which_steps_back_mixes_each_cell_once(
+    lit: tuple[int, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = Window(shell_on(library_client()).stage)
+    monkeypatch.setattr(window, "lit", lambda: lit)
+    window.stage.now += 1
+    frame = _written(120, 36)
+    for number in range(36):
+        frame.write(0, number, "example", PALETTE.soft)
+    different = {cell for row in frame.rows for cell in row}
+    mixed = _mixes(monkeypatch)
+
+    window.step_back(frame, 0)
+
+    # The ink and the paper of each.
+    assert len(mixed) == 2 * len(different)
+    stay = [n for n, row in enumerate(frame.rows) if row[-1] == _WRITTEN]
+    assert stay == [*lit, 34, 35]
+
+
+def test_the_page_near_a_window_mixes_each_cell_once_by_distance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = _written(120, 36)
+    mixed = _mixes(monkeypatch)
+
+    frame.shade(30, 8, 60, 20)
+
+    # No distance is mixed for more than the ink and the paper of a cell.
+    assert 0 < len(mixed) <= 2 * 17
 
 
 def _opened(keys: Sequence[str]) -> Shell:

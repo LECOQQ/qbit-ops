@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from math import hypot
 from typing import NamedTuple
 
@@ -233,18 +234,25 @@ class Frame:
         part: float,
         *,
         papers: bool = False,
+        lit: Collection[int] = (),
     ) -> None:
-        """Push a block back by `part`, its paper left unless `papers`."""
-        for row in self.rows[max(0, y) : y + height]:
-            for column in range(max(0, x), min(self.width, x + width)):
+        """Push a block back by `part`, its paper left unless `papers`. The
+        lines of the frame in `lit` stay as they are."""
+        ground = self.palette.background
+        columns = range(max(0, x), min(self.width, x + width))
+        # Few cells of a page differ: each one is mixed once.
+        receded: dict[Cell, Cell] = {}
+        for number in range(max(0, y), min(self.height, y + height)):
+            if number in lit:
+                continue
+            row = self.rows[number]
+            for column in columns:
                 cell = row[column]
-                if papers:
-                    paper = mix(cell.paper, self.palette.background, part)
-                    cell = row[column] = cell._replace(paper=paper)
-                if cell.glyph != " ":
-                    row[column] = cell._replace(
-                        ink=mix(cell.ink, self.palette.background, part)
-                    )
+                back = receded.get(cell)
+                if back is None:
+                    back = _pushed_back(cell, ground, part, papers=papers)
+                    receded[cell] = back
+                row[column] = back
 
     def shade(self, x: int, y: int, width: int, height: int) -> None:
         """Fade the page as it nears a box about to be drawn there. The box
@@ -255,6 +263,7 @@ class Frame:
         end = min(self.width, right + _SHADE_COLUMNS + 1)
         beside = (*range(start, x), *range(right + 1, end))
         ground = self.palette.background
+        shaded: dict[tuple[Cell, float], Cell] = {}
         first = max(0, y - _SHADE_LINES)
         for number in range(
             first, min(self.height - 2, bottom + _SHADE_LINES + 1)
@@ -263,12 +272,14 @@ class Frame:
             row = self.rows[number]
             for column in range(start, end) if away else beside:
                 part = _SHADES[away][max(x - column, column - right, 0)]
-                if part:
-                    glyph, ink, bold, paper = row[column]
-                    if glyph != " ":
-                        ink = mix(ink, ground, part)
-                    paper = mix(paper, ground, part)
-                    row[column] = Cell(glyph, ink, bold, paper)
+                if not part:
+                    continue
+                cell = row[column]
+                back = shaded.get((cell, part))
+                if back is None:
+                    back = _pushed_back(cell, ground, part, papers=True)
+                    shaded[cell, part] = back
+                row[column] = back
 
     def close(self) -> None:
         """Blank the halves of wide characters that something drawn over
@@ -288,6 +299,18 @@ class Frame:
         return "\n".join(
             "".join(cell.glyph for cell in row).rstrip() for row in self.rows
         )
+
+
+def _pushed_back(
+    cell: Cell, ground: Colour, part: float, *, papers: bool
+) -> Cell:
+    """`cell`, `part` of the way to `ground`. A blank has no ink to move."""
+    glyph, ink, bold, paper = cell
+    if glyph != " ":
+        ink = mix(ink, ground, part)
+    if papers:
+        paper = mix(paper, ground, part)
+    return Cell(glyph, ink, bold, paper)
 
 
 def changes(before: Frame | None, after: Frame) -> list[Span]:
