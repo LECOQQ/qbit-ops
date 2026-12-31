@@ -767,16 +767,16 @@ def _fit(
     widths: dict[str, int],
     floors: dict[str, int],
     hash_width: int,
-) -> int:
+) -> tuple[int, bool]:
     """Fit a table to the terminal without cutting a short value.
 
     `widths` is what each column needs, `floors` what each text column can
     do with. With `hash_width`, the name stands over its hash: its column
     takes what the others leave, and the other texts give way before the
-    hash folds. Returns the width of that column, 0 without one. Rich shares
-    the rest out among the texts.
+    hash folds. Returns the width of that column, 0 without one, and whether
+    even that is too wide. Rich shares the rest out among the texts.
     """
-    stacked = 0
+    stacked, short = 0, False
     needed = sum(widths.values())
     if hash_width:
         needed += hash_width - widths["Name"]
@@ -798,10 +798,11 @@ def _fit(
                 min(room + spared, hash_width),
                 _READABLE_TEXT_WIDTH,
             )
-            if stacked > room + spared:
+            short = stacked > room + spared
+            if short:
                 # Rich narrows it further: a hash folds, it is never cut.
                 column.overflow = "fold"
-    return stacked
+    return stacked, short
 
 
 #: What hides an announce key in the columns where a server may put one.
@@ -886,14 +887,10 @@ def print_table(
         floors[column] = max(
             floors[column], min(_longest(words), _LONG_WORD_WIDTH)
         )
-    stacked = _fit(table, widths, floors, hash_width)
+    stacked, short = _fit(table, widths, floors, hash_width)
     if stacked:
-        cut = any(
-            column.width and column.overflow == "fold"
-            for column in table.columns
-        )
         rows = [
-            _hash_under_name(columns, row, stacked, cut=cut) for row in rows
+            _hash_under_name(columns, row, stacked, cut=short) for row in rows
         ]
 
     cells = [
