@@ -330,21 +330,21 @@ def restore_backup(
 
     noted = False
 
-    def _note_rules(_applied: bool = False) -> None:
+    def _note(_applied: bool = False) -> None:
         # Once, and before the question when one is asked.
         nonlocal noted
         if not noted:
-            rendering.print_backup_restore_rule_notes(plan)
+            rendering.print_backup_restore_notes(plan)
             noted = True
 
     if output_format == OutputFormat.json:
         # `details` is skipped then, and a question may still follow.
-        _note_rules()
+        _note()
 
     def _tell(applied: bool) -> None:
         if output_format == OutputFormat.table:
             # For a plan with nothing to add, which lists no details.
-            _note_rules()
+            _note()
             rendering.print_backup_restore_failures(result)
         if verbose:
             rendering.print_backup_restore_details(
@@ -371,7 +371,7 @@ def restore_backup(
             result is not None
             and any(failure.unanswered for failure in result.failures)
         ),
-        details=_note_rules,
+        details=_note,
         then=_tell,
     )
 
