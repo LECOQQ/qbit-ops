@@ -175,6 +175,10 @@ identifier alone: the plan leaves at its first use, the user is asked
 through MCP elicitation, and nothing is sent again after an unknown
 outcome.
 
+The SDK runs each tool in a thread, and all of them share one client: a lock
+in `server.py` gives it to one call at a time, and a call cancelled while it
+waits asks qBittorrent nothing.
+
 ### 🌍 The TUI
 
 `qbit-ops tui` opens `qbit_ops/tui/canvas/`, an interface drawn cell by
