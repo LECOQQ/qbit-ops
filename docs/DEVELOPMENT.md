@@ -85,12 +85,12 @@ make check
 ```
 
 The same gates as `make check-fast`, then every hermetic test and the
-complete TUI suite. Never touches Docker. This is exactly what CI runs on
-every push and pull request -- run it before you push. `make ci` adds the
-install and the CLI entrypoint; CI plays it in jobs side by side, the gates
-once, on the oldest supported Python (`make ci-gates`), and on each Python the
-entrypoint and each half of the tests (`make ci-tests TEST_SLICE=1/2`, then
-`2/2`).
+complete TUI suite. Never touches Docker. Run it before you push: CI plays
+the same checks, unless this exact content has
+[already passed them](#release-validation). `make ci` adds the install and
+the CLI entrypoint; CI plays it in jobs side by side, the gates once, on the
+oldest supported Python (`make ci-gates`), and on each Python the entrypoint
+and each half of the tests (`make ci-tests TEST_SLICE=1/2`, then `2/2`).
 
 CI also has a Windows job, on the oldest supported Python: the gates of
 `make check-fast` except ShellCheck and the agent checks, with the types of
@@ -246,9 +246,10 @@ English and in French: `tests/test_site_pages.py` and
 [osv-scanner](https://github.com/google/osv-scanner-action) on
 `poetry.lock`: pushes to `main` and the weekly run report everything, and
 the SARIF goes to code scanning. A pull request that touches the lock is
-scanned by `.github/workflows/osv-pr.yml`, which fails only on
-vulnerabilities it introduces. Renovate also raises vulnerability alerts
-from the same database.
+scanned by `.github/workflows/osv-pr.yml`, which turns red only on
+vulnerabilities it introduces. That red does not block the merge, for which
+`main` requires `Check` alone: read it first. Renovate also raises
+vulnerability alerts from the same database.
 
 A full scan that fails, after a push or on the schedule, blocks nothing:
 the `notify` job sends the link to the run by `POST`, under `curl`'s default
@@ -351,11 +352,11 @@ while pre-1.0). `qbit_ops.__version__` resolves at runtime via
 `pyproject.toml`.
 
 The release PR is opened by `github-actions[bot]`, which the repository's
-approval policy treats as a first-time contributor: its CI run stays in
-*action required*, and ends as a failure if the PR is merged without
-approving it. That run is optional. CI runs again on `main` once the
-release commit lands, so either click *Approve and run* on the PR, or
-merge and read the `main` run.
+approval policy treats as a first-time contributor: its CI run waits in
+*action required*. Click *Approve and run* on the PR, see `Check` turn green,
+then merge. The merge publishes the version, and a version cannot be taken
+back from PyPI: the run on `main` ends after the publication and stops
+nothing.
 
 Before merging a deliberate release PR:
 
