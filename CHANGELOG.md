@@ -3,6 +3,52 @@
 All notable changes will be documented here, using the [Keep A Changelog](https://keepachangelog.com/en/1.0.0/) formalism,
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
+## [0.11.0](https://github.com/LECOQQ/qbit-ops/compare/v0.10.0...v0.11.0) (2026-12-31)
+
+
+### Features
+
+* **history:** have cron record the history ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([34108f1](https://github.com/LECOQQ/qbit-ops/commit/34108f1501f21339e295fc54f6cb8f46b533d155))
+* **history:** record one reading without opening the TUI ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([61e5653](https://github.com/LECOQQ/qbit-ops/commit/61e56537188d77a33ac5fd87a5bb610e89c18ec7))
+* **tui:** ask where each disk of qBittorrent is ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([2f2433d](https://github.com/LECOQQ/qbit-ops/commit/2f2433d91ce5a4ade09f027e01408a7bddf0aebc))
+* **tui:** give each disk one line in the Overview ([#95](https://github.com/LECOQQ/qbit-ops/issues/95)) ([b43d31a](https://github.com/LECOQQ/qbit-ops/commit/b43d31a9aabcaa3044437d960259a290740448c8))
+* **tui:** list the trackers behind a country of the globe ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([1002eba](https://github.com/LECOQQ/qbit-ops/commit/1002eba8b67f3d8db278beea463aa77c36b3893a))
+* **tui:** offer Find the Files when one disk is missing ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([b31341f](https://github.com/LECOQQ/qbit-ops/commit/b31341f1f0cb9b1d28e0c86cbd4f98c1099409c3))
+* **tui:** say why a tracker fails on one line ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([bb2d6bd](https://github.com/LECOQQ/qbit-ops/commit/bb2d6bdc4fdc940e8666093a6cac5e6f306376fe))
+* **tui:** show Statistics in one grid that fits any window ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([a3555b9](https://github.com/LECOQQ/qbit-ops/commit/a3555b9970564343574901f994a73a986a02da6a))
+* **tui:** show what is sent beside what arrives ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([1fd278b](https://github.com/LECOQQ/qbit-ops/commit/1fd278bfb6912f040f6045f62c1b26b1957a352a))
+
+
+### Bug Fixes
+
+* **deps:** update dependency typer to v0.30.1 ([ddb2d8d](https://github.com/LECOQQ/qbit-ops/commit/ddb2d8d7af1ead5fa72fb97314dfffc112c99ad8))
+* **history:** count an outage read on a schedule as watched ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([0535082](https://github.com/LECOQQ/qbit-ops/commit/0535082bef6beb4e1b9061cc4f8cf94801668fd3))
+* **history:** keep a short gap across midnight on one day ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([673416d](https://github.com/LECOQQ/qbit-ops/commit/673416dce0982db8b49c95bb6365903f71197589))
+* **history:** leave the other crontab lines as they are, or refuse ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([aafa844](https://github.com/LECOQQ/qbit-ops/commit/aafa84489c23f049bbf2848e32f97dec69c54711))
+* **tui:** ask for a disk inside a folder already set ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([05e2363](https://github.com/LECOQQ/qbit-ops/commit/05e2363292bbb9de66f30c35395c640140811fbc))
+* **tui:** hide a key a tracker writes inside a tag ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([e95ae56](https://github.com/LECOQQ/qbit-ops/commit/e95ae5696f32eb087cd8877c98d2a62ed991627a))
+* **tui:** save the other lines beside a folder found here ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([9f08ca4](https://github.com/LECOQQ/qbit-ops/commit/9f08ca4e6be9657f24fa9c6cc56e219d94b50e4b))
+* **tui:** say what is free on the disk of a path not read ([#95](https://github.com/LECOQQ/qbit-ops/issues/95)) ([c473372](https://github.com/LECOQQ/qbit-ops/commit/c473372272637dc5945465c8b83bf72763e9fbd8))
+* **tui:** take the free space of a path from its own disk only ([#95](https://github.com/LECOQQ/qbit-ops/issues/95)) ([c12abf6](https://github.com/LECOQQ/qbit-ops/commit/c12abf648117b06be145ac48ba2a3c44555daea8))
+* **tui:** tell a folder which does not answer from an empty one ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([f3fb286](https://github.com/LECOQQ/qbit-ops/commit/f3fb2866c3de1485901e7f824c6e692b2da95878))
+
+
+### Performance Improvements
+
+* **history:** add a lone reading to the journal of the day ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([e74c46a](https://github.com/LECOQQ/qbit-ops/commit/e74c46ab26d388049eb2181e54639e2bb94b38b9))
+* **tui:** keep the snapshots of the torrents left unchanged ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([e7c46e4](https://github.com/LECOQQ/qbit-ops/commit/e7c46e441c8837c3328e41c153f09d4b286909c5))
+* **tui:** push each cell of a page back once under a window ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([c175a61](https://github.com/LECOQQ/qbit-ops/commit/c175a61cf4e8102a9d4ac4c23d04797005ea4098))
+* **tui:** send each changed line to the terminal once ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([6c367d5](https://github.com/LECOQQ/qbit-ops/commit/6c367d5cba10a84c6bf94efb67963bf2f7013483))
+
+
+### Documentation
+
+* **history:** cover several instances, Docker and uninstalling ([#89](https://github.com/LECOQQ/qbit-ops/issues/89)) ([9f1397d](https://github.com/LECOQQ/qbit-ops/commit/9f1397d23252a050c81b5749326ddaf6c80c80f0))
+* **readme:** play the two animations as WebP ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([7ac9701](https://github.com/LECOQQ/qbit-ops/commit/7ac9701494d95617d7916c606fc1efa8c14d1042))
+* refresh the TUI captures for 0.11.0 ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([07cd59d](https://github.com/LECOQQ/qbit-ops/commit/07cd59de5ea8aaee80203d0099dbae5b8c7f116a))
+* **tui:** say what the Trackers page quotes of an answer ([#80](https://github.com/LECOQQ/qbit-ops/issues/80)) ([53478af](https://github.com/LECOQQ/qbit-ops/commit/53478afa57899063e2303bbbf8a40b175469dafd))
+* **tui:** say what to type above several Docker volumes ([#57](https://github.com/LECOQQ/qbit-ops/issues/57)) ([9d328f0](https://github.com/LECOQQ/qbit-ops/commit/9d328f03a72a8459e49d42b83d9f2be923fc81b7))
+
 ## [0.10.0](https://github.com/LECOQQ/qbit-ops/compare/v0.9.0...v0.10.0) (2026-12-31)
 
 
