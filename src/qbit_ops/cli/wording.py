@@ -66,6 +66,11 @@ def _blank_tracker(details: _Details) -> str:
     return f"{option} must not be empty or whitespace-only."
 
 
+def link_as_name(said: str) -> str:
+    """The refusal of a new name, which it never quotes."""
+    return f"{said} must not be a link or hold a credential."
+
+
 def _impossible_range(details: _Details) -> str:
     option = _RANGE_FLAGS[str(details["criterion"])]
     return (
@@ -103,6 +108,9 @@ _REFUSALS: dict[RefusalCode, Callable[[_Details], str]] = {
     RefusalCode.BLANK_TRACKER: _blank_tracker,
     RefusalCode.BLANK_TEXT: lambda details: (
         f"--{details['criterion']} was given an empty text."
+    ),
+    RefusalCode.LINK_AS_NAME: lambda details: (
+        f"--{details['criterion']} must not be a link."
     ),
     RefusalCode.UNKNOWN_SORT_FIELD: lambda details: (
         f"Unknown --sort value '{details['value']}'. "

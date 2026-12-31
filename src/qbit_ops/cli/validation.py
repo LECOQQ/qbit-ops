@@ -25,9 +25,9 @@ from qbit_core.features.trackers import (
     PASSKEY_PLACEHOLDER,
     check_passkey_template,
     describe_tracker_url,
+    is_link_or_credential,
     make_control_characters_visible,
     normalize_tracker_host,
-    sanitize_tracker_text,
 )
 from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import (
@@ -41,7 +41,7 @@ from qbit_ops.cli import rendering
 from qbit_ops.cli.error_boundary import fail
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.rendering import ListFormat, OutputFormat, StatusFormat
-from qbit_ops.cli.wording import cli_message
+from qbit_ops.cli.wording import cli_message, link_as_name
 
 # Every read-only command uses the same `qbit_ops.cli.rendering.OutputFormat`
 # enum and the same `--format` option, but not every command can
@@ -325,11 +325,14 @@ def check_passkey_tracker(value: str | None) -> str | None:
 
 
 def validate_category_name(value: str) -> str:
-    """Reject a blank/whitespace-only category name before any API call."""
+    """Reject a blank category name, or a link, before any API call."""
     try:
-        return require_non_blank(value, field_name="category")
+        name = require_non_blank(value, field_name="category")
     except InvalidInputError as error:
         fail(str(error), ErrorCategory.INVALID_INPUT)
+    if is_link_or_credential(name):
+        fail(link_as_name("A category"), ErrorCategory.INVALID_INPUT)
+    return name
 
 
 def validate_tag_names(values: list[str]) -> tuple[str, ...]:
@@ -340,6 +343,15 @@ def validate_tag_names(values: list[str]) -> tuple[str, ...]:
     if not normalized:
         fail(NO_TAG_NAME_MESSAGE, ErrorCategory.INVALID_INPUT)
     return normalized
+
+
+def validate_new_tag_names(values: list[str]) -> tuple[str, ...]:
+    """`validate_tag_names`, refusing a link too. `tag remove` takes one, to
+    clean up after a mistake."""
+    names = validate_tag_names(values)
+    if any(map(is_link_or_credential, names)):
+        fail(link_as_name("A tag"), ErrorCategory.INVALID_INPUT)
+    return names
 
 
 def _refuse_links(
@@ -353,16 +365,11 @@ def _refuse_links(
         "--tag": normalize_tags(tags),
     }
     for option, given in values.items():
-        for value in given:
-            if (
-                "://" in value
-                or value.strip().lower().startswith("magnet:")
-                or sanitize_tracker_text(value) != value.strip()
-            ):
-                fail(
-                    f"{option} must not be a link or hold a credential; "
-                    "'torrents add' takes a link as a source."
-                )
+        if any(map(is_link_or_credential, given)):
+            fail(
+                f"{link_as_name(option)} 'torrents add' takes a link as a "
+                "source."
+            )
 
 
 def validate_added_with(

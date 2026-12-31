@@ -37,6 +37,7 @@ from qbit_core.features.trackers import (
     compute_tracker_aggregate_health,
     describe_tracker_url,
     has_tracker_host,
+    is_link,
     normalize_tracker_host,
     tracker_message_sanitizer,
 )
@@ -258,6 +259,13 @@ def build_torrent_filter(
             raise InvalidInputError(
                 f"The {criterion} filter was given an empty text.",
                 code=RefusalCode.BLANK_TEXT,
+                criterion=criterion,
+            )
+        names = criterion.endswith(("category", "tag", "tag-all"))
+        if names and any(map(is_link, kept(texts))):
+            raise InvalidInputError(
+                f"The {criterion} filter was given a link.",
+                code=RefusalCode.LINK_AS_NAME,
                 criterion=criterion,
             )
 

@@ -461,10 +461,22 @@ def prompt_secret(label: str) -> str:
 
 
 def describe_shown_filter(filters: TorrentFilter) -> str:
-    """The filter as asked for, a key in a tracker host hidden."""
+    """The filter as asked for, a key in a name or a tracker host hidden."""
+
+    def shown(names: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(map(shown_name, names))
+
     return describe_torrent_filter(
         replace(
             filters,
+            categories=shown(filters.categories),
+            categories_excluded=shown(filters.categories_excluded),
+            tags=replace(
+                filters.tags,
+                any_of=shown(filters.tags.any_of),
+                all_of=shown(filters.tags.all_of),
+                none_of=shown(filters.tags.none_of),
+            ),
             trackers=tuple(map(without_keys, filters.trackers)),
             trackers_excluded=tuple(
                 map(without_keys, filters.trackers_excluded)
@@ -3171,6 +3183,18 @@ def bulk_torrent_summary_rows(
         rows["download_limit"] = plan.download_limit
         rows["upload_limit"] = plan.upload_limit
     rows["status"] = status
+    return rows
+
+
+def shown_bulk_torrent_rows(
+    plan: BulkTorrentActionPlan, *, status: MutationStatus
+) -> dict[str, Any]:
+    """`bulk_torrent_summary_rows` as a person reads them, keys hidden."""
+    rows = bulk_torrent_summary_rows(plan, status=status)
+    if rows["selector"] == "filter":
+        rows["value"] = describe_shown_filter(plan.filters)
+    if "tags" in rows:
+        rows["tags"] = list(map(shown_name, rows["tags"]))
     return rows
 
 

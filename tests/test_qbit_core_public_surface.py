@@ -175,7 +175,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         check_passkey_template compared_and_shown_host
         compute_tracker_aggregate_health describe_tracker_url
         export_tracker_state fill_passkey_template has_tracker_host
-        inspect_tracker
+        inspect_tracker is_link_or_credential
         make_control_characters_visible normalize_tracker_host
         plan_passkey_rotation plan_tracker_addition
         plan_tracker_passkey_replacement plan_tracker_removal
