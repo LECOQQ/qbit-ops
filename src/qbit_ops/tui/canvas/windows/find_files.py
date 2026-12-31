@@ -25,13 +25,11 @@ from qbit_ops.config import (
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.frame import Frame, spelled, tail_of, width_of
+from qbit_ops.tui.canvas.pages.space_links import MOST_FOLDERS
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.typed import typed
-
-#: The folders asked about at once: those with the most torrents.
-_MOST = 4
 
 _TWO_NAMES = "qBittorrent and this computer can name the same disk differently"
 _HELP = (
@@ -39,7 +37,7 @@ _HELP = (
     "From another computer, type where the disk is mounted.",
 )
 _SKIPPED = "Leave a line empty to skip it: its hardlinks stay unknown."
-_NOT_ALL = f"Only the {_MOST} folders with the most torrents are listed."
+_NOT_ALL = f"Only the {MOST_FOLDERS} folders with the most torrents are listed."
 _FORGOTTEN = "An emptied line leaves your settings. No file is touched."
 _NOTHING_SAVED = "Nothing was saved."
 _NOT_THE_REST = "The rest was not saved."
@@ -180,9 +178,9 @@ class FindFilesWindow(SheetWindow):
                 saved=saved.get(there, ""),
                 found=links is not None and links.found(instance, torrents),
             )
-            for there, torrents in list(folders.items())[:_MOST]
+            for there, torrents in list(folders.items())[:MOST_FOLDERS]
         ]
-        self._all_listed = len(folders) <= _MOST
+        self._all_listed = len(folders) <= MOST_FOLDERS
         super().__init__(stage, (self._folders or (TextField(),),))
         if not self._folders:
             self.groups = ()

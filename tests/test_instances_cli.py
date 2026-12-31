@@ -1690,7 +1690,7 @@ def test_the_command_takes_what_the_space_page_lights(
         _seeding("gone", "gone.mkv"),
     ]
     both = (("main", servers.main), ("box", servers.box))
-    scan, refused = space_links.read(
+    scan, refused, _ = space_links.read(
         [
             space_links.Source(name, name, tuple(server.torrents))
             for name, server in both

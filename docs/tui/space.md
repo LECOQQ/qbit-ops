@@ -54,9 +54,10 @@ on this computer: names, sizes and link counts. It writes nothing there.
 ### Find the Files
 
 qBittorrent and this computer can name the same disk differently. When none of
-your files is found, Light Up says "files not found here". `enter` then opens
-**Find the Files**: a line for each disk of qBittorrent, four at most. Type
-where it is on this computer:
+your files is found, Light Up says "files not found here". When those of one
+disk alone are missing, a line under the switch says "some not found here".
+`enter` then opens **Find the Files**: a line for each disk of qBittorrent, four
+at most. Type where it is on this computer:
 
 - qBittorrent runs in Docker here: the part of the volume before the colon.
   With `/mnt/films:/data/films`, type `/mnt/films` beside `/data/films`.

@@ -1293,6 +1293,9 @@ def test_what_a_torrent_is_told_found_by_is_its_own_files(
     assert scan.found("main", [gone, here])
     assert not scan.found("main", [gone])
     assert not scan.found("other", [here])
+    assert scan.missed("main", [gone])
+    assert not scan.missed("main", [gone, here])
+    assert not scan.missed("other", [gone])
 
 
 def test_a_folder_holds_a_known_torrent_when_one_is_found_in_it(

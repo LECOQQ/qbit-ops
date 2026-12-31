@@ -13,13 +13,18 @@ from qbit_core.features.hardlinks import (
     LinkLibrary,
     LinkState,
     TorrentKey,
+    qbittorrent_folders,
     scan_hardlinks,
 )
 from qbit_core.features.shared_files import DeleteFilesReport
+from qbit_core.features.space import DiskFreeSpace
 from qbit_ops.config import ConfigError, load_path_map
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted
 
+#: The folders Find the Files asks about at once: those with the most
+#: torrents.
+MOST_FOLDERS = 4
 #: What is said of the links of a torrent which were not read.
 UNREAD_LINKS = "unknown"
 _LINKED = (LinkState.LINKED, LinkState.PARTLY)
@@ -39,17 +44,39 @@ class Source(NamedTuple):
     #: Its configured name, `None` for the one the command selects.
     instance: str | None
     torrents: tuple[Any, ...]
-    #: The folders whose free space the instance has told.
-    folders: tuple[str, ...] = ()
+    #: What the instance has told of its folders.
+    free_space: tuple[DiskFreeSpace, ...] = ()
 
 
-def read(
-    sources: Sequence[Source],
-) -> tuple[HardlinkScan, ConfigError | None]:
-    """The links of every torrent of `sources`, and why the settings of one
-    instance could not be used, when they could not: none of its files is
-    then read."""
-    libraries = []
+class Found(NamedTuple):
+    scan: HardlinkScan
+    #: Why the settings of one instance could not be used, when they could
+    #: not: none of its files is then read.
+    refused: ConfigError | None
+    #: The instances which have the files of one folder here, and not those of
+    #: another.
+    partly: frozenset[str]
+
+
+def _misses_a_folder(
+    scan: HardlinkScan,
+    library: LinkLibrary,
+    free_space: tuple[DiskFreeSpace, ...],
+) -> bool:
+    if not scan.complete or not scan.found(library.instance):
+        return False
+    folders = qbittorrent_folders(
+        library.torrents,
+        free_space=free_space,
+        placed=[there for there, _ in library.path_map.pairs],
+    )
+    asked = list(folders.values())[:MOST_FOLDERS]
+    return any(scan.missed(library.instance, torrents) for torrents in asked)
+
+
+def read(sources: Sequence[Source]) -> Found:
+    """The links of every torrent of `sources`."""
+    libraries, spaces = [], []
     refused = None
     for source in sources:
         try:
@@ -57,15 +84,26 @@ def read(
         except ConfigError as error:
             refused = refused or error
         else:
+            spaces.append(source.free_space)
             libraries.append(
                 LinkLibrary(
                     source.member,
                     source.torrents,
                     path_map,
-                    folders=source.folders,
+                    folders=tuple(
+                        one.path
+                        for one in source.free_space
+                        if one.free_bytes is not None
+                    ),
                 )
             )
-    return scan_hardlinks(libraries), refused
+    scan = scan_hardlinks(libraries)
+    partly = frozenset(
+        library.instance
+        for library, free_space in zip(libraries, spaces, strict=True)
+        if _misses_a_folder(scan, library, free_space)
+    )
+    return Found(scan, refused, partly)
 
 
 def link_key(name: str) -> TorrentKey:

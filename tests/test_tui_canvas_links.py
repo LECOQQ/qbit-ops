@@ -1067,6 +1067,86 @@ def test_the_instance_not_found_has_its_own_row(
     assert _opened(both.shell) == "attic"
 
 
+def _two_disks(tmp_path: Path) -> FakeQbitClient:
+    """One disk found here, and one which is not."""
+    here, there = _held(tmp_path, 2, 4), _elsewhere(tmp_path)
+    return _of(here, there, _witness(tmp_path))
+
+
+def test_a_disk_not_found_has_a_row_beside_the_switch(tmp_path: Path) -> None:
+    shell = _space(_two_disks(tmp_path))
+
+    # The switch still turns, for the disk which is found.
+    _press(shell, "f", "space", "enter")
+    assert "Filters 1" in screen(shell)
+    _press(shell, "f")
+    said = screen(shell)
+    assert "some not found here" in said and _NOT_HERE not in said
+    _press(shell, "down", "enter")
+
+    assert _opened(shell) == ""
+
+
+def test_a_file_gone_from_a_disk_found_here_has_no_row(tmp_path: Path) -> None:
+    gone = _held(tmp_path, 1, 8)
+    Path(gone["content_path"]).unlink()
+    shell = _space(_of(_held(tmp_path, 2, 4), gone, _witness(tmp_path)))
+
+    _press(shell, "f")
+
+    assert "not found here" not in screen(shell)
+
+
+def test_a_folder_gone_from_a_disk_found_here_has_no_row(
+    tmp_path: Path,
+) -> None:
+    gone = _held(tmp_path, 1, 8, folder="data/gone")
+    Path(gone["content_path"]).unlink()
+    here = _held(tmp_path, 2, 4, folder="data/here")
+    client = _of(here, gone, _held(tmp_path, 9, 0.001, linked=True))
+    client.api_version = "2.15.2"
+    folders = [each["save_path"] for each in (here, gone)]
+
+    for free, said in ((9, False), (5, True)):
+        client.free_space_at = dict(
+            zip(folders, (9 * GIB, free * GIB), strict=True)
+        )
+        shell = _space(client)
+        _press(shell, "f")
+        assert ("some not found here" in screen(shell)) is said
+
+
+def test_the_row_of_a_disk_leaves_once_the_settings_say_where_it_is(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shell = _space(_two_disks(tmp_path))
+    monkeypatch.setenv("QBIT_PATH_MAP", f"/not-here/data={tmp_path / 'data'}")
+
+    shell.stage.read_links()
+    _press(shell, "f")
+
+    assert "not found here" not in screen(shell)
+
+
+def test_the_instance_with_a_disk_not_found_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    both = _Together(
+        home=_of(_held(tmp_path, 1, 3, folder="home")),
+        attic=_two_disks(tmp_path),
+    )
+    both.shell.stage.scan = run_now
+    _mapped(both)
+
+    _press(both.shell, "f")
+    rows = [r for r in screen(both.shell).split("\n") if "some not" in r]
+    assert len(rows) == 1 and "attic" in rows[0]
+    _press(both.shell, "down", "enter")
+
+    assert _opened(both.shell) == "attic"
+
+
 def test_with_no_instance_found_the_switch_is_greyed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1106,7 +1186,7 @@ def _on_another_disk(
 
     def scan(work: Callable[[], Any], done: Callable[..., None]) -> bool:
         def moved() -> Any:
-            read, refused = work()
+            read, refused, partly = work()
             links = read.torrents[name]
             elsewhere = replace(links, disk=links.disk + 1)
             torrents = {**read.torrents, name: elsewhere}
@@ -1116,7 +1196,8 @@ def _on_another_disk(
                 + ((instance, Path(folder).name) == there)
                 for (instance, folder), disk in read.disks.items()
             }
-            return replace(read, torrents=torrents, disks=disks), refused
+            found = replace(read, torrents=torrents, disks=disks)
+            return found, refused, partly
 
         return run_now(moved, done)
 

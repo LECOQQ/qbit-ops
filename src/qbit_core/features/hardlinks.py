@@ -242,9 +242,20 @@ class HardlinkScan:
                 key[0] == instance and read.files
                 for key, read in self._reads.items()
             )
+        return any(read.files for read in self._reads_of(instance, torrents))
+
+    def missed(self, instance: str, torrents: Iterable[Any]) -> bool:
+        """Whether no file of `torrents`, of `instance`, was read, those of
+        one at least not being where its path says."""
+        reads = self._reads_of(instance, torrents)
+        return not any(read.files for read in reads) and any(
+            read.because is UnknownLinks.NOT_FOUND for read in reads
+        )
+
+    def _reads_of(self, instance: str, torrents: Iterable[Any]) -> list[_Read]:
         hashes = (get_field_as_string(t, "hash").lower() for t in torrents)
-        reads = (self._reads.get((instance, each)) for each in hashes)
-        return any(read is not None and read.files for read in reads)
+        keys = [(instance, torrent_hash) for torrent_hash in hashes]
+        return [self._reads[key] for key in keys if key in self._reads]
 
     def freed_bytes(self, deleted: Iterable[TorrentKey]) -> int | None:
         """The bytes that removing the files of `deleted`, all together,
