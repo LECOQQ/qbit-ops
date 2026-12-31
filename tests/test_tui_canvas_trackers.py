@@ -518,7 +518,7 @@ def test_the_frame_marks_each_kind_of_torrent(shell: Shell) -> None:
 
     assert "1 of 2 torrents are no longer registered." in text
     assert "It answers “Unregistered torrent”." in text
-    assert "! Unregistered" in text and "↑ Sending" in text
+    assert "! Lost or stalled" in text and "↑ Sending" in text
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (80, 24)])

@@ -23,6 +23,8 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, days, plural, rounded
 from qbit_ops.tui.canvas.frame import spelled, tracker_host
+from qbit_ops.tui.canvas.pages.space_data import LEGEND, Kind, kind_of
+from qbit_ops.tui.canvas.pages.torrents_data import judged
 from qbit_ops.tui.data import TrackerReading
 
 #: Readings kept for the waves, two of them per cell.
@@ -130,10 +132,10 @@ def merged(
             for _, reading in read
             for host in reading.answers
         },
-        silent=frozenset(
+        failing=frozenset(
             together.key(name, torrent)
             for name, reading in read
-            for torrent in reading.silent
+            for torrent in reading.failing
         ),
         hosts={
             together.key(name, torrent): hosts
@@ -526,57 +528,28 @@ def _judged(
     return Verdict(sign, f"Working for all {count}.", "")
 
 
-class Mark(NamedTuple):
-    """One kind of torrent among a tracker's, and the sign it is drawn
-    with."""
-
-    sign: str
-    title: str
-    ink: str
-
-
-FAILING = Mark("×", "Failing", "error")
-UNREGISTERED = Mark("!", "Unregistered", "warning")
-SENDING = Mark("↑", "Sending", "upload")
-RECEIVING = Mark("↓", "Receiving", "download")
-QUIET = Mark("●", "Quiet", "faint")
-STOPPED = Mark("·", "Stopped", "line")
-_MARKS = (FAILING, UNREGISTERED, SENDING, RECEIVING, QUIET, STOPPED)
-
-
-def _mark_of(tracker: Tracker, key: str, torrent: TorrentSnapshot) -> Mark:
-    # The counts do not say which torrent failed, unless all of them did.
-    if tracker.announces.failing == tracker.announces.total:
-        return FAILING
-    if key in tracker.figures.unregistered_hashes:
-        return UNREGISTERED
-    if torrent.upload_rate and torrent.upload_rate >= torrent.download_rate:
-        return SENDING
-    if torrent.download_rate:
-        return RECEIVING
-    return STOPPED if torrent.is_paused else QUIET
-
-
 def marked(
-    tracker: Tracker, library: Mapping[str, TorrentSnapshot]
-) -> list[tuple[Mark, list[TorrentSnapshot]]]:
-    """The tracker's torrents still there, by kind, the busiest first."""
-    kinds: dict[Mark, list[TorrentSnapshot]] = {}
-    for torrent_hash in tracker.figures.torrent_hashes:
-        torrent = library.get(torrent_hash)
+    tracker: Tracker,
+    library: Mapping[str, TorrentSnapshot],
+    reading: TrackerReading | None,
+) -> list[tuple[Kind, list[TorrentSnapshot]]]:
+    """The tracker's torrents still there, by kind, the busiest first. Each
+    is judged as on the other pages: another tracker may work for it."""
+    kinds: dict[Kind, list[TorrentSnapshot]] = {}
+    for name in tracker.figures.torrent_hashes:
+        torrent = library.get(name)
         if torrent is not None:
-            mark = _mark_of(tracker, torrent_hash, torrent)
-            kinds.setdefault(mark, []).append(torrent)
+            kind = kind_of(judged(torrent, reading, name))
+            kinds.setdefault(kind, []).append(torrent)
     return [
         (
-            mark,
+            kind,
             sorted(
-                kinds[mark],
+                kinds[kind],
                 key=lambda t: (-t.upload_rate - t.download_rate, t.hash),
             ),
         )
-        for mark in _MARKS
-        if mark in kinds
+        for kind in sorted(kinds)
     ]
 
 
@@ -598,11 +571,11 @@ class Marks(NamedTuple):
     columns: int
     step: int
     #: Glyph, kind, and what its torrents move.
-    cells: list[tuple[str, Mark, int]]
+    cells: list[tuple[str, Kind, int]]
 
 
 def fit_marks(
-    kinds: Sequence[tuple[Mark, Sequence[TorrentSnapshot]]],
+    kinds: Sequence[tuple[Kind, Sequence[TorrentSnapshot]]],
     width: int,
     lines: int,
 ) -> Marks:
@@ -619,16 +592,16 @@ def fit_marks(
         room = max(1, width * lines - len(kinds))
         per_mark = -(-total // (each * room))
     cells = []
-    for mark, torrents in kinds:
+    for kind, torrents in kinds:
         size = each * per_mark
         for start in range(0, len(torrents), size):
             held = torrents[start : start + size]
-            glyph = mark.sign
+            glyph, _ = LEGEND[kind]
             if dots:
                 filled = -(-len(held) // per_mark)
                 glyph = chr(0x2800 + sum(dots[:filled]))
             moved = sum(t.download_rate or t.upload_rate for t in held)
-            cells.append((glyph, mark, moved))
+            cells.append((glyph, kind, moved))
     return Marks(per_mark, columns, step, cells)
 
 

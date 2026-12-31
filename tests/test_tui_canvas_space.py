@@ -15,7 +15,6 @@ import pytest
 import qbittorrentapi
 
 from qbit_core.features.space import build_space_usage
-from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops.tui.canvas import app as canvas_app
 from qbit_ops.tui.canvas import frame as frame_module
 from qbit_ops.tui.canvas.app import CanvasApp
@@ -24,16 +23,13 @@ from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.space import SpacePage
 from qbit_ops.tui.canvas.pages.space_data import (
     Block,
-    Kind,
     filled,
     first_block,
     folders_of,
-    kind_of,
     neighbour,
     plan,
     wrapped,
 )
-from qbit_ops.tui.canvas.pages.torrents_data import Mood, condition
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.formatting import visible
@@ -247,19 +243,6 @@ def _figure(shell: Shell, title: str) -> str:
 
 def _picture(shell: Shell) -> list[tuple[object, ...]]:
     return [tuple(cell) for row in shell.draw(120, 36).rows for cell in row]
-
-
-@pytest.mark.parametrize(
-    "state",
-    "error missingFiles stalledUP uploading stoppedUP pausedDL checkingUP"
-    " queuedDL moving metaDL forcedDL stalledDL downloading unknown".split(),
-)
-def test_a_block_fails_exactly_when_torrents_says_an_error(state: str) -> None:
-    snapshot = build_torrent_snapshot(torrent(1, state=state, progress=0.5))
-
-    failing = kind_of(snapshot, frozenset(), frozenset()) is Kind.FAILING
-
-    assert failing == (condition(snapshot).mood is Mood.ERROR)
 
 
 @pytest.mark.parametrize("theme", PALETTES)
@@ -710,7 +693,35 @@ def test_a_click_puts_the_cursor_on_the_block() -> None:
     assert _cursor(shell) == 4
 
 
-def test_a_tracker_that_does_not_answer_is_failing() -> None:
+@pytest.mark.parametrize(
+    ("state", "answer", "first", "second"),
+    [
+        (
+            "stoppedUP",
+            "Unregistered torrent",
+            "Stopped.",
+            "No tracker registers it any more.",
+        ),
+        ("downloading", "timed out", "Downloading", "Its announces fail."),
+    ],
+)
+def test_what_the_trackers_say_comes_after_what_the_torrent_does(
+    state: str, answer: str, first: str, second: str
+) -> None:
+    client = _client()
+    client.torrents[0]["state"] = state
+    client.trackers_by_hash[f"{1:040x}"] = [
+        {"url": "https://dead.example/announce", "status": 4, "msg": answer}
+    ]
+
+    shell = _space(client)
+
+    assert _cursor(shell) == 1
+    said = screen(shell, 160, 45)
+    assert 0 < said.index(first) < said.index(second)
+
+
+def test_a_seed_whose_every_tracker_fails_is_failing() -> None:
     client = _client()
     client.torrents[2]["size"] = -1
     client.trackers_by_hash[f"{1:040x}"] = [
@@ -719,7 +730,7 @@ def test_a_tracker_that_does_not_answer_is_failing() -> None:
 
     shell = _space(client)
 
-    assert "Its trackers do not answer." in screen(shell)
+    assert "Its announces fail." in screen(shell)
     # At least: the one with missing files does not say its size.
     # Wide enough for the legend to keep its sizes.
     assert "× Failing ≥ 600.0 GiB" in screen(shell, 160, 45)

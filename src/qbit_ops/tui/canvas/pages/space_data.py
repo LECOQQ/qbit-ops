@@ -13,9 +13,8 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import replace
 from datetime import datetime
 from enum import Enum, IntEnum
-from functools import partial
 from os.path import commonprefix
-from typing import NamedTuple
+from typing import NamedTuple, assert_never
 
 from qbit_core.features.hardlinks import HardlinkScan
 from qbit_core.features.link_filter import is_not_hardlinked
@@ -31,7 +30,7 @@ from qbit_core.features.space import (
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.selection import format_category_label
-from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_core.shared.torrent_states import TorrentSnapshot, TorrentVerdict
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural
 from qbit_ops.tui.canvas.frame import (
@@ -50,9 +49,11 @@ from qbit_ops.tui.canvas.pages.space_links import (
 from qbit_ops.tui.canvas.pages.torrents_data import (
     Mood,
     condition,
+    judged,
     seeds_of,
     since,
 )
+from qbit_ops.tui.state import TuiState
 
 UNKNOWN = "unknown"
 #: A figure still being read.
@@ -68,10 +69,14 @@ _PLAIN_WORD = 14
 _REST = "\0"
 #: The tag of what is not to be deleted, in any case.
 _KEEP = "keep"
+#: What is said of these comes from the trackers already.
+_OF_ITS_TRACKERS = (
+    TorrentVerdict.UNREGISTERED,
+    TorrentVerdict.TRACKERS_FAILING,
+)
 #: Days without activity: from these a torrent is quiet, and from these the
 #: frame says for how long.
 _QUIET_DAYS, _UNASKED_DAYS = 90, 30
-_SEEDING = ("uploading", "stalledUP", "forcedUP")
 
 
 # -- what a torrent is doing --------------------------------------------------
@@ -100,25 +105,31 @@ LEGEND: Mapping[Kind, tuple[str, str]] = {
 UNREAD = ("?", "On disk unknown")
 
 
-def kind_of(
-    torrent: TorrentSnapshot,
-    silent: frozenset[str],
-    unregistered: frozenset[str],
-    name: str | None = None,
-) -> Kind:
-    """`name` is what `silent` and `unregistered` call the torrent, when not
-    by its hash."""
-    # The errors of `condition`, without the sentence it words for each.
-    state, name = torrent.state, name or torrent.hash
-    if name in silent or state == "missingFiles" or torrent.has_error:
-        return Kind.FAILING
-    if name in unregistered or state == "stalledDL":
-        return Kind.LOST
-    if torrent.is_paused:
-        return Kind.STOPPED
-    if torrent.download_rate or state in ("downloading", "forcedDL"):
-        return Kind.RECEIVING
-    return Kind.SENDING if torrent.upload_rate else Kind.QUIET
+def kind_of(verdict: TorrentVerdict) -> Kind:
+    match verdict:
+        case TorrentVerdict.ERROR | TorrentVerdict.TRACKERS_FAILING:
+            return Kind.FAILING
+        case (
+            TorrentVerdict.UNREGISTERED
+            | TorrentVerdict.STALLED
+            | TorrentVerdict.UNKNOWN
+        ):
+            return Kind.LOST
+        case TorrentVerdict.SEEDING:
+            return Kind.SENDING
+        case TorrentVerdict.DOWNLOADING:
+            return Kind.RECEIVING
+        case TorrentVerdict.STOPPED:
+            return Kind.STOPPED
+        case (
+            TorrentVerdict.IDLE
+            | TorrentVerdict.QUEUED
+            | TorrentVerdict.CHECKING
+            | TorrentVerdict.FETCHING_METADATA
+        ):
+            return Kind.QUIET
+        case _:
+            assert_never(verdict)
 
 
 # -- folders -------------------------------------------------------------------
@@ -228,15 +239,6 @@ def folders_of(usage: SpaceUsage) -> list[Folder]:
 # -- every instance together ---------------------------------------------------
 
 
-class Listed(NamedTuple):
-    """What one instance lists, and what its trackers say of it."""
-
-    instance: str
-    torrents: Sequence[TorrentSnapshot]
-    silent: frozenset[str]
-    unregistered: frozenset[str]
-
-
 def _renamed(torrent: SpaceTorrent, name: str) -> SpaceTorrent:
     """`torrent` under `name`. `dataclasses.replace` builds it field by
     field, too slow for 10,000 torrents at a reading; the type has no slot
@@ -302,21 +304,6 @@ def space_together(
         None, whole.size, whole.on_disk, whole.on_disk_unknown, folders
     )
     return whole, folders_of(replace(whole, disks=(one,)))
-
-
-def library_together(usage: SpaceUsage, listed: Sequence[Listed]) -> Library:
-    """`library_of` the space of `space_together`, each torrent under the
-    name it has there. What an instance listed is not copied."""
-    torrents: dict[str, TorrentSnapshot] = {}
-    silent: set[str] = set()
-    unregistered: set[str] = set()
-    for one in listed:
-        named = partial(together.key, one.instance)
-        torrents.update({named(t.hash): t for t in one.torrents})
-        silent.update(map(named, one.silent))
-        unregistered.update(map(named, one.unregistered))
-    found = library_of(usage, (), frozenset(silent), frozenset(unregistered))
-    return found._replace(torrents=torrents)
 
 
 def reports_together(
@@ -752,16 +739,20 @@ class Library(NamedTuple):
     paths: Mapping[str, str | None]
     #: The whole of it, `None` unless every torrent says its size.
     size: int | None
-    silent: frozenset[str]
-    unregistered: frozenset[str]
+    #: The instances which hold them, by name.
+    states: Mapping[str, TuiState]
+
+    def judged(self, name: str) -> TorrentVerdict:
+        return judged(self.torrents[name], self.state_of(name).trackers.current)
+
+    def state_of(self, name: str) -> TuiState:
+        return self.states[together.split(name)[0]]
 
 
 def library_of(
-    usage: SpaceUsage,
-    torrents: Iterable[TorrentSnapshot],
-    silent: frozenset[str],
-    unregistered: frozenset[str],
+    usage: SpaceUsage, members: Sequence[together.Member]
 ) -> Library:
+    """Each torrent under the name it has in `usage`."""
     listed: dict[str, SpaceTorrent] = {}
     paths: dict[str, str | None] = {}
     for disk in usage.disks:
@@ -770,13 +761,16 @@ def library_of(
                 listed[torrent.hash] = torrent
                 paths[torrent.hash] = disk.path
     return Library(
-        {torrent.hash: torrent for torrent in torrents},
+        {
+            together.key(each.name, torrent.hash): torrent
+            for each in members
+            for torrent in each.controller.library
+        },
         listed,
         paths,
         # A total short of some size is a minimum: no share is drawn from it.
         None if any(t.size is None for t in listed.values()) else usage.size,
-        silent,
-        unregistered,
+        {each.name: each.state for each in members},
     )
 
 
@@ -820,24 +814,28 @@ def lit_by(
 def _why(
     name: str, torrent: TorrentSnapshot, library: Library, now: datetime
 ) -> tuple[Mood, str]:
-    if name in library.silent:
-        return Mood.ERROR, "Its trackers do not answer."
-    if name in library.unregistered:
-        return Mood.WARNING, "No tracker registers it any more."
-    said = condition(torrent)
+    state, verdict = library.state_of(name), library.judged(name)
+    trackers, stats = state.trackers.current, state.instance_stats
+    mood, _, said = condition(
+        torrent, trackers, stats and stats.connection_status
+    )
     days = _days_unasked(torrent, now)
-    if said.mood is Mood.QUIET and torrent.state in _SEEDING:
+    if verdict is TorrentVerdict.IDLE:
         if days is not None and days >= _UNASKED_DAYS:
-            said_of_days = f"nobody has asked for it for {counted(days)} days."
-            return said.mood, f"Seeding, and {said_of_days}"
-    return said.mood, said.why
+            said = "Seeding, and nobody has asked for it for"
+            said += f" {counted(days)} days."
+    elif trackers is None or verdict in _OF_ITS_TRACKERS:
+        pass
+    # Said second of any other state: it helps choose what to delete.
+    elif torrent.hash in trackers.unregistered:
+        said += " No tracker registers it any more."
+    elif torrent.hash in trackers.failing:
+        said += " Its announces fail."
+    return mood, said
 
 
 def _several(names: Sequence[str], library: Library) -> tuple[Mood, str]:
-    kinds = Counter(
-        kind_of(library.torrents[n], library.silent, library.unregistered, n)
-        for n in names
-    )
+    kinds = Counter(kind_of(library.judged(name)) for name in names)
     if kinds[Kind.FAILING]:
         return Mood.ERROR, f"{counted(kinds[Kind.FAILING])} of them failing."
     if kinds[Kind.LOST]:

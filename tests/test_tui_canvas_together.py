@@ -2159,8 +2159,8 @@ def test_a_dead_tracker_on_one_instance_marks_only_its_torrent() -> None:
     _point(both, "attic", 1)
     attic = screen(both.shell)
 
-    assert "Its trackers do not answer." not in home
-    assert "Its trackers do not answer." in attic
+    assert "Its announces fail." not in home
+    assert "Its announces fail." in attic
     assert "× Failing 300.0 GiB" in screen(both.shell, 160, 45)
 
 
@@ -2308,8 +2308,8 @@ def test_an_unregistered_torrent_is_marked_on_the_instance_it_is_on(
 
     said = both.press("3")
 
-    marks = [line for line in said.split("\n") if "! Unregistered" in line]
-    assert len(marks) == 1 and re.search(r"! Unregistered +1 ", marks[0])
+    marks = [line for line in said.split("\n") if "! Lost" in line]
+    assert len(marks) == 1 and re.search(r"! Lost or stalled +1 ", marks[0])
 
 
 def _on_alpha(

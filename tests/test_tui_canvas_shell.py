@@ -563,8 +563,19 @@ def _needs(shell: Shell) -> list[tuple[str, str]]:
             {},
             [("2 trackers failing", "their announces fail")],
         ),
-        # One torrent left unread: it may have had a reply.
-        ((_FAILING, _FAILING), {"tracker_error_hashes": {f"{1:040x}"}}, []),
+        # One torrent left unread: it may have had a reply, and nothing is
+        # said of the tracker.
+        (
+            (_FAILING, _FAILING),
+            {"tracker_error_hashes": {f"{1:040x}"}},
+            [("1 seed failing", "its announces fail")],
+        ),
+        # The tracker answers for another torrent.
+        (
+            (_FAILING, _FAILING, _WORKING),
+            {},
+            [("2 seeds failing", "their announces fail")],
+        ),
         (
             (_REFUSED, _WORKING),
             {},
@@ -627,6 +638,23 @@ def test_needs_you_says_what_removing_the_unregistered_would_free() -> None:
     assert [call for call in client.calls[listed:] if "files" in call[0]] == []
 
 
+@pytest.mark.parametrize(
+    ("state", "needs"),
+    [
+        ("stoppedUP", []),
+        ("error", ["1 torrent failed"]),
+        ("stalledDL", ["1 unregistered"]),
+        ("newInTheNextVersion", ["1 torrent unknown"]),
+    ],
+)
+def test_a_torrent_is_counted_once_by_what_matters_most(
+    state: str, needs: list[str]
+) -> None:
+    shell = _asked_about_trackers(_REFUSED, _WORKING, states=(state, "moving"))
+
+    assert [title for title, _ in _needs(shell)] == needs
+
+
 def test_a_torrent_removed_since_is_no_longer_unregistered() -> None:
     shell = _asked_about_trackers(_REFUSED, _WORKING)
     client = shell.stage.controller._client
@@ -666,8 +694,9 @@ def _warned(*, state: str) -> Shell:
         torrent(2, state="downloading", progress=0.5, dlspeed=1_000_000),
         torrent(3, state="stalledDL"),
         torrent(4, state=state),
+        torrent(5),
     ]
-    answers = [_WORKING, _WORKING, _SILENT, _REFUSED]
+    answers = [_WORKING, _WORKING, _SILENT, _WORKING, _REFUSED]
     trackers = {
         item["hash"]: [
             {"url": "https://tracker.example/announce", "msg": "", **answer}
@@ -751,6 +780,8 @@ def test_nobody_seeds_is_said_only_when_it_is_known(
             torrent(
                 k,
                 state="stalledDL",
+                availability=0.7,
+                num_leechs=2,
                 num_seeds=count,
                 num_complete=-1 if count is None else count,
             )
