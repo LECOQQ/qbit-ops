@@ -374,6 +374,33 @@ def test_a_day_with_nothing_read_is_not_in_the_file() -> None:
     assert history.days[date(2026, 3, 12)].sent == 20
 
 
+@pytest.mark.parametrize("every", [15, 60])
+def test_one_reading_at_a_time_all_day_leaves_nothing_without_a_day(
+    every: int,
+) -> None:
+    path = history_path(HOST)
+    # Seven minutes past, as a run that starts late, over three nights.
+    start = NOON + timedelta(minutes=7)
+    for run in range(72 * 60 // every):
+        minutes = run * every
+        recorder = _recorder()
+        recorder.observe(
+            _read(
+                start + timedelta(minutes=minutes),
+                _torrent(uploaded=10 * minutes),
+            )
+        )
+        recorder.close()
+
+    history = load_history(path)
+    report = report_history(history, until=date(2026, 3, 13), zone=PARIS)
+
+    assert history.away == {}
+    assert not any(day.partial for day in report.days)
+    assert report.sent == 10 * (72 * 60 - every)
+    assert abs(history.days[date(2026, 3, 11)].sent - 10 * 24 * 60) <= 600
+
+
 def test_off_writes_nothing_and_leaves_what_was_there() -> None:
     path = history_path(HOST)
     _minutes(_recorder(keep="off"), NOON, 3)

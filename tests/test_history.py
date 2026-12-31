@@ -364,15 +364,32 @@ def test_snapshots_already_built_give_the_same_reading() -> None:
     )
 
 
-def test_two_readings_either_side_of_midnight_count_on_the_later_day() -> None:
-    before = datetime(2026, 3, 10, 23, 59, tzinfo=PARIS)
+@pytest.mark.parametrize(
+    ("minutes_before", "minutes_after", "day"),
+    [
+        (1, 1, 11),
+        (7, 8, 11),
+        (8, 7, 10),
+        (15, 0, 10),
+        (60, 0, 10),
+        (5, 55, 11),
+        (60, 6, None),
+    ],
+)
+def test_a_short_gap_across_midnight_counts_on_the_day_that_holds_most_of_it(
+    minutes_before: int, minutes_after: int, day: int | None
+) -> None:
+    midnight = datetime(2026, 3, 11, tzinfo=PARIS)
 
     _, second = _run(
-        _read(before, _torrent()),
-        _read(before + timedelta(minutes=2), _torrent(uploaded=9)),
+        _read(midnight - timedelta(minutes=minutes_before), _torrent()),
+        _read(
+            midnight + timedelta(minutes=minutes_after), _torrent(uploaded=9)
+        ),
     )
 
-    assert second.day == date(2026, 3, 11)
+    assert second.day == (None if day is None else date(2026, 3, day))
+    assert _amounts(second) == [(9, 0)]
 
 
 def test_what_was_sent_while_nothing_was_read_belongs_to_no_day() -> None:

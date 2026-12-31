@@ -4,9 +4,10 @@ Pure: nothing here reads qBittorrent, a clock or a file. qBittorrent's
 `uploaded` and `downloaded` counters are cumulative per torrent, so an
 amount is the difference between two readings, never below zero.
 
-Which day an amount belongs to: the local day of the later reading when
-both readings are on that day, or at most `MIDNIGHT_SLACK_SECONDS` apart.
-Otherwise it happened while nothing was read and belongs to no day.
+Which day an amount belongs to: the local day of both readings, or, for two
+readings a little apart on either side of midnight, the day that holds most
+of the time between them. Otherwise it happened while nothing was read and
+belongs to no day.
 """
 
 from __future__ import annotations
@@ -65,6 +66,9 @@ __all__ = [
 ]
 
 MIDNIGHT_SLACK_SECONDS = 300
+#: Two readings on either side of midnight share a day up to this far apart:
+#: an hour, the longest schedule offered, and what a late run adds.
+_SAME_DAY_SECONDS = 3900
 
 
 @dataclass(frozen=True)
@@ -881,17 +885,28 @@ def advance(
     )
     if counted_at is None:
         return Step(state=after, events=tuple(events))
-    since = local_day(counted_at, zone)
-    until = local_day(at, zone)
     return Step(
         state=after,
         measured=True,
-        day=until if since == until or _close(counted_at, at) else None,
-        since=since,
-        until=until,
+        day=_day_between(counted_at, at, zone),
+        since=local_day(counted_at, zone),
+        until=local_day(at, zone),
         transfers=tuple(transfers),
         events=tuple(events),
     )
+
+
+def _day_between(earlier: int, later: int, zone: tzinfo | None) -> date | None:
+    """The day an amount measured between two readings belongs to, `None`
+    when they are on two days and too far apart to tell."""
+    since, until = local_day(earlier, zone), local_day(later, zone)
+    if since == until:
+        return until
+    if later - earlier > _SAME_DAY_SECONDS:
+        return None
+    start = datetime(until.year, until.month, until.day, tzinfo=zone)
+    midnight = start.timestamp()
+    return since if midnight - earlier > later - midnight else until
 
 
 def _with_known_trackers(
