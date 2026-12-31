@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 from qbit_core.features.history import HistoryEvent, RecordedHistory
 from qbit_core.features.peers import PeerGroup
+from qbit_core.features.stats import aggregate_library_stats
 from qbit_ops import history_store
 from qbit_ops.cli.app import app
 from qbit_ops.history_store import Visit, history_path, load_history
@@ -22,6 +23,7 @@ from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import width_of
 from qbit_ops.tui.canvas.pages.overview_data import client_rows, short_paths
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.windows import statistics
 from qbit_ops.tui.canvas.windows.instances import InstancesWindow
 from qbit_ops.tui.canvas.windows.settings import SettingsWindow
 from qbit_ops.tui.data import Reading
@@ -33,7 +35,9 @@ from qbit_ops.tui_preferences import (
 )
 from tests.canvas_library import (
     HOST,
+    figures,
     library_client,
+    moved,
     read_again,
     screen,
     shell_on,
@@ -1234,9 +1238,10 @@ def _statistics(client: Any) -> str:
 
 
 def _said(shown: str, label: str) -> str:
-    """What stands after `label` on its line."""
+    """What stands after `label` on its line, up to the next column."""
     line = next(line for line in shown.split("\n") if label in line)
-    return line.split(label)[1].split("│")[0].strip()
+    said = line.split(label)[1].split("│")[0].strip()
+    return re.split(r" {3,}", said)[0]
 
 
 def test_statistics_tells_how_the_instance_is_set_up() -> None:
@@ -1282,13 +1287,92 @@ def test_statistics_always_says_what_was_wasted(
 
     shown = _statistics(library_client(torrents=torrents))
 
-    assert _said(shown, "Wasted") == said
+    assert moved(shown, "Torrents You Have")[3] == said
 
 
 def test_statistics_shows_no_load_that_is_not_reported() -> None:
     shown = _statistics(library_client())
 
-    assert "Load" not in shown and "Latency" not in shown
+    assert "Announces" not in shown and "Latency" not in shown
+
+
+#: The sizes the window is laid out for: narrow, short, low, then whole.
+_SIZES = [(80, 24), (80, 40), (120, 30), (120, 34), (120, 37), (200, 60)]
+
+
+def _full_statistics(size: tuple[int, int], **fields: Any) -> str:
+    """Every group filled, with figures as wide as they get."""
+    gib = 2**30
+    held = [
+        torrent(
+            number,
+            category=f"category-{number}",
+            tags=f"tag-{number}, kept",
+            size=1000 * gib,
+            uploaded=999 * gib,
+            downloaded=1000 * gib,
+            total_wasted=123 * gib,
+            seeding_time=86400 * 1234,
+        )
+        for number in range(1, 9)
+    ]
+    settings = {
+        "torrents": held,
+        "all_time_uploaded": 1001 * gib,
+        "all_time_downloaded": 1002 * gib,
+        **fields,
+    }
+    client = library_client(**settings)
+    client.preferences.update(_QUEUE | {"max_active_downloads": -1})
+    client.engine_load = {
+        "queued_tracker_announces": 1234,
+        "request_latency": 4200,
+    }
+    return _sized(shell_on(client), *size)
+
+
+@pytest.mark.parametrize("size", _SIZES)
+def test_statistics_keeps_the_library_at_every_size(
+    size: tuple[int, int],
+) -> None:
+    shown = _full_statistics(size)
+
+    assert figures(shown) == {
+        "Torrents": "8",
+        "Size": "7.8 TiB",
+        "Average": "1000.0 GiB",
+        "Largest": "1000.0 GiB",
+        "Median Seeding": "1\u00a0234 days",
+    }
+    have = moved(shown, "Torrents You Have")
+    assert have == ["7.8 TiB", "7.8 TiB", "1.00", "984.0 GiB"]
+    whole = "Deleted Ones Included"
+    ever = moved(shown, whole if size[0] > 100 else "With Deleted Ones")
+    assert ever == ["1001.0 GiB", "1002.0 GiB", "3.00"]
+    # The others of each make up a line of their own.
+    assert 5 <= len(_box(shown, "Categories")) <= 6
+    assert _box(shown, "Categories")[-1].startswith(("3 others", "4 others"))
+    assert _tag_rows(shown)[-1] == ("No tag", "0")
+    lines = shown.split("\n")
+    foot = max(n for n, line in enumerate(lines) if "╰───" in line)
+    assert foot <= size[1] - 3
+
+
+@pytest.mark.parametrize("size", [each for each in _SIZES if each[1] > 30])
+def test_statistics_adds_the_instance_where_it_has_the_room(
+    size: tuple[int, int],
+) -> None:
+    shown = _full_statistics(size)
+
+    assert _said(shown, "Queueing") == "no limit down, 20 up"
+    assert _said(shown, "Tracker Announces Queued") == "1\u00a0234"
+    assert _said(shown, "Disk Read Latency") == "4.2 ms"
+    assert _said(shown, "Upload Limit") == "Unlimited"
+    assert "Done" in shown.split("╭")[-1]
+
+
+def test_a_low_window_leaves_the_instance_out() -> None:
+    assert "Queueing" not in _full_statistics((120, 30))
 
 
 def test_statistics_names_its_scope_and_spaces_its_groups() -> None:
@@ -1299,21 +1383,24 @@ def test_statistics_names_its_scope_and_spaces_its_groups() -> None:
 
     title = row("Statistics")
     assert "Whole library" in lines[title + 1]
-    assert "Library" in lines[title + 3]
-    # A blank line, not the foot of the box above.
-    traffic = row("Traffic")
-    at = lines[traffic].index("Traffic")
-    assert lines[traffic - 1][at : at + 7] == " " * 7
+    # A blank line above each, not the foot of the box before it.
+    for name in ("Traffic", "Categories", "Instance"):
+        at = lines[row(name)].index(name)
+        assert lines[row(name) - 1][at : at + 7] == " " * 7
 
 
-def test_statistics_starts_category_bars_nine_cells_after_the_name() -> None:
-    lines = _statistics(library_client()).split("\n")
-    title = next(n for n, line in enumerate(lines) if "Categories" in line)
-    first = lines[title + 2]
-    name = lines[title].index("Categories") + 2
+def test_the_categories_and_the_tags_are_two_boxes_of_one_height() -> None:
+    client = _tagged("a-tag, other", "a-tag", "")
+    for one, category in zip(client.torrents, ("iso", "a", "iso"), strict=True):
+        one["category"] = category
 
-    assert first[name] != " " and first[name - 1] == " "
-    assert first[name + 9] in "━╾─" and first[name + 8] == " "
+    shown = _sized(shell_on(client), 120, 37)
+
+    title = next(line for line in shown.split("\n") if "Categories" in line)
+    categories, tags = _box(shown, "Categories"), _box(shown, "Tags")
+    assert "Tags" in title
+    assert len(categories) == len(tags) == 3 and categories[-1] == ""
+    assert len({len(_bar(row)[0]) for row in [*tags, *categories[:2]]}) == 1
 
 
 def test_statistics_sizes_each_category() -> None:
@@ -1474,11 +1561,6 @@ def test_statistics_counts_the_torrents_of_the_most_carried_tags() -> None:
         ("and 2 more", ""),
         ("No tag", "2"),
     ]
-    lines = shown.split("\n")
-    tags = next(n for n, line in enumerate(lines) if " Tags " in line)
-    traffic = next(n for n, line in enumerate(lines) if " Traffic " in line)
-    assert lines[tags].index("Tags") == lines[traffic].index("Traffic")
-    assert tags > traffic
 
 
 def test_statistics_counts_four_tags_without_others() -> None:
@@ -1506,17 +1588,49 @@ def test_the_bar_of_a_tag_is_read_on_all_the_torrents() -> None:
     assert none == "─" * len(none)
 
 
-def test_a_tag_has_the_room_its_count_leaves() -> None:
-    carried = "cross-seed, freeleech, a-very-long-tag-name"
-    torrents = [torrent(1, tags=carried, category="cross-seed")]
+def test_the_library_is_counted_once_per_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    counted: list[int] = []
+
+    def count(torrents: Sequence[Any], **fields: Any) -> Any:
+        counted.append(len(torrents))
+        return aggregate_library_stats(torrents, **fields)
+
+    monkeypatch.setattr(statistics, "aggregate_library_stats", count)
+    shell = shell_on(library_client(torrents=[torrent(1), torrent(2)]))
+    shell.press_key("i")
+    for _ in range(3):
+        wait(shell, 0.1)
+        assert figures(screen(shell))["Torrents"] == "2"
+    assert counted == [2]
+
+    shell.stage.controller.refresh()
+    wait(shell, 0.1)
+    screen(shell)
+
+    assert counted == [2, 2]
+
+
+def test_a_long_name_leaves_its_bar_where_the_others_start() -> None:
+    carried = "seed-forever, freeleech, a-very-long-tag-name"
+    torrents = [torrent(1, tags=carried, category="a-very-long-category")]
 
     shown = _sized(shell_on(library_client(torrents=torrents)), 120, 40)
 
     names = [name for name, _ in _tag_rows(shown)]
-    assert names == ["a-very-long…", "cross-seed", "freeleech", "No tag"]
+    assert names == ["a-very-long…", "freeleech", "seed-forever", "No tag"]
     bars = {_bar(line).span() for line in _box(shown, "Tags")}
     assert len(bars) == 1
-    assert _box(shown, "Categories")[0].startswith("cross-s… ")
+    assert _box(shown, "Categories")[0].startswith("a-very-long… ")
+
+
+def test_without_a_tag_the_categories_have_the_room_of_both() -> None:
+    torrents = [torrent(1, category="a-very-long-category")]
+
+    shown = _sized(shell_on(library_client(torrents=torrents)), 120, 40)
+
+    assert _box(shown, "Categories")[0].startswith("a-very-long-category ")
 
 
 def test_statistics_shows_no_tags_when_no_torrent_has_one() -> None:
@@ -1526,20 +1640,14 @@ def test_statistics_shows_no_tags_when_no_torrent_has_one() -> None:
     assert "Tags" not in shown and "No tag" not in shown
 
 
-def test_a_short_terminal_leaves_the_tags_out() -> None:
-    shown = _sized(shell_on(_tagged("linux", "")), 120, 33)
-
-    assert _box(shown, "Traffic")
-    assert "Tags" not in shown and "No tag" not in shown
-
-
 @pytest.mark.parametrize(
     ("height", "said"),
     [
-        (34, ["linux", "and 5 more", "No tag"]),
-        (35, ["linux", "iso", "and 4 more", "No tag"]),
-        (36, ["linux", "iso", "seed", "and 3 more", "No tag"]),
-        (37, ["linux", "iso", "seed", "alpha", "and 2 more", "No tag"]),
+        (24, ["linux", "iso", "seed", "and 3 more", "No tag"]),
+        (25, ["linux", "iso", "seed", "alpha", "and 2 more", "No tag"]),
+        (31, ["linux", "iso", "seed", "and 3 more", "No tag"]),
+        (34, ["linux", "iso", "seed", "and 3 more", "No tag"]),
+        (35, ["linux", "iso", "seed", "alpha", "and 2 more", "No tag"]),
     ],
 )
 def test_statistics_shows_the_tags_which_fit_and_counts_the_others(
@@ -1552,65 +1660,6 @@ def test_statistics_shows_the_tags_which_fit_and_counts_the_others(
     # The window ends above the two lines of the footer.
     foot = max(n for n, line in enumerate(lines) if "╰───" in line)
     assert foot <= height - 3
-    assert "Done" in "\n".join(lines[:foot])
-
-
-#: Under the title of which group of its column the load is.
-_UNDER_THE_INSTANCE = "Instance Settings"
-_UNDER_THE_LIBRARY = "Traffic"
-_NO_TAG = ("",) * 8
-_ONE_TAG = ("linux",) + ("",) * 7
-
-
-@pytest.mark.parametrize(
-    ("height", "tags", "categories", "under"),
-    [
-        (34, _NO_TAG, 4, _UNDER_THE_LIBRARY),
-        (38, _NO_TAG, 4, _UNDER_THE_LIBRARY),
-        (39, _NO_TAG, 4, _UNDER_THE_INSTANCE),
-        (39, _NO_TAG, 5, _UNDER_THE_LIBRARY),
-        (40, _NO_TAG, 5, _UNDER_THE_INSTANCE),
-        (34, _SIX_TAGS, 4, None),
-        (36, _SIX_TAGS, 4, None),
-        (38, _SIX_TAGS, 4, None),
-        (39, _SIX_TAGS, 4, _UNDER_THE_INSTANCE),
-        (44, _SIX_TAGS, 4, _UNDER_THE_INSTANCE),
-        (39, _ONE_TAG, 5, _UNDER_THE_LIBRARY),
-    ],
-)
-def test_the_load_joins_the_instance_where_there_is_room(
-    height: int, tags: tuple[str, ...], categories: int, under: str | None
-) -> None:
-    torrents = [
-        torrent(number, tags=each, category=f"c{number % categories}")
-        for number, each in enumerate(tags, start=1)
-    ]
-    client = library_client(torrents=torrents)
-    client.engine_load = {
-        "queued_tracker_announces": 7,
-        "request_latency": 4200,
-    }
-
-    shown = _sized(shell_on(client), 120, height)
-
-    assert bool(_box(shown, "Tags")) is any(tags)
-    assert bool(_box(shown, "Load")) is (under is not None)
-    if under is None:
-        return
-    lines = shown.split("\n")
-
-    def at(title: str) -> tuple[int, int]:
-        """The column and the line of a title."""
-        return next(
-            (line.index(f" {title} "), number)
-            for number, line in enumerate(lines)
-            if f" {title} " in line
-        )
-
-    assert at("Load")[0] == at(under)[0]
-    assert at("Load")[1] > at(under)[1]
-    if under == _UNDER_THE_LIBRARY and any(tags):
-        assert at("Load")[1] > at("Tags")[1]
 
 
 def test_a_hostile_tag_is_spelled_out() -> None:

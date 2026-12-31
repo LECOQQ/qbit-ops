@@ -14,6 +14,7 @@ from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from tests.canvas_app import SIZE, app_on, settled, until
 from tests.canvas_library import (
     HOST,
+    figures,
     library_client,
     screen,
     shell_on,
@@ -162,7 +163,7 @@ def test_the_size_of_an_unfinished_torrent_is_not_said_to_be_on_disk() -> None:
     wait(shell, 1)
 
     drawn = screen(shell, 130, 44)
-    assert re.search(r"Size\s+4\.0 GiB", drawn)
+    assert figures(drawn)["Size"] == "4.0 GiB"
     assert "on disk" not in drawn.lower()
 
 

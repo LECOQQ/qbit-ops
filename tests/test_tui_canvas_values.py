@@ -16,6 +16,7 @@ from qbit_ops.tui.canvas.shell import Shell
 from tests.canvas_app import SIZE, app_on, screen_of, settled, until
 from tests.canvas_library import (
     library_client,
+    moved,
     screen,
     shell_on,
     torrent,
@@ -109,10 +110,8 @@ def test_an_instance_alone_shows_its_totals_since_the_start() -> None:
 
     _press(shell, "i")
 
-    said = screen(shell)
-    assert re.search(r"Uploaded +2\.0 GiB", said)
-    assert re.search(r"Downloaded +1\.0 GiB", said)
-    assert re.search(r"Ratio +1\.75", said)
+    said = moved(screen(shell), "Deleted Ones Included")
+    assert said == ["2.0 GiB", "1.0 GiB", "1.75"]
 
 
 async def test_an_instance_alone_shows_its_peers_and_nodes() -> None:
