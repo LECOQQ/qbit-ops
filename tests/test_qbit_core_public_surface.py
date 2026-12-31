@@ -60,7 +60,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         redact_backup_diff write_export_file
     """,
     "qbit_core.features.connection_setup": """
-        ConnectionAttempt DEFAULT_HOST DEFAULT_USERNAME ENV_FILE_MODE
+        ConnectionAttempt DEFAULT_HOST DEFAULT_USERNAME
         EnvFileExistsError MaskingKind MaskingSource build_connection_config
         detect_masking_sources read_env_file_to_replace render_env_file
         render_env_line try_connection write_connection_env_file
@@ -124,7 +124,6 @@ _FROZEN_SURFACE: dict[str, str] = {
     "qbit_core.features.status": """
         Health InstanceStats ServerStateCache StatusSnapshot TransferRates
         build_status_snapshot_from_data build_unavailable_snapshot
-        collect_instance_stats collect_instance_stats_delta
         collect_status_snapshot redact_host shown_host snapshot_to_csv_rows
         snapshot_to_json_dict status_exit_code watch_status
         LIBRARY_REREAD_SECONDS LibraryCache collect_library_delta
