@@ -128,6 +128,14 @@ _KEY_CASES: dict[str, tuple[dict[str, str], int, set[str]]] = {
         1,
         {_A, _B},
     ),
+    "a key cut by dashes": (
+        {
+            _A: "https://tracker.example/0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d",
+            _B: "https://tracker.example/0a1b2c3d-4e5f-6a7b-8c9d-ffffffffffff",
+        },
+        1,
+        {_A, _B},
+    ),
     "a key in a parameter": ({_A: _QUERY, _B: _QUERY}, 1, {_A, _B}),
     "two forms": (
         {_A: _PATH, _B: f"http://tracker.example/announce/{_KEY}"},

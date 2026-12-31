@@ -20,6 +20,8 @@ from urllib.parse import parse_qsl, urlsplit
 
 from qbit_core.features.category_moves import category_destinations
 from qbit_core.features.trackers import (
+    HOST_KEY_LENGTH,
+    is_key_shaped,
     safe_server_text,
     sanitize_tracker_text,
 )
@@ -653,8 +655,6 @@ _BTIH_BASE32 = re.compile(r"[A-Za-z2-7]{32}")
 # A SHA-256 multihash: code 0x12, length 0x20, then the digest.
 _BTMH = re.compile(r"1220([0-9a-fA-F]{64})")
 _PERCENT_ESCAPE = re.compile(r"%[0-9a-fA-F]{2}")
-# A host label this long that mixes in digits reads as a key, not a name.
-_KEY_LABEL_LENGTH = 16
 _URL_SCHEMES = ("http", "https")
 
 
@@ -800,12 +800,7 @@ def _shown_host(host: str) -> str:
     if not all(char.isalnum() or char in "._-" for char in host):
         raise _BadSource("has a malformed host")
     return ".".join(
-        (
-            "***"
-            if len(label) >= _KEY_LABEL_LENGTH
-            and any(char.isdigit() for char in label)
-            else label
-        )
+        "***" if is_key_shaped(label, HOST_KEY_LENGTH) else label
         for label in host.split(".")
     )
 

@@ -35,8 +35,9 @@ it. Write `magnet:?`, `urn:btih:` and `urn:btmh:` in lower case.
 - The result says `added`, `sent` (a URL not yet downloaded), `pending` or
   `failed`.
 - The preview shows a magnet by its name and hash, and a URL by its host.
-  A subdomain is masked only from 16 characters with a digit in it: **a
-  shorter key, or an all-letter one, shows.** What you type stays in your shell
+  A subdomain is masked from 12 characters that mix letters and digits, or from
+  24 of one kind: **a shorter key shows.** So do words and short numbers joined
+  by `-`, such as `torrent-archive-2024`. What you type stays in your shell
   history.
 
 ## 📥 Import `.torrent` files
