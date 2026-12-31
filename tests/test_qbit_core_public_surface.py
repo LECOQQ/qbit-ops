@@ -261,8 +261,9 @@ _FROZEN_SURFACE: dict[str, str] = {
         parse_torrent_sort_field sort_torrent_snapshots
     """,
     "qbit_core.shared.torrent_states": """
-        TorrentSnapshot build_torrent_snapshot classify_torrent_state
-        describe_torrent_state_label is_stopped_state
+        TorrentSnapshot TorrentVerdict build_torrent_snapshot
+        classify_torrent_state describe_torrent_state_label is_stopped_state
+        judge_torrent lacks_a_seed
     """,
 }
 

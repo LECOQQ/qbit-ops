@@ -17,11 +17,6 @@ from qbit_core.features.explain import (
     explanation_report_to_dict,
     finding_to_dict,
 )
-from qbit_core.features.status import (
-    Health,
-    collect_status_snapshot,
-    status_exit_code,
-)
 from qbit_core.features.torrents import get_safe_tracker_details
 from qbit_core.shared.selection import AmbiguousTorrentHashError
 from qbit_ops.command_lines import cli_command
@@ -51,167 +46,38 @@ def test_explanation_exit_code_mapping() -> None:
 # --- Torrent explanation: state rules -----------------------------------------
 
 
-def test_stalled_upload_explanation() -> None:
-    """A `stalledUP` torrent that did receive data from the network (a
-    genuine, actionable stall) keeps `WARNING`."""
-    client = FakeQbitClient(
-        torrents=[
-            make_torrent(
-                hash=HASH_A,
-                name="T1",
-                state="stalledUP",
-                progress=1.0,
-                upspeed=0,
-                downloaded=500_000_000,
-            )
-        ],
-        trackers_by_hash={
-            HASH_A: [{"url": "https://tracker.example/announce", "status": 2}]
-        },
-    )
-
-    report = explain_torrent(client, HASH_A)
-
-    assert report is not None
-    assert len(report.findings) == 1
-    finding = report.findings[0]
-    assert finding.code == "TORRENT_STALLED_UP"
-    assert finding.severity is ExplanationSeverity.WARNING
-    assert report.overall_severity is ExplanationSeverity.WARNING
-    assert explanation_exit_code(report.overall_severity) == 1
-    assert "reannounce" in " ".join(_commands(finding))
-    assert not any(
-        evidence.code == "downloaded" for evidence in finding.evidence
-    )
-    assert not any(
-        "network" in limitation.lower() or "failure" in limitation.lower()
-        for limitation in finding.limitations
-    )
-
-
-def test_stalled_upload_without_network_load_is_info() -> None:
-    """`downloaded == 0` and `progress == 1` on a `stalledUP` torrent is
-    an arithmetic contradiction: it was completed from local data, needs
-    no action, and must be reported as `INFO`, not `WARNING`."""
-    client = FakeQbitClient(
-        torrents=[
-            make_torrent(
-                hash=HASH_A,
-                name="T1",
-                state="stalledUP",
-                progress=1.0,
-                upspeed=0,
-                downloaded=0,
-            )
-        ],
-        trackers_by_hash={
-            HASH_A: [{"url": "https://tracker.example/announce", "status": 2}]
-        },
-    )
-
-    report = explain_torrent(client, HASH_A)
-
-    assert report is not None
-    finding = report.findings[0]
-    assert finding.code == "TORRENT_STALLED_UP"
-    assert finding.severity is ExplanationSeverity.INFO
-    assert report.overall_severity is ExplanationSeverity.INFO
-    assert explanation_exit_code(report.overall_severity) == 0
-    downloaded_evidence = [
-        item for item in finding.evidence if item.code == "downloaded"
-    ]
-    assert len(downloaded_evidence) == 1
-    assert downloaded_evidence[0].value == 0
-    assert any(item.code == "tracker_health" for item in finding.evidence)
-    assert "network" in finding.explanation.lower()
-    assert any(
-        "reset" in limitation.lower() for limitation in finding.limitations
-    )
-
-
-def test_stalled_upload_with_downloaded_bytes_stays_a_warning() -> None:
-    """AC2: same torrent, `downloaded > 0` -- unchanged `WARNING`, no
-    `downloaded` evidence, no reset limitation."""
-    client = FakeQbitClient(
-        torrents=[
-            make_torrent(
-                hash=HASH_A,
-                name="T1",
-                state="stalledUP",
-                progress=1.0,
-                upspeed=0,
-                downloaded=1,
-            )
-        ],
-        trackers_by_hash={
-            HASH_A: [{"url": "https://tracker.example/announce", "status": 2}]
-        },
-    )
-
-    report = explain_torrent(client, HASH_A)
-
-    assert report is not None
-    finding = report.findings[0]
-    assert finding.code == "TORRENT_STALLED_UP"
-    assert finding.severity is ExplanationSeverity.WARNING
-    assert not any(item.code == "downloaded" for item in finding.evidence)
-    assert not any(
-        "reset" in limitation.lower() for limitation in finding.limitations
-    )
-
-
-@pytest.mark.parametrize("raw", [{}, {"downloaded": None}, {"downloaded": -1}])
-def test_an_unknown_downloaded_count_is_not_read_as_zero(
-    raw: dict[str, int | None],
+@pytest.mark.parametrize(
+    ("state", "downloaded"),
+    [
+        ("stalledUP", 0),
+        ("stalledUP", 500_000_000),
+        # A forced seed never reads as stalled.
+        ("forcedUP", 500_000_000),
+    ],
+)
+def test_a_seed_nobody_asks_for_is_no_problem(
+    state: str, downloaded: int
 ) -> None:
     client = FakeQbitClient(
         torrents=[
             make_torrent(
-                hash=HASH_A,
-                name="T1",
-                state="stalledUP",
-                progress=1.0,
-                upspeed=0,
-                **raw,
+                hash=HASH_A, name="T1", state=state, downloaded=downloaded
             )
         ],
-        trackers_by_hash={HASH_A: []},
-    )
-
-    report = explain_torrent(client, HASH_A)
-    status = collect_status_snapshot(client)
-
-    assert report is not None
-    finding = report.findings[0]
-    assert finding.severity is ExplanationSeverity.WARNING
-    assert not any(item.code == "downloaded" for item in finding.evidence)
-    # The library-wide verdict agrees with the per-torrent one.
-    assert [alert.code for alert in status.alerts] == ["torrents_stalled"]
-
-
-def test_stopped_up_with_the_same_arithmetic_is_unaffected() -> None:
-    """AC7: `stoppedUP` satisfying the same arithmetic is out of scope --
-    it keeps `TORRENT_STOPPED`, untouched by the `stalledUP` rule."""
-    client = FakeQbitClient(
-        torrents=[
-            make_torrent(
-                hash=HASH_A,
-                name="T1",
-                state="stoppedUP",
-                progress=1.0,
-                downloaded=0,
-            )
-        ],
-        trackers_by_hash={HASH_A: []},
+        trackers_by_hash={
+            HASH_A: [{"url": "https://tracker.example/announce", "status": 2}]
+        },
     )
 
     report = explain_torrent(client, HASH_A)
 
     assert report is not None
-    finding = report.findings[0]
-    assert finding.code == "TORRENT_STOPPED"
+    (finding,) = report.findings
+    assert finding.code == "TORRENT_STALLED_UP"
     assert finding.severity is ExplanationSeverity.INFO
-    assert not any(item.code == "downloaded" for item in finding.evidence)
+    assert explanation_exit_code(report.overall_severity) == 0
+    assert "nobody is asking for it" in finding.explanation
+    assert not finding.limitations
 
 
 def test_stalled_download_with_healthy_trackers() -> None:
@@ -332,7 +198,9 @@ def test_checking_state_explanation() -> None:
 
 def test_healthy_seeding_explanation() -> None:
     client = FakeQbitClient(
-        torrents=[make_torrent(hash=HASH_A, name="T1", state="uploading")],
+        torrents=[
+            make_torrent(hash=HASH_A, name="T1", state="uploading", upspeed=9)
+        ],
         trackers_by_hash={
             HASH_A: [{"url": "https://tracker.example/announce", "status": 2}]
         },
@@ -591,7 +459,9 @@ def test_explain_torrent_output_unchanged_after_extraction() -> None:
     `explain_torrent`'s own output for an existing, already-covered
     scenario (healthy seeding, no trackers)."""
     client = FakeQbitClient(
-        torrents=[make_torrent(hash=HASH_A, name="T1", state="uploading")],
+        torrents=[
+            make_torrent(hash=HASH_A, name="T1", state="uploading", upspeed=9)
+        ],
         trackers_by_hash={HASH_A: []},
     )
 
@@ -871,90 +741,6 @@ def test_evidence_and_finding_serialize_to_plain_dicts() -> None:
     )
 
 
-# --- Catalogue size -----------------------------------------------------------
-
-
-def test_torrent_finding_catalogue_still_has_eight_codes() -> None:
-    """AC5: giving `TORRENT_STALLED_UP` a conditional `INFO` severity must
-    not grow the catalogue -- one code per state-group rule, still
-    eight."""
-    scenarios = [
-        {"state": "error"},
-        {"state": "checkingDL"},
-        # `downloaded == 0`: exercises the conditional `INFO` branch --
-        # the one this feature added -- not just the unchanged `WARNING`
-        # path already covered by `downloaded > 0` elsewhere.
-        {"state": "stalledUP", "progress": 1.0, "downloaded": 0},
-        {"state": "stalledDL", "progress": 0.5},
-        {"state": "stoppedUP"},
-        {"state": "uploading"},
-        {"state": "downloading"},
-        {"state": "somethingNew"},
-    ]
-
-    codes = {
-        build_torrent_explanation(
-            make_torrent(hash=HASH_A, name="T1", **overrides), []
-        )
-        .findings[0]
-        .code
-        for overrides in scenarios
-    }
-
-    assert codes == {
-        "TORRENT_ERROR_STATE",
-        "TORRENT_CHECKING",
-        "TORRENT_STALLED_UP",
-        "TORRENT_STALLED_DL",
-        "TORRENT_STOPPED",
-        "TORRENT_HEALTHY_SEEDING",
-        "TORRENT_HEALTHY_DOWNLOADING",
-        "TORRENT_UNKNOWN_STATE",
-    }
-    assert len(codes) == 8
-
-
-# --- Cross-surface parity: `status` vs `explain` (AC6) ------------------------
-#
-# The most important acceptance criterion: `status` and `explain torrent`
-# must never disagree about the same torrent. Both read
-# `is_stalled_up_without_network_load` -- this pins the agreement down
-# directly rather than trusting each surface's own tests not to drift
-# apart.
-
-
-def test_status_and_explain_agree_on_a_locally_completed_stall() -> None:
-    torrent = make_torrent(
-        hash=HASH_A, name="T1", state="stalledUP", progress=1.0, downloaded=0
-    )
-    client = FakeQbitClient(torrents=[torrent], trackers_by_hash={HASH_A: []})
-
-    status_snapshot = collect_status_snapshot(client)
-    explain_report = explain_torrent(client, HASH_A)
-
-    assert explain_report is not None
-    assert status_snapshot.health == Health.HEALTHY
-    assert explain_report.overall_severity == ExplanationSeverity.INFO
-    assert status_exit_code(status_snapshot.health) == 0
-    assert explanation_exit_code(explain_report.overall_severity) == 0
-
-
-def test_status_and_explain_agree_on_an_unexplained_stall() -> None:
-    torrent = make_torrent(
-        hash=HASH_A, name="T1", state="stalledUP", progress=1.0, downloaded=1
-    )
-    client = FakeQbitClient(torrents=[torrent], trackers_by_hash={HASH_A: []})
-
-    status_snapshot = collect_status_snapshot(client)
-    explain_report = explain_torrent(client, HASH_A)
-
-    assert explain_report is not None
-    assert status_snapshot.health == Health.WARNING
-    assert explain_report.overall_severity == ExplanationSeverity.WARNING
-    assert status_exit_code(status_snapshot.health) == 1
-    assert explanation_exit_code(explain_report.overall_severity) == 1
-
-
 # --- One rule per situation of a stuck torrent -------------------------------
 
 _WORKING = {"url": "https://tracker.example/announce", "status": 2}
@@ -1124,7 +910,6 @@ def test_an_almost_whole_availability_is_not_rounded_up() -> None:
         {"state": "stalledDL", "availability": 1.0},
         {"state": "stalledDL", "availability": 0.4, "num_seeds": 1},
         {"state": "stalledDL", "availability": 0.4, "num_complete": 3},
-        {"state": "stalledUP", "availability": 0.4, "downloaded": 1},
     ],
     ids=repr,
 )
@@ -1208,39 +993,34 @@ _BESIDE_A_FAILING_ONE = pytest.mark.parametrize(
 )
 
 
+@pytest.mark.parametrize("state", ["stalledUP", "uploading", "forcedUP"])
 @_BESIDE_A_FAILING_ONE
-def test_every_tracker_failing_beats_completed_from_disk(
-    others: list[dict[str, object]],
+def test_a_seed_whose_every_tracker_fails_is_a_warning(
+    others: list[dict[str, object]], state: str
 ) -> None:
     endpoints = [_failing("Connection timed out"), *others]
 
-    finding = _finding(
-        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
-    )
+    finding = _finding(_client(endpoints, state=state))
 
-    assert finding.code == "TORRENT_STALLED_UP"
+    assert finding.code == "TORRENT_TRACKERS_FAILING"
     assert finding.severity is ExplanationSeverity.WARNING
     assert "Connection timed out" in finding.explanation
-    assert "needs no peer" not in finding.explanation
     assert _commands(finding) == (
         "qbit-ops trackers status --tracker tracker.example",
     )
 
 
 @_BESIDE_A_FAILING_ONE
-def test_every_tracker_refusing_beats_completed_from_disk(
+def test_every_tracker_refusing_a_seed_is_unregistered(
     others: list[dict[str, object]],
 ) -> None:
     endpoints = [_failing("Unregistered torrent"), *others]
 
-    finding = _finding(
-        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
-    )
+    finding = _finding(_client(endpoints, state="stalledUP"))
 
     assert finding.code == "TORRENT_UNREGISTERED"
     assert finding.severity is ExplanationSeverity.WARNING
     assert "Unregistered torrent" in finding.explanation
-    assert "needs no peer" not in finding.explanation
     assert _commands(finding) == (
         f"qbit-ops torrents delete --hash {HASH_A} --dry-run",
     )
@@ -1255,25 +1035,22 @@ def test_every_tracker_refusing_beats_completed_from_disk(
     ],
     ids=["no_tracker", "not_contacted", "one_healthy"],
 )
-def test_completed_from_disk_needs_no_peer_without_a_proved_failure(
+def test_a_seed_at_rest_is_no_problem_without_a_proved_failure(
     endpoints: list[dict[str, object]],
 ) -> None:
-    finding = _finding(
-        _client(endpoints, state="stalledUP", progress=1.0, downloaded=0)
-    )
+    finding = _finding(_client(endpoints, state="stalledUP"))
 
     assert finding.severity is ExplanationSeverity.INFO
-    assert "needs no peer" in finding.explanation
 
 
-def test_completed_from_disk_says_its_trackers_could_not_be_read() -> None:
-    client = _client(state="stalledUP", progress=1.0, downloaded=0)
+def test_a_seed_at_rest_says_what_could_hide_a_problem() -> None:
+    client = _client(state="stalledUP", connection_status="firewalled")
     client.tracker_error_hashes = {HASH_A}
 
-    finding = _finding(client)
+    unread, closed = _finding(client).limitations
 
-    assert "needs no peer" in finding.explanation
-    assert any("could not be collected" in item for item in finding.limitations)
+    assert "could not be collected" in unread
+    assert "closed port" in closed
 
 
 _CONTACTING = {"url": "https://tracker.example/announce", "status": 1}

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, assert_never
 
 from qbit_core.features.torrents import (
     _judged_tracker,
@@ -39,9 +39,11 @@ from qbit_core.shared.selection import (
 )
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
+    TorrentVerdict,
     build_torrent_snapshot,
     classify_torrent_state,
-    is_stalled_up_without_network_load,
+    judge_torrent,
+    lacks_a_seed,
     listed_seed_count,
 )
 
@@ -67,7 +69,6 @@ SCHEMA_VERSION = "1"
 _QUEUED_STATES = frozenset({"queuedDL", "queuedUP"})
 # Four of the largest common pieces: a few bad ones are not worth naming.
 _WASTED_FLOOR = 64 * 1024 * 1024
-_METADATA_STATES = frozenset({"metaDL", "forcedMetaDL"})
 # Longest tracker text a sentence carries.
 _MESSAGE_LIMIT = 200
 
@@ -332,10 +333,8 @@ def build_torrent_explanation(
 ) -> ExplanationReport:
     """Pure, deterministic torrent explanation builder -- zero API calls.
 
-    The single rule catalogue behind `explain_torrent`: takes an
-    already-fetched raw `torrents_info()` item and already-computed safe
-    tracker details, evaluating the same findings for any caller
-    (there is no second, TUI-only catalogue). `None` and `[]` are
+    Takes an already-fetched raw `torrents_info()` item and
+    already-computed safe tracker details. `None` and `[]` are
     deliberately distinct: `None` means tracker data could not be
     obtained, `[]` means it was obtained and the torrent has no tracker
     endpoints. Only the stalled findings attach a limitation for `None`;
@@ -396,26 +395,6 @@ def _wasted_finding(snapshot: TorrentSnapshot) -> ExplanationFinding | None:
     )
 
 
-def _summarize_torrent_tracker_health(
-    endpoints: list[dict[str, Any]],
-    *,
-    tracker_collection_failed: bool,
-) -> tuple[TrackerHealth | None, str | None]:
-    """Summarize a torrent's own tracker endpoints into one health value.
-
-    The verdict comes from `compute_torrent_tracker_health`, the same
-    path `--tracker-health` uses, so report and filter can never
-    diverge. Only the limitation wording -- "collection failed" vs "no
-    endpoint reported" -- is decided here.
-    """
-    if tracker_collection_failed:
-        return None, "Tracker data could not be collected for this torrent."
-    if not endpoints:
-        return None, "No tracker endpoints were reported for this torrent."
-
-    return compute_torrent_tracker_health(endpoints), None
-
-
 def _pick_representative_message(
     endpoints: list[dict[str, Any]],
 ) -> str | None:
@@ -461,16 +440,11 @@ def _build_torrent_finding(
     connection_status: str | None,
     with_paths: bool,
 ) -> ExplanationFinding:
-    """Evaluate the torrent rule catalogue; the first proven cause wins.
+    """Put the answer of `judge_torrent` into words, with its evidence.
 
-    In order: files missing; any other error; data being checked or moved;
-    waiting in the queue; unregistered by every enabled tracker (unless
-    stopped); no metadata yet; stopped (share limit reached, else no cause
-    claimed); stalled (every tracker failing, complete from local data, no
-    reachable peer with the whole file, firewalled connection, else
-    unknown); active; unrecognized state.
-
-    A missing value proves nothing: the rule that needs it does not fire.
+    A stall names the first proven cause: every tracker failing, no reachable
+    peer with the whole file, a firewalled connection, else unknown. A missing
+    value proves nothing: the rule that needs it does not fire.
     """
     name = snapshot.name or snapshot.hash[:12]
     state = snapshot.state
@@ -498,75 +472,96 @@ def _build_torrent_finding(
         ),
     )
 
-    if snapshot.state_group == "errored":
-        return _errored_finding(
-            snapshot, name, common, endpoints, with_paths=with_paths
-        )
-    if snapshot.state_group == "checking":
-        return ExplanationFinding(
-            code="TORRENT_CHECKING",
-            severity=ExplanationSeverity.INFO,
-            title="Torrent data is being checked",
-            explanation=(
-                f"{name} is not transferring while qBittorrent works on "
-                f"its data ('{state}')."
-            ),
-            evidence=common,
-            next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
-        )
-    if state in _QUEUED_STATES:
-        return _queued_finding(snapshot, name, common, preferences)
-    announcing = state in _METADATA_STATES or snapshot.state_group in (
-        "stalled",
-        "seeding",
-        "downloading",
+    health = compute_torrent_tracker_health(endpoints)
+    verdict = judge_torrent(
+        snapshot,
+        failing=health is TrackerHealth.CRITICAL,
+        unregistered=are_unregistered(endpoints),
     )
-    if announcing and are_unregistered(endpoints):
-        return _unregistered_finding(snapshot, name, common, endpoints)
-    if state in _METADATA_STATES:
-        return _metadata_finding(snapshot, name, common, endpoints)
-    if snapshot.state_group == "stopped":
-        return _stopped_finding(snapshot, name, common)
-    if snapshot.state_group == "stalled":
-        return _stalled_finding(
-            snapshot,
-            name,
-            common,
-            endpoints,
-            tracker_collection_failed=tracker_collection_failed,
-            connection_status=connection_status,
-        )
-    if snapshot.state_group == "seeding":
-        return ExplanationFinding(
-            code="TORRENT_HEALTHY_SEEDING",
-            severity=ExplanationSeverity.INFO,
-            title="Healthy seeding",
-            explanation=f"{name} is seeding with no observed issue.",
-            evidence=common,
-            next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
-        )
-    if snapshot.state_group == "downloading":
-        return ExplanationFinding(
-            code="TORRENT_HEALTHY_DOWNLOADING",
-            severity=ExplanationSeverity.INFO,
-            title="Healthy downloading",
-            explanation=(
+    match verdict:
+        case TorrentVerdict.ERROR:
+            return _errored_finding(
+                snapshot, name, common, endpoints, with_paths=with_paths
+            )
+        case TorrentVerdict.CHECKING:
+            return _finding(
+                verdict,
+                "Torrent data is being checked",
+                f"{name} is not transferring while qBittorrent works on "
+                f"its data ('{state}').",
+                common,
+                _about(NextAction.INSPECT_TORRENT, snapshot),
+            )
+        case TorrentVerdict.QUEUED:
+            return _queued_finding(snapshot, name, common, preferences)
+        case TorrentVerdict.UNREGISTERED:
+            return _unregistered_finding(snapshot, name, common, endpoints)
+        case TorrentVerdict.FETCHING_METADATA:
+            return _metadata_finding(snapshot, name, common, endpoints)
+        case TorrentVerdict.STOPPED:
+            return _stopped_finding(snapshot, name, common)
+        case (
+            TorrentVerdict.STALLED
+            | TorrentVerdict.TRACKERS_FAILING
+            | TorrentVerdict.IDLE
+        ):
+            return _still_finding(
+                verdict,
+                snapshot,
+                name,
+                common,
+                endpoints,
+                health,
+                tracker_collection_failed=tracker_collection_failed,
+                connection_status=connection_status,
+            )
+        case TorrentVerdict.SEEDING:
+            return _finding(
+                verdict,
+                "Healthy seeding",
+                f"{name} is seeding with no observed issue.",
+                common,
+                _about(NextAction.INSPECT_TORRENT, snapshot),
+            )
+        case TorrentVerdict.DOWNLOADING:
+            return _finding(
+                verdict,
+                "Healthy downloading",
                 f"{name} is downloading at {_percent(snapshot.progress)} "
-                "with no observed issue."
-            ),
-            evidence=common,
-            next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
-        )
+                "with no observed issue.",
+                common,
+                _about(NextAction.INSPECT_TORRENT, snapshot),
+            )
+        case TorrentVerdict.UNKNOWN:
+            return _finding(
+                verdict,
+                "Unrecognized torrent state",
+                f"{name} is in a state qbit-ops does not recognize "
+                f"('{state}'), so the cause is not known.",
+                common,
+                NextStep(NextAction.DIAGNOSE),
+            )
+        case _:
+            assert_never(verdict)
+
+
+def _finding(
+    verdict: TorrentVerdict,
+    title: str,
+    explanation: str,
+    evidence: tuple[Evidence, ...],
+    *next_steps: NextStep,
+    limitations: tuple[str, ...] = (),
+) -> ExplanationFinding:
+    """Its code and its severity are those of `verdict`."""
     return ExplanationFinding(
-        code="TORRENT_UNKNOWN_STATE",
-        severity=ExplanationSeverity.UNKNOWN,
-        title="Unrecognized torrent state",
-        explanation=(
-            f"{name} is in a state qbit-ops does not recognize ('{state}'), "
-            "so the cause is not known."
-        ),
-        evidence=common,
-        next_steps=(NextStep(NextAction.DIAGNOSE),),
+        code=verdict.code,
+        severity=ExplanationSeverity(verdict.severity),
+        title=title,
+        explanation=explanation,
+        evidence=evidence,
+        limitations=limitations,
+        next_steps=next_steps,
     )
 
 
@@ -643,13 +638,12 @@ def _errored_finding(
             "is not known: qBittorrent does not report it."
         )
         next_step = _about(NextAction.INSPECT_TORRENT, snapshot)
-    return ExplanationFinding(
-        code="TORRENT_ERROR_STATE",
-        severity=ExplanationSeverity.CRITICAL,
-        title="Torrent is in an error state",
-        explanation=explanation,
-        evidence=evidence,
-        next_steps=(next_step,),
+    return _finding(
+        TorrentVerdict.ERROR,
+        "Torrent is in an error state",
+        explanation,
+        evidence,
+        next_step,
     )
 
 
@@ -705,13 +699,12 @@ def _queued_finding(
         else ""
     )
     purpose = "download" if downloading else "seed"
-    return ExplanationFinding(
-        code="TORRENT_QUEUED",
-        severity=ExplanationSeverity.INFO,
-        title="Waiting in the queue",
-        explanation=(f"{name} waits its turn to {purpose}{position}{allowed}."),
-        evidence=evidence,
-        next_steps=(NextStep(NextAction.LIST_ACTIVE),),
+    return _finding(
+        TorrentVerdict.QUEUED,
+        "Waiting in the queue",
+        f"{name} waits its turn to {purpose}{position}{allowed}.",
+        evidence,
+        NextStep(NextAction.LIST_ACTIVE),
     )
 
 
@@ -785,20 +778,17 @@ def _unregistered_finding(
     endpoints: list[dict[str, Any]],
 ) -> ExplanationFinding:
     evidence, answer = _tracker_answer(endpoints)
-    return ExplanationFinding(
-        code="TORRENT_UNREGISTERED",
-        severity=ExplanationSeverity.WARNING,
-        title="Unregistered by its tracker",
-        explanation=(
-            f"{name} is unregistered: no tracker it announces to registers "
-            f"it any more ({answer})."
-        ),
-        evidence=common + evidence,
+    return _finding(
+        TorrentVerdict.UNREGISTERED,
+        "Unregistered by its tracker",
+        f"{name} is unregistered: no tracker it announces to registers "
+        f"it any more ({answer}).",
+        common + evidence,
+        _about(NextAction.PREVIEW_REMOVAL, snapshot),
         limitations=(
             "This is the last answer of its trackers; qbit-ops cannot tell "
             "why the torrent is not registered.",
         ),
-        next_steps=(_about(NextAction.PREVIEW_REMOVAL, snapshot),),
     )
 
 
@@ -821,16 +811,13 @@ def _metadata_finding(
         next_step = _about(NextAction.REANNOUNCE_TORRENT, snapshot)
     else:
         next_step = _about(NextAction.INSPECT_TORRENT, snapshot)
-    return ExplanationFinding(
-        code="TORRENT_FETCHING_METADATA",
-        severity=ExplanationSeverity.INFO,
-        title="Fetching metadata",
-        explanation=(
-            f"{name} has no file list yet: qBittorrent is still looking for "
-            "the metadata of its magnet link."
-        ),
-        evidence=common + evidence + _swarm_evidence(snapshot),
-        next_steps=(next_step,),
+    return _finding(
+        TorrentVerdict.FETCHING_METADATA,
+        "Fetching metadata",
+        f"{name} has no file list yet: qBittorrent is still looking for "
+        "the metadata of its magnet link.",
+        common + evidence + _swarm_evidence(snapshot),
+        next_step,
     )
 
 
@@ -902,27 +889,21 @@ def _stopped_finding(
 ) -> ExplanationFinding:
     evidence, reached = _share_limits_reached(snapshot)
     if reached:
-        return ExplanationFinding(
-            code="TORRENT_STOPPED",
-            severity=ExplanationSeverity.INFO,
-            title="Share limit reached",
-            explanation=(
-                f"{name} is finished: it reached its share limit "
-                f"({'; '.join(reached)}), so there is nothing to do."
-            ),
-            evidence=common + evidence,
+        return _finding(
+            TorrentVerdict.STOPPED,
+            "Share limit reached",
+            f"{name} is finished: it reached its share limit "
+            f"({'; '.join(reached)}), so there is nothing to do.",
+            common + evidence,
         )
-    return ExplanationFinding(
-        code="TORRENT_STOPPED",
-        severity=ExplanationSeverity.INFO,
-        title="Torrent is stopped",
-        explanation=(
-            f"{name} is stopped at {_percent(snapshot.progress)}, and the "
-            "cause is not known: qBittorrent does not say who or what "
-            "stopped it."
-        ),
-        evidence=common,
-        next_steps=(_about(NextAction.START_TORRENT, snapshot),),
+    return _finding(
+        TorrentVerdict.STOPPED,
+        "Torrent is stopped",
+        f"{name} is stopped at {_percent(snapshot.progress)}, and the "
+        "cause is not known: qBittorrent does not say who or what "
+        "stopped it.",
+        common,
+        _about(NextAction.START_TORRENT, snapshot),
     )
 
 
@@ -942,91 +923,33 @@ def _last_seen_complete(
     ), words
 
 
-def _sees_no_seed(
-    snapshot: TorrentSnapshot,
-    endpoints: list[dict[str, Any]],
-    connection_status: str | None,
-) -> bool:
-    """Whether a low availability says something about the swarm.
-
-    An absent figure proves nothing: both seed counts must be reported as
-    zero, by a client that is not cut off and that has heard a tracker or a
-    peer.
-    """
-    heard = bool(snapshot.connected_leechers) or any(
-        endpoint["health"] == TrackerHealth.HEALTHY.value
-        for endpoint in endpoints
-    )
-    return (
-        heard
-        and snapshot.connected_seeds == 0
-        and snapshot.swarm_seeds == 0
-        and (connection_status or "").lower() != "disconnected"
-    )
-
-
-def _stalled_finding(
+def _still_finding(
+    verdict: TorrentVerdict,
     snapshot: TorrentSnapshot,
     name: str,
     common: tuple[Evidence, ...],
     endpoints: list[dict[str, Any]],
+    health: TrackerHealth | None,
     *,
     tracker_collection_failed: bool,
     connection_status: str | None,
 ) -> ExplanationFinding:
-    uploading = snapshot.state == "stalledUP"
-    code = "TORRENT_STALLED_UP" if uploading else "TORRENT_STALLED_DL"
-    title = "Stalled upload" if uploading else "Stalled download"
-    health, tracker_limitation = _summarize_torrent_tracker_health(
-        endpoints, tracker_collection_failed=tracker_collection_failed
-    )
+    """A stalled download, a seed nobody asks for, or one whose trackers all
+    fail."""
     evidence = common
+    limitations: tuple[str, ...] = ()
+    if tracker_collection_failed:
+        limitations += (
+            "Tracker data could not be collected for this torrent.",
+        )
+    elif not endpoints:
+        limitations += ("No tracker endpoints were reported for this torrent.",)
     if health is not None:
         evidence += (
             Evidence(
                 "tracker_health", "Trackers", health.value, "torrents_trackers"
             ),
         )
-
-    # A tracker failure matters even to a torrent that never needed a
-    # peer to complete.
-    if health is not TrackerHealth.CRITICAL and (
-        is_stalled_up_without_network_load(
-            snapshot.state, snapshot.downloaded, snapshot.progress
-        )
-    ):
-        return ExplanationFinding(
-            code=code,
-            severity=ExplanationSeverity.INFO,
-            title=title,
-            explanation=(
-                f"{name} is complete and needs no peer: nothing was "
-                "downloaded from the network, it was assembled from data "
-                "already on disk."
-            ),
-            evidence=evidence
-            + (
-                Evidence(
-                    "downloaded",
-                    "Downloaded",
-                    snapshot.downloaded,
-                    "torrents_info",
-                ),
-            ),
-            limitations=(
-                "A torrent whose transfer counters were reset would show "
-                "the same downloaded=0 reading; qbit-ops cannot distinguish "
-                "that case from a genuine local completion.",
-            )
-            + ((tracker_limitation,) if tracker_limitation else ()),
-            next_steps=(_about(NextAction.INSPECT_TORRENT, snapshot),),
-        )
-
-    lead = (
-        f"{name} is complete and uploads nothing"
-        if uploading
-        else f"{name} is stalled at {_percent(snapshot.progress)}"
-    )
     answer_evidence, _ = _tracker_answer(endpoints)
     seen_evidence, seen = _last_seen_complete(snapshot)
     evidence += answer_evidence + _swarm_evidence(snapshot)
@@ -1040,23 +963,39 @@ def _stalled_finding(
                 "transfer_info",
             ),
         )
-    limitations = (tracker_limitation,) if tracker_limitation else ()
     next_step = _about(NextAction.REANNOUNCE_TORRENT, snapshot)
     quoted = _quoted_endpoint(endpoints)
-    availability = snapshot.availability
+    heard = any(
+        endpoint["health"] == TrackerHealth.HEALTHY.value
+        for endpoint in endpoints
+    )
 
-    if health is TrackerHealth.CRITICAL:
+    title = "Stalled download"
+    lead = f"{name} is stalled at {_percent(snapshot.progress)}"
+    if verdict is TorrentVerdict.TRACKERS_FAILING:
+        title = "Every tracker is failing"
+        lead = f"{name} is seeding, but no tracker sends it peers"
+
+    if verdict is TorrentVerdict.IDLE:
+        title = "Idle seed"
+        explanation = (
+            f"{name} is seeding, and nobody is asking for it right now."
+        )
+        next_step = _about(NextAction.INSPECT_TORRENT, snapshot)
+        if firewalled:
+            limitations += (
+                "qBittorrent reports its connection as firewalled: a closed "
+                "port may be why no peer reaches it.",
+            )
+    elif health is TrackerHealth.CRITICAL:
         explanation = f"{lead}: {_all_trackers_failing(endpoints)}."
         if quoted is not None and _failing_identity(quoted):
             next_step = NextStep(NextAction.TRACKER_STATUS, quoted["tracker"])
-    elif (
-        not uploading
-        and availability is not None
-        and availability < 1
-        and _sees_no_seed(snapshot, endpoints, connection_status)
+    elif snapshot.availability is not None and lacks_a_seed(
+        snapshot, heard=heard, connection_status=connection_status
     ):
         # Rounded down: 0.9996 must not read as one whole copy.
-        shown = math.floor(availability * 1000) / 1000
+        shown = math.floor(snapshot.availability * 1000) / 1000
         explanation = (
             f"{lead}: no peer it can reach has the whole file "
             f"(availability {shown:.3f}){seen}."
@@ -1076,21 +1015,15 @@ def _stalled_finding(
             "the trackers again."
         )
     else:
-        hint = (
-            " (it may simply be that no peer asks for its data)"
-            if uploading
-            else ""
-        )
-        explanation = f"{lead}, and the cause is not known{hint}."
+        explanation = f"{lead}, and the cause is not known."
 
-    return ExplanationFinding(
-        code=code,
-        severity=ExplanationSeverity.WARNING,
-        title=title,
-        explanation=explanation,
-        evidence=evidence,
+    return _finding(
+        verdict,
+        title,
+        explanation,
+        evidence,
+        next_step,
         limitations=limitations,
-        next_steps=(next_step,),
     )
 
 

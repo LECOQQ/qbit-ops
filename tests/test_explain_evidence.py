@@ -95,11 +95,10 @@ def test_the_command_prints_each_proof_in_its_written_form() -> None:
     [
         ("error", 0.5, 10, "TORRENT_ERROR_STATE"),
         ("checkingDL", 0.5, 10, "TORRENT_CHECKING"),
-        ("stalledUP", 1.0, 0, "TORRENT_STALLED_UP"),
-        ("stalledUP", 1.0, 10, "TORRENT_STALLED_UP"),
+        ("stalledUP", 1.0, 10, "TORRENT_TRACKERS_FAILING"),
         ("stalledDL", 0.25, 10, "TORRENT_STALLED_DL"),
         ("pausedDL", 0.25, 10, "TORRENT_STOPPED"),
-        ("uploading", 1.0, 10, "TORRENT_HEALTHY_SEEDING"),
+        ("uploading", 1.0, 10, "TORRENT_TRACKERS_FAILING"),
         ("downloading", 1, 10, "TORRENT_HEALTHY_DOWNLOADING"),
         ("someNewState", 0.5, 10, "TORRENT_UNKNOWN_STATE"),
     ],
