@@ -10,6 +10,7 @@ from typing import Any
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.hardlinks import (
     SCAN_TIME_LIMIT_SECONDS,
+    HardlinkScan,
     add_path_pair,
     holds_known_torrent,
     qbittorrent_folders,
@@ -165,18 +166,19 @@ class FindFilesWindow(SheetWindow):
             member(instance) if instance and member else stage.controller
         )
         saved = _pairs(self._controller.name)
+        links = stage.links or HardlinkScan({})
         folders = qbittorrent_folders(
             self._controller.listed_torrents,
             free_space=self._controller.state.free_space.value or (),
             placed=saved,
+            missed=partial(links.missed, instance),
         )
-        links = stage.links
         self._folders = [
             FolderField(
                 there,
                 torrents,
                 saved=saved.get(there, ""),
-                found=links is not None and links.found(instance, torrents),
+                found=links.found(instance, torrents),
             )
             for there, torrents in list(folders.items())[:MOST_FOLDERS]
         ]

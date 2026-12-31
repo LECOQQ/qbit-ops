@@ -13,6 +13,7 @@ import time
 import tracemalloc
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -1097,13 +1098,21 @@ def _folders(
     *saved: str,
     free: Mapping[str, int | None] | None = None,
     placed: tuple[str, ...] = (),
+    missed: Sequence[str] = (),
 ) -> list[str]:
+    """No torrent of the folders `missed` is found here."""
     torrents = [make_torrent(save_path=path) for path in saved]
     read = [
         DiskFreeSpace(path, None if gib is None else gib * 2**30)
         for path, gib in (free or {}).items()
     ]
-    return list(qbittorrent_folders(torrents, free_space=read, placed=placed))
+    folders = qbittorrent_folders(
+        torrents,
+        free_space=read,
+        placed=placed,
+        missed=lambda held: all(t["save_path"] in missed for t in held),
+    )
+    return list(folders)
 
 
 _ONE_AND_TWO = (
@@ -1256,13 +1265,39 @@ def test_a_folder_already_placed_stays_as_it_is_named() -> None:
         "/data/a/films/",
     ]
     assert _folders(*saved, placed=("/data", "/elsewhere")) == ["/data"]
-    # The free space does not take it apart either.
-    free: dict[str, int | None] = {saved[0]: 5, saved[1]: 9, saved[2]: 7}
-    assert _folders(*saved, free=free, placed=("/data",)) == ["/data"]
     # The others are named as they were before.
     beside = "/data/a/films", "/data/b/films/old"
     assert _folders(*beside) == ["/data/a", "/data/b"]
     assert _folders(*beside, placed=("/data/a",)) == ["/data/a", "/data/b"]
+
+
+def test_a_disk_inside_a_folder_already_placed_is_given_once_missed() -> None:
+    free = {"/data/films": 9, "/data/series": 9, "/data/tv/a": 7}
+    free |= {"/data/tv/b": 7}
+    told = functools.partial(_folders, *free, free=free, placed=("/data",))
+
+    # The folder placed is enough for all of them.
+    assert told() == ["/data"]
+    assert told(missed=["/data/tv/a"]) == ["/data"]
+    assert told(missed=["/data/tv/a", "/data/tv/b"]) == ["/data", "/data/tv"]
+    # The disk of the folder placed has its line already.
+    assert told(missed=[*free]) == ["/data", "/data/tv"]
+
+
+def test_what_the_paths_alone_guess_is_not_told_inside_a_folder_placed() -> (
+    None
+):
+    saved = "/data/films", "/data/series"
+
+    assert _folders(*saved, placed=("/data",), missed=saved) == ["/data"]
+
+
+def test_a_folder_placed_inside_a_disk_missed_keeps_its_line() -> None:
+    free = {"/data/films": 9, "/data/tv/a": 7, "/data/tv/b": 7}
+
+    assert _folders(
+        *free, free=free, placed=("/data", "/data/tv/b"), missed=[*free]
+    ) == ["/data", "/data/films", "/data/tv", "/data/tv/b"]
 
 
 def test_each_folder_comes_with_its_torrents() -> None:
@@ -1296,6 +1331,7 @@ def test_what_a_torrent_is_told_found_by_is_its_own_files(
     assert scan.missed("main", [gone])
     assert not scan.missed("main", [gone, here])
     assert not scan.missed("other", [gone])
+    assert not replace(scan, complete=False).missed("main", [gone])
 
 
 def test_a_folder_holds_a_known_torrent_when_one_is_found_in_it(
