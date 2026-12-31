@@ -2,7 +2,7 @@
 name an instance is about to take."""
 
 from functools import lru_cache
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 from typer.main import get_command_from_info
@@ -89,14 +89,16 @@ def instance_option(several: bool = False) -> Any:
         wording += ", 'all', or names separated by commas"
 
     def declare(
-        instance: list[str] = typer.Option(
-            None,
-            "--instance",
-            metavar="NAME",
-            callback=_select,
-            expose_value=False,
-            help=f"{wording}.",
-        ),
+        instance: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--instance",
+                metavar="NAME",
+                callback=_select,
+                expose_value=False,
+                help=f"{wording}.",
+            ),
+        ] = None,
     ) -> None:
         """Only its option is used."""
 
