@@ -93,6 +93,7 @@ def test_list_of_a_partial_read_says_so(
 
     assert client.torrents_trackers_calls == 500
     assert result.exit_code == 0
+    assert "the trackers of 1 torrent were not read" in _said(result)
     assert "500" in result.stderr
     if output_format in ("json", "jsonl"):
         summary = json.loads(result.stdout)["summary"]
@@ -229,7 +230,7 @@ def test_a_reading_cut_short_is_not_worded_as_one_failed_lookup(
         said.append(_said(runner.invoke(app, ["trackers", command])))
 
     failed, stopped = said
-    assert "1 torrent" in failed and "1 torrent" in stopped
+    assert all("of 1 torrent could not be read" in each for each in said)
     assert failed != stopped
 
 
@@ -268,7 +269,8 @@ def test_an_unseen_tracker_of_a_partial_read_is_not_called_absent(
         "collection_errors": errors,
     }
     # The sentence of the whole library, with what it did not cover.
-    assert f"{unread + errors} torrent" in " ".join(table.stdout.split())
+    missed = "3 torrents were" if cut_short else "1 torrent was"
+    assert f"; {missed} not read." in " ".join(table.stdout.split())
 
 
 def test_an_unseen_tracker_of_a_whole_read_keeps_its_answer(
