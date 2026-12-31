@@ -424,8 +424,12 @@ def _watch_what_is_sent(
                     # `guard` reads where the API is from the answer.
                     api = request.copy()
                     api.url = f"{url.rstrip('/')}{_PROBED_PATH}"
-                    with suppress(RequestException):
-                        send(api, **kwargs | {"timeout": _PROBE_TIMEOUT})
+                    asked = {
+                        "allow_redirects": False,
+                        "timeout": _PROBE_TIMEOUT,
+                    }
+                    with suppress(RequestException, ValueError):
+                        send(api, **kwargs | asked)
 
         session.send = checked
 
@@ -958,8 +962,8 @@ class _RedirectGuard:
 
     Whatever the request, `https_address` keeps the first `host[:port]` where
     the configured host, and no other, is seen to have its API over HTTPS.
-    Another page seen over HTTPS stands for the `configured` port only: `/`
-    may lead to a portal, which must not be sent a credential.
+    When `/` is, HTTPS counts at the `configured` address only: it may lead to
+    a portal, which must not be sent a credential. No other page counts.
 
     One instance per client.
     """
@@ -973,7 +977,7 @@ class _RedirectGuard:
     def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
         probe = getattr(response.request, "method", None) == "HEAD"
         if not self.api_seen:
-            self._look_for_https(response)
+            self._look_for_https(response, probe)
         try:
             return _check_redirect(response)
         except _RedirectRefused as refusal:
@@ -988,7 +992,8 @@ class _RedirectGuard:
                 response.headers.pop("Location")
             return response
 
-    def _look_for_https(self, response: Any) -> None:
+    def _look_for_https(self, response: Any, probe: bool) -> None:
+        root = probe and not _is_of_the_api(response.url)
         seen = [response.url]
         if response.is_redirect:
             with suppress(RequestException, ValueError):
@@ -997,18 +1002,22 @@ class _RedirectGuard:
             to = _destination(url)
             if to is None:
                 continue
-            parts = urlsplit(url)
-            address = parts.netloc.split("@")[-1]
+            address = urlsplit(url).netloc.split("@")[-1]
             # The first answer always comes from the configured host.
             if self.host is None:
                 self.host, self.configured = to[1], address
             if to[0] != "https" or to[1] != self.host:
                 continue
-            self.api_seen = _PROBED_PATH in f"{parts.path}/"
+            self.api_seen = _is_of_the_api(url)
             if self.api_seen:
                 self.https_address = address
                 return
-            self.https_address = self.configured
+            if root:
+                self.https_address = self.configured
+
+
+def _is_of_the_api(url: str) -> bool:
+    return _PROBED_PATH in f"{urlsplit(url).path}/"
 
 
 def _leads_to_https(response: Any) -> bool:
