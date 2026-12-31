@@ -34,7 +34,7 @@ from typer.testing import CliRunner
 import qbit_ops.app_services
 import qbit_ops.cli.error_boundary
 from qbit_core.features import hardlinks
-from qbit_ops.config import APP_ENV_FILE_VARIABLE, QbitConfig
+from qbit_ops.config import APP_ENV_FILE_VARIABLE, QbitConfig, select_instance
 from tests.support import install_crontab, make_config
 
 ConfigureQbitBackend = Callable[..., list[dict[str, Any]]]
@@ -151,6 +151,14 @@ def _forget_readers_left_behind() -> None:
     test reads no file at all.
     """
     hardlinks._given_up.clear()
+
+
+@pytest.fixture(autouse=True)
+def _read_the_default_instance() -> None:
+    """`--instance NAME` chooses for the whole process: the next test would
+    look for that instance in its own settings.
+    """
+    select_instance(None)
 
 
 @pytest.fixture(autouse=True, scope="session")
