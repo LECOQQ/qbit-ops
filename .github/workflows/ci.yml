@@ -60,9 +60,8 @@ jobs:
     if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # No skip for the release commit: its pull_request run waits for an
-    # approval that never comes (github-actions[bot] counts as a
-    # first-time contributor), so this push run is the only check it gets.
+    # No skip for the release commit: it does not go through the queue, so
+    # this push run is the only one that plays every version on it.
     strategy:
       fail-fast: false
       matrix:
