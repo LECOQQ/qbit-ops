@@ -23,7 +23,6 @@ from qbit_core.errors import (
 )
 from qbit_core.features.connection_setup import (
     ENV_DIRECTORY_MODE,
-    ENV_FILE_MODE,
     EnvFileExistsError,
     MaskingKind,
     build_connection_config,
@@ -140,7 +139,7 @@ def test_the_written_key_file_is_limited_to_its_owner(
     """POSIX only: Windows has no file mode."""
     target = _write_a_key_file_over_a_password_one(tmp_path, monkeypatch)
 
-    assert _file_mode(target) == ENV_FILE_MODE
+    assert _file_mode(target) == 0o600
 
 
 def test_switching_back_to_a_password_drops_the_old_key(
@@ -225,7 +224,7 @@ def test_the_written_file_is_created_with_owner_only_permissions(
 
     written = write_connection_env_file(target, _config())
 
-    assert _file_mode(written) == ENV_FILE_MODE
+    assert _file_mode(written) == 0o600
 
 
 def test_the_parent_directory_is_created_owner_only(tmp_path: Path) -> None:
@@ -247,7 +246,7 @@ def test_overwriting_a_world_readable_file_restores_owner_only_permissions(
 
     write_connection_env_file(target, _config(), force=True)
 
-    assert _file_mode(target) == ENV_FILE_MODE
+    assert _file_mode(target) == 0o600
 
 
 def test_the_key_never_lands_in_a_file_others_can_read(
@@ -281,12 +280,12 @@ def test_the_key_never_lands_in_a_file_others_can_read(
 
     assert during == [
         (
-            ENV_FILE_MODE,
+            0o600,
             f'QBIT_HOST="http://h:1"\nQBIT_API_KEY="{_KEY}"\n',
             "QBIT_HOST=old\n",
         )
     ]
-    assert _file_mode(target) == ENV_FILE_MODE
+    assert _file_mode(target) == 0o600
 
 
 def test_a_failed_write_keeps_the_old_file_and_leaves_nothing_behind(
@@ -395,7 +394,7 @@ def test_a_symlinked_env_file_stays_a_symlink_and_its_target_is_written(
     assert link.is_symlink()
     assert link.resolve() == real.resolve()
     assert "http://new:1" in real.read_text(encoding="utf-8")
-    assert _file_mode(real) == ENV_FILE_MODE
+    assert _file_mode(real) == 0o600
 
 
 @pytest.mark.parametrize("shape", ["itself", "pair"])

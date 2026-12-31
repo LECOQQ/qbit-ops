@@ -60,8 +60,6 @@ __all__ = [
     "UnreadableStatusError",
     "build_status_snapshot_from_data",
     "build_unavailable_snapshot",
-    "collect_instance_stats",
-    "collect_instance_stats_delta",
     "collect_library_delta",
     "collect_status_snapshot",
     "collect_watched_status",
@@ -272,19 +270,6 @@ def _free_space_or_none(server_state: Mapping[str, Any]) -> int | None:
     return free_space
 
 
-def collect_instance_stats(
-    client: Any,
-    *,
-    instance_id: str | None = None,
-) -> InstanceStats:
-    """One `sync_maindata()` call; only its `server_state` is used."""
-    maindata = client.sync_maindata()
-    server_state = get_field(maindata, "server_state", {})
-    return build_instance_stats_from_server_state(
-        server_state, instance_id=instance_id
-    )
-
-
 @dataclass(frozen=True)
 class ServerStateCache:
     """Carries a `sync_maindata()` delta cursor across refresh cycles on
@@ -296,32 +281,11 @@ class ServerStateCache:
     nonzero `rid` has been echoed back, requesting it again returns only
     the `server_state` keys that changed since -- so `server_state` here
     holds every key the stats read, as merged so far, and must be threaded
-    back into the next call via `collect_instance_stats_delta`.
+    back into the next call via `collect_library_delta`.
     """
 
     rid: int = 0
     server_state: Mapping[str, Any] = field(default_factory=dict)
-
-
-def collect_instance_stats_delta(
-    client: Any,
-    *,
-    instance_id: str | None = None,
-    cache: ServerStateCache | None = None,
-) -> tuple[InstanceStats, ServerStateCache]:
-    """One `sync_maindata(rid=cache.rid)` call, merged onto
-    `cache.server_state`.
-
-    Built for a caller that repeats this every cycle on the same
-    connection: once `cache` carries a real `rid`, qBittorrent answers
-    with only the `server_state` keys that changed, not the whole payload
-    -- see `ServerStateCache`. A missing/default `cache` behaves exactly
-    like `collect_instance_stats`. Returns the stats plus the cache to
-    pass into the next cycle.
-    """
-    cache = cache if cache is not None else ServerStateCache()
-    maindata = client.sync_maindata(rid=cache.rid)
-    return _merge_server_state(maindata, cache, instance_id=instance_id)
 
 
 def _merge_server_state(

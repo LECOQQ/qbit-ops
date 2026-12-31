@@ -41,7 +41,6 @@ __all__ = [
     "ConnectionAttempt",
     "DEFAULT_HOST",
     "DEFAULT_USERNAME",
-    "ENV_FILE_MODE",
     "EnvFileExistsError",
     "MaskingKind",
     "MaskingSource",
@@ -57,7 +56,6 @@ __all__ = [
 DEFAULT_HOST = "http://localhost:8080"
 DEFAULT_USERNAME = "admin"
 
-ENV_FILE_MODE = 0o600
 ENV_DIRECTORY_MODE = 0o700
 
 # A line break would end the assignment outright.

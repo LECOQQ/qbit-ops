@@ -24,7 +24,6 @@ from typer.testing import CliRunner
 from qbit_core.config import CONNECTION_VARIABLES, QbitConfig
 from qbit_core.errors import InvalidInputError, QbitConnectionError
 from qbit_core.features.connection_setup import (
-    ENV_FILE_MODE,
     write_connection_env_file,
 )
 from qbit_ops import REPOSITORY_NOTICE, REPOSITORY_URL
@@ -533,7 +532,7 @@ def test_init_with_a_key_asks_for_no_user_and_writes_only_the_key(
     assert result.exit_code == ExitCode.SUCCESS
     assert attempts == [QbitConfig(host=HOST, api_key=_KEY)]
     assert load_qbit_config() == QbitConfig(host=HOST, api_key=_KEY)
-    assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+    assert stat.S_IMODE(isolated_target.stat().st_mode) == 0o600
     assert _KEY not in result.stdout + result.stderr
 
 
@@ -647,7 +646,7 @@ def test_the_written_file_is_owner_only(
 
     runner.invoke(app, ["init"])
 
-    assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+    assert stat.S_IMODE(isolated_target.stat().st_mode) == 0o600
 
 
 def test_a_locally_invalid_answer_is_asked_again(
@@ -1131,7 +1130,7 @@ def test_init_force_keeps_line_endings_foreign_lines_and_mode(
         f"# mine\r\nQBIT_HOST={HOST}\r\nQBIT_PASSWORD=old\r\n"
         'OTHER="a b"\r\n'.encode()
     )
-    isolated_target.chmod(ENV_FILE_MODE)
+    isolated_target.chmod(0o600)
     _answer_prompts(monkeypatch)
     _connection(monkeypatch)
 
@@ -1144,7 +1143,7 @@ def test_init_force_keeps_line_endings_foreign_lines_and_mode(
     assert written.count(b"\n") == written.count(b"\r\n") == 5
     assert b"\r\r" not in written
     if os.name != "nt":
-        assert stat.S_IMODE(isolated_target.stat().st_mode) == ENV_FILE_MODE
+        assert stat.S_IMODE(isolated_target.stat().st_mode) == 0o600
     assert load_qbit_config(apply_settings=False).password == PASSWORD
 
 
