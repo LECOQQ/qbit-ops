@@ -1105,7 +1105,8 @@ def _controller(client: FakeQbitClient) -> TuiController:
 SURFACE_READS: dict[str, tuple[Callable[[FakeQbitClient], Any], list[str]]] = {
     "mcp explain": (
         lambda client: mcp_tools.explain(client, _ONE),
-        ["torrents_info", "torrents_trackers"],
+        # The last one as this seed sends nothing.
+        ["torrents_info", "torrents_trackers", "transfer_info"],
     ),
     "mcp explain, blank hash": (
         lambda client: mcp_tools.explain(client, " "),
