@@ -18,7 +18,7 @@ and this script refuses what contradicts them:
 5. a `.poetry-version` that is not an exact `X.Y.Z`, or a Dockerfile or
    workflow that writes a Poetry version (`poetry==2.1`, `poetry>=2`, a
    `version:` input of `snok/install-poetry`) instead of reading that file,
-   or that installs Poetry without naming any version.
+   or that installs Poetry without naming any version. Comments are not read.
 
 Only the standard library is used: the script also serves the Node stacks.
 """
@@ -60,10 +60,13 @@ PNPM_VERSION = re.compile(r"^\s*version\s*:\s*\S")
 PNPM_ACTION = "pnpm/action-setup"
 POETRY_ACTION = "snok/install-poetry"
 POETRY_LITERAL = re.compile(r"\bpoetry\s*(?:==|>=|<=|~=|!=|<|>)\s*\d")
+# Up to the end of one command: `pip install x && poetry install` is fine.
 POETRY_UNPINNED = re.compile(
-    r"\b(?:pipx|pip3?|uv tool)\s+install\b(?:\s+-\S+)*"
-    r"\s+[\"']?poetry[\"']?(?=\s|$)"
+    r"\binstall\.python-poetry\.org\b"
+    r"|\b(?:pipx|pip3?|uv tool)\s+(?:install|run)\b[^;&|]*"
+    r"\s[\"']?poetry[\"']?(?=\s|$)"
 )
+COMMENT = re.compile(r"(?:^|\s)#.*")
 POETRY_EXACT = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -291,7 +294,10 @@ def check_poetry(root: Path) -> list[str]:
         ),
     ]
     for path in carriers:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = [
+            COMMENT.sub("", line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+        ]
         for number, line in enumerate(lines, start=1):
             where = f"{path.relative_to(root)}:{number}"
             if POETRY_LITERAL.search(line):
@@ -299,9 +305,9 @@ def check_poetry(root: Path) -> list[str]:
                     f"{where}: a Poetry version is written here; the pin is"
                     " .poetry-version"
                 )
-            elif POETRY_UNPINNED.search(line) or (
-                POETRY_ACTION in line and not _version_lines(lines, number)
-            ):
+            elif (
+                POETRY_UNPINNED.search(line) and ".poetry-version" not in line
+            ) or (POETRY_ACTION in line and not _version_lines(lines, number)):
                 problems.append(
                     f"{where}: Poetry is installed with no version; read"
                     " .poetry-version"
