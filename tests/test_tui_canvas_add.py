@@ -175,7 +175,7 @@ def test_nothing_is_done_in_a_window_too_small_to_show_it(
     shell.paste(MAGNET)
     wait(shell, 1)
     screen(shell, *small)
-    _press(shell, "enter", "q")
+    _press(shell, "enter")
     shell.scroll(1)
     assert _sent(client) == [] and not shell.finished
 

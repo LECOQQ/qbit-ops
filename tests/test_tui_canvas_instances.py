@@ -269,6 +269,28 @@ def test_a_welcome_too_small_to_show_is_left(target: Path, key: str) -> None:
     assert not said and not target.exists()
 
 
+@pytest.mark.parametrize("keys", ["", "a p", "/", "2 a c"])
+@pytest.mark.parametrize("size", [(79, 30), (120, 23), (12, 3)])
+def test_a_screen_too_small_is_left_whatever_was_open(
+    keys: str, size: tuple[int, int]
+) -> None:
+    shell = shell_on(library_client())
+    for key in ("2", *keys.split()):
+        shell.press_key(key)
+        wait(shell, 1)
+    opened = shell.stage.window is not None
+    said = shell.draw(*size).text()
+    assert "q Quit" in said
+    assert ("esc Close" in said) is (opened and size[0] > 20)
+
+    shell.press_key("escape")
+    assert shell.stage.window is None and not shell.finished
+    assert "esc Close" not in shell.draw(*size).text()
+
+    shell.press_key("q")
+    assert shell.finished
+
+
 def test_a_connection_is_saved_once_it_answered(
     target: Path, server: _FakeQbit
 ) -> None:

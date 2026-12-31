@@ -958,7 +958,6 @@ class OverviewPage(Page):
             Hint("+", "Add"),
             None,
             Hint("?", "Help"),
-            Hint("q", "Quit"),
         )
 
     def press_key(self, key: str) -> bool:
