@@ -13,7 +13,7 @@ from typing import NamedTuple, assert_never
 
 from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.features.trackers import tracker_host_or_none, without_keys
-from qbit_core.shared.parsers import format_bytes
+from qbit_core.shared.parsers import format_bytes, format_percentage
 from qbit_core.shared.query import (
     EXCLUDABLE,
     KEYS,
@@ -115,7 +115,7 @@ def condition(
             word, cause = "Stalled", "nothing arrives"
             if unseeded(torrent, trackers, connection_status):
                 word, cause = "No seeds", "nobody seeds it"
-            said = f"Stuck at {percent(torrent.progress)}: {cause}."
+            said = f"Stuck at {format_percentage(torrent.progress)}: {cause}."
             return Condition(Mood.WARNING, word, said)
         case TorrentVerdict.DOWNLOADING:
             return Condition(Mood.BUSY, "Downloading", _downloading(torrent))
@@ -153,7 +153,8 @@ def unseeded(
 def _stopped(torrent: TorrentSnapshot) -> str:
     if torrent.progress >= 1:
         return "Stopped. Resume it to seed again."
-    return f"Stopped at {percent(torrent.progress)}. Resume it to finish."
+    at = format_percentage(torrent.progress)
+    return f"Stopped at {at}. Resume it to finish."
 
 
 def _downloading(torrent: TorrentSnapshot) -> str:
@@ -170,11 +171,6 @@ def _seeding(torrent: TorrentSnapshot) -> str:
     if torrent.connected_leechers:
         return f"Seeding to {plural(torrent.connected_leechers, 'peer')}."
     return "Seeding."
-
-
-def percent(part: float) -> str:
-    """Never `100%` for a download that is not over."""
-    return f"{int(100 * part)}%"
 
 
 def seeds_of(torrent: TorrentSnapshot) -> int | None:

@@ -16,6 +16,7 @@ import pytest
 from qbit_core.errors import InvalidInputError
 from qbit_core.shared.parsers import (
     format_exact_duration,
+    format_percentage,
     parse_duration,
     parse_duration_window,
     parse_percentage,
@@ -445,6 +446,22 @@ def test_a_refused_duration_shows_an_example_first(value: str) -> None:
         parse_duration(value)
 
     assert re.search(r"'\d+d'", str(error.value)[:45])
+
+
+@pytest.mark.parametrize("decimals", [0, 1])
+@pytest.mark.parametrize("missing", [10.0**-power for power in range(1, 17)])
+def test_what_is_not_whole_never_reads_100(
+    missing: float, decimals: int
+) -> None:
+    assert 1 - missing < 1
+    assert not format_percentage(1 - missing, decimals).startswith("100")
+    assert float(format_percentage(1, decimals).rstrip("%")) == 100
+
+
+@pytest.mark.parametrize("hundredths", range(101))
+def test_a_whole_percentage_is_written_as_it_is(hundredths: int) -> None:
+    assert format_percentage(hundredths / 100) == f"{hundredths}%"
+    assert format_percentage(hundredths / 100, 1) == f"{hundredths}.0%"
 
 
 def test_every_parser_raises_the_same_local_input_error() -> None:

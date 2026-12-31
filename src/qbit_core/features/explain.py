@@ -31,7 +31,11 @@ from qbit_core.features.tracker_status import (
 from qbit_core.features.trackers import TrackerHealth
 from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
-from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.parsers import (
+    format_byte_rate,
+    format_bytes,
+    format_percentage,
+)
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     TorrentNotFoundError,
@@ -114,7 +118,7 @@ def format_evidence_value(evidence: Evidence) -> str:
     if value is None:
         return "(none)"
     if evidence.code == "progress" and isinstance(value, int | float):
-        return f"{value * 100:.1f}%"
+        return format_percentage(value, 1)
     if evidence.code in ("download_rate", "upload_rate") and isinstance(
         value, int | float
     ):
@@ -527,8 +531,9 @@ def _build_torrent_finding(
             return _finding(
                 verdict,
                 "Healthy downloading",
-                f"{name} is downloading at {_percent(snapshot.progress)} "
-                "with no observed issue.",
+                f"{name} is downloading at "
+                f"{format_percentage(snapshot.progress)} with no observed "
+                "issue.",
                 common,
                 _about(NextAction.INSPECT_TORRENT, snapshot),
             )
@@ -567,13 +572,6 @@ def _finding(
 
 def _about(action: NextAction, snapshot: TorrentSnapshot) -> NextStep:
     return NextStep(action, snapshot.hash)
-
-
-def _percent(progress: float) -> str:
-    """Round down, so that an incomplete torrent never reads 100%."""
-    if not math.isfinite(progress):
-        return "an unknown share"
-    return f"{math.floor(progress * 100 + 1e-9)}%"
 
 
 def _several(count: int, noun: str) -> str:
@@ -899,7 +897,7 @@ def _stopped_finding(
     return _finding(
         TorrentVerdict.STOPPED,
         "Torrent is stopped",
-        f"{name} is stopped at {_percent(snapshot.progress)}, and the "
+        f"{name} is stopped at {format_percentage(snapshot.progress)}, and the "
         "cause is not known: qBittorrent does not say who or what "
         "stopped it.",
         common,
@@ -971,7 +969,7 @@ def _still_finding(
     )
 
     title = "Stalled download"
-    lead = f"{name} is stalled at {_percent(snapshot.progress)}"
+    lead = f"{name} is stalled at {format_percentage(snapshot.progress)}"
     if verdict is TorrentVerdict.TRACKERS_FAILING:
         title = "Every tracker is failing"
         lead = f"{name} is seeding, but no tracker sends it peers"
