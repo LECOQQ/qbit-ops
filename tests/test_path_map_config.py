@@ -15,6 +15,7 @@ from qbit_ops.config import (
     ConfigError,
     _forget_project_env_history,
     describe_ignored_lines,
+    forget_path_pair,
     load_instance_config,
     load_path_map,
     load_qbit_config,
@@ -185,6 +186,31 @@ def test_writing_a_pair_keeps_every_other_line(user_file: Path) -> None:
         "\n\nOTHER=1\n"
     )
     assert stat.S_IMODE(user_file.stat().st_mode) == 0o600
+
+
+def test_a_pair_taken_out_keeps_every_other_line(user_file: Path) -> None:
+    before = f'# mine\n{_ONE}QBIT_PATH_MAP="/a=/x,/b=/y"  # the disks\n'
+    user_file.write_text(before + "OTHER=1\n")
+
+    forget_path_pair(None, "/a")
+
+    assert user_file.read_text() == (
+        f'# mine\n{_ONE}QBIT_PATH_MAP="/b=/y"  # the disks\nOTHER=1\n'
+    )
+    forget_path_pair(None, "/b")
+    assert user_file.read_text() == f"# mine\n{_ONE}OTHER=1\n"
+    assert load_path_map().pairs == ()
+
+
+def test_a_pair_the_shell_holds_is_not_taken_out(
+    user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("QBIT_PATH_MAP", "/a=/b")
+
+    with pytest.raises(ConfigError, match="QBIT_PATH_MAP"):
+        forget_path_pair(None, "/a")
+
+    assert user_file.read_text() == _ONE
 
 
 def test_a_pair_goes_to_the_instance_named(user_file: Path) -> None:

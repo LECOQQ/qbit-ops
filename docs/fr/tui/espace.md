@@ -4,7 +4,7 @@ description: "La page Space de qbit-ops tui dessine chaque torrent à sa taille,
 lang: fr
 translation: tui/space/
 ---
-<!-- translates: docs/tui/space.md 1731ca0b58e7 -->
+<!-- translates: docs/tui/space.md 27588466ceea -->
 
 # Space
 
@@ -45,7 +45,19 @@ Avec les deux, un torrent doit répondre aux deux. `ctrl+a` sélectionne tous le
 
 Un lien dur donne un second nom à un fichier, souvent dans votre médiathèque. Supprimer la copie du torrent ne libère alors rien. Pour les trouver, qbit-ops lit vos fichiers sur cet ordinateur : noms, tailles et nombres de liens. Il n'y écrit rien.
 
-Quand il n'en trouve aucun, Light Up affiche « files not found here ». `enter` demande alors où est le dossier de qBittorrent sur cet ordinateur : **Find the Files**. Voyez [où sont les fichiers](../reference/suppression-et-espace.md#-où-sont-les-fichiers).
+### Find the Files
+
+qBittorrent et cet ordinateur peuvent nommer le même disque différemment. Quand aucun de vos fichiers n'est trouvé, Light Up affiche « files not found here ». `enter` ouvre alors **Find the Files** : une ligne par disque de qBittorrent, quatre au plus. Tapez où il se trouve sur cet ordinateur :
+
+- qBittorrent tourne ici dans Docker : la partie du volume avant les deux-points. Avec `/mnt/films:/data/films`, tapez `/mnt/films` en face de `/data/films`. Si la ligne va plus loin, ajoutez la suite : `/mnt/films/new` en face de `/data/films/new`.
+- qBittorrent tourne sur un autre ordinateur, un NAS par exemple : le dossier où son disque est monté ici, comme `/Volumes/films` sur un Mac.
+- Le disque n'est pas sur cet ordinateur : laissez la ligne vide. Ses torrents restent « unknown ».
+
+Save cherche un de vos torrents dans chaque dossier et garde les dossiers où il en trouve un. Les autres lignes disent que rien n'a été trouvé. Un dossier déjà dans vos réglages est rempli d'avance : videz sa ligne pour l'en retirer.
+
+Sur un partage réseau, les liens durs peuvent rester « unknown » une fois les fichiers trouvés : macOS compte un seul lien pour chaque fichier d'un partage SMB.
+
+Des dossiers qui ont la même place libre comptent pour un seul disque. S'ils sont séparés sur cet ordinateur, écrivez chacun à la main : voyez [où sont les fichiers](../reference/suppression-et-espace.md#-où-sont-les-fichiers).
 
 ## ⌨️ Touches
 

@@ -51,9 +51,32 @@ A hardlink gives one file a second name, often in your media library. Deleting
 the torrent's copy then frees nothing. To find them, qbit-ops reads your files
 on this computer: names, sizes and link counts. It writes nothing there.
 
-When it finds none of them, Light Up says "files not found here". `enter` then
-asks where the folder of qBittorrent is on this computer: **Find the Files**.
-See [where the files are](../reference/deleting-and-space.md#-where-the-files-are).
+### Find the Files
+
+qBittorrent and this computer can name the same disk differently. When none of
+your files is found, Light Up says "files not found here". `enter` then opens
+**Find the Files**: a line for each disk of qBittorrent, four at most. Type
+where it is on this computer:
+
+- qBittorrent runs in Docker here: the part of the volume before the colon.
+  With `/mnt/films:/data/films`, type `/mnt/films` beside `/data/films`.
+  If the line goes deeper, add the rest: `/mnt/films/new` beside
+  `/data/films/new`.
+- qBittorrent runs on another computer, such as a NAS: the folder where its
+  disk is mounted here, such as `/Volumes/films` on a Mac.
+- The disk is not on this computer: leave the line empty. Its torrents stay
+  "unknown".
+
+Save looks for one of your torrents in each folder, and keeps the folders where
+it finds one. The other lines say that nothing was found. A folder already in
+your settings comes filled in: empty its line to take it out.
+
+On a network share, hardlinks can stay "unknown" once the files are found:
+macOS counts a single link for every file of an SMB share.
+
+Folders with the same free space count as one disk. If yours are apart on this
+computer, write each of them by hand: see
+[where the files are](../reference/deleting-and-space.md#-where-the-files-are).
 
 ## ⌨️ Keys
 

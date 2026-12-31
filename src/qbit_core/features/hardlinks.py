@@ -16,8 +16,13 @@ import stat
 import threading
 import time
 import unicodedata
-from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from itertools import pairwise
@@ -26,6 +31,7 @@ from typing import Any
 
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.shared_files import bytes_on_disk
+from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.shared.torrent_states import is_checking_state
 
@@ -43,9 +49,10 @@ __all__ = [
     "add_path_pair",
     "holds_known_torrent",
     "parse_path_map",
-    "qbittorrent_folder",
+    "qbittorrent_folders",
     "reread_links",
     "scan_hardlinks",
+    "without_path_pair",
 ]
 
 # A file counts from a tenth of the torrent's largest one: artwork, subtitles
@@ -54,6 +61,8 @@ BIG_FILE_SHARE = 10
 SCAN_TIME_LIMIT_SECONDS = 30.0
 # Of the files of a few torrents, while a question waits on the answer.
 REREAD_TIME_LIMIT_SECONDS = 2.0
+#: More folders than this side by side are taken for those of one disk.
+_FEW_FOLDERS = 4
 
 #: An instance name and a lowercase torrent hash.
 TorrentKey = tuple[str, str]
@@ -222,13 +231,20 @@ class HardlinkScan:
     _reads: Mapping[TorrentKey, _Read] = field(default_factory=dict, repr=False)
     _devices: frozenset[int] = field(default=frozenset(), repr=False)
 
-    def found(self, instance: str) -> bool:
-        """Whether the files of at least one torrent of `instance` were
-        read: with none, it is its paths that are not found here."""
-        return any(
-            key[0] == instance and read.files
-            for key, read in self._reads.items()
-        )
+    def found(
+        self, instance: str, torrents: Iterable[Any] | None = None
+    ) -> bool:
+        """Whether the files of at least one torrent of `instance`, among
+        `torrents` when given, were read: with none, it is its paths that
+        are not found here."""
+        if torrents is None:
+            return any(
+                key[0] == instance and read.files
+                for key, read in self._reads.items()
+            )
+        hashes = (get_field_as_string(t, "hash").lower() for t in torrents)
+        reads = (self._reads.get((instance, each)) for each in hashes)
+        return any(read is not None and read.files for read in reads)
 
     def freed_bytes(self, deleted: Iterable[TorrentKey]) -> int | None:
         """The bytes that removing the files of `deleted`, all together,
@@ -422,14 +438,20 @@ def add_path_pair(value: str, variable: str, there: str, here: str) -> str:
         raise InvalidInputError(
             f"{variable} cannot hold a path which is not valid text."
         ) from None
-    added = parse_path_map(f"{there}={here}", variable).pairs[0]
-    wanted = _folded(_server_segments(added[0]) or ())
-    kept = [
-        pair
+    added = "=".join(parse_path_map(f"{there}={here}", variable).pairs[0])
+    kept = without_path_pair(value, variable, there)
+    return f"{kept},{added}" if kept else added
+
+
+def without_path_pair(value: str, variable: str, there: str) -> str:
+    """The setting `value` which no longer says where `there` is, its other
+    pairs kept. Raises `InvalidInputError` as `parse_path_map` does."""
+    gone = _folded(_server_segments(there.strip()) or ("",))
+    return ",".join(
+        "=".join(pair)
         for pair in parse_path_map(value, variable).pairs
-        if _folded(_server_segments(pair[0]) or ()) != wanted
-    ]
-    return ",".join("=".join(pair) for pair in (*kept, added))
+        if _folded(_server_segments(pair[0]) or ()) != gone
+    )
 
 
 @dataclass(frozen=True, repr=False)
@@ -1009,22 +1031,109 @@ def reread_links(
     return replace(scan, _reads={**scan._reads, **done})
 
 
-def qbittorrent_folder(torrents: Iterable[Any]) -> str | None:
-    """The folder under which qBittorrent saves `torrents`, or the one it
-    saves most of them in when they share none; `None` without any."""
-    folders: Counter[_Segments] = Counter()
+def _as_reported(folder: _Segments) -> str:
+    head, *rest = folder
+    if head.startswith("//"):
+        return "\\\\" + "\\".join((head[2:], *rest))
+    return f"{'' if head == '/' else head}/{'/'.join(rest)}"
+
+
+def _holder[Top](
+    folder: _Segments, tops: Mapping[_Segments, Top], deepest: int
+) -> Top | None:
+    """The deepest of `tops`, by their folded parts, `deepest` at most, which
+    holds `folder`."""
+    folded = _folded(folder)
+    for parts in range(min(len(folded), deepest), 0, -1):
+        if (top := tops.get(folded[:parts])) is not None:
+            return top
+    return None
+
+
+def _told_disks(free_space: Iterable[DiskFreeSpace]) -> dict[_Segments, str]:
+    """The folders of the disks the free space tells apart, by their folded
+    parts."""
+    told = [one for one in free_space if one.free_bytes is not None]
+    # An older Web API gives the figure of the default folder alone.
+    if len(told) < 2:
+        return {}
+    tops: dict[_Segments, DiskFreeSpace] = {}
+    for one in (*free_space_by_disk(told), *told):
+        if (folder := _server_segments(one.path)) is None:
+            continue
+        top = _holder(folder, tops, len(folder))
+        # The name of a disk does not always hold every path of it.
+        if top is None or len(free_space_by_disk((top, one))) > 1:
+            tops[_folded(folder)] = one
+    return {parts: one.path for parts, one in tops.items()}
+
+
+def _guessed_disks(
+    folders: Collection[_Segments], used: Iterable[_Segments]
+) -> dict[_Segments, str]:
+    """The folders which hold `folders`, by their folded parts, when only
+    their paths tell the disks: those side by side under the folder they
+    share, or that one when they are many. qBittorrent also saves in `used`:
+    nothing is mounted under a folder it saves in."""
+    beside: dict[_Segments, dict[_Segments, _Segments]] = {}
+    top: _Segments = ()
+    for folder in sorted({*folders, *used}, key=_folded):
+        if not top or _folded(folder[: len(top)]) != _folded(top):
+            top = folder
+        if folder in folders:
+            # `/srv` and `/mnt` share nothing which can be found here.
+            beside.setdefault(_folded(top)[:2], {})[_folded(top)] = top
+    shared: dict[_Segments, str] = {}
+    apart: dict[_Segments, str] = {}
+    for held in beside.values():
+        depth = len(os.path.commonprefix(list(held)))
+        for folder in held.values():
+            for tops, parts in ((shared, depth), (apart, depth + 1)):
+                cut = folder[:parts]
+                tops.setdefault(_folded(cut), _as_reported(cut))
+    return shared if len(apart) > _FEW_FOLDERS else apart
+
+
+def qbittorrent_folders(
+    torrents: Iterable[Any],
+    *,
+    free_space: Sequence[DiskFreeSpace] = (),
+    placed: Iterable[str] = (),
+) -> dict[str, list[Any]]:
+    """The folders of qBittorrent to find here, one per disk, each with the
+    torrents saved under it, those with the most torrents first.
+
+    `free_space` is what `read_free_space` read: `free_space_by_disk` says
+    which paths are on one disk. For the others, their paths alone do.
+    `placed` are the folders a path map names: each is taken as it is, and
+    what it holds is in no other.
+    """
+    saved: dict[_Segments, list[Any]] = {}
     for item in torrents:
         if segments := _server_segments(get_field_as_string(item, "save_path")):
-            folders[segments] += 1
-    if not folders:
-        return None
-    first, last = min(folders), max(folders)
-    # One part at a time: comparing whole beginnings is quadratic.
-    shared = 0
-    while shared < len(first) and first[shared] == last[shared]:
-        shared += 1
-    head, *rest = first[:shared] if shared > 1 else folders.most_common(1)[0][0]
-    return f"{'' if head == '/' else head}/{'/'.join(rest)}"
+            saved.setdefault(segments, []).append(item)
+    named = {
+        _folded(segments): path
+        for path in placed
+        if (segments := _server_segments(path)) is not None
+    }
+    used = filter(None, (_server_segments(one.path) for one in free_space))
+    # Of every folder: a disk keeps its name once those beside it are placed.
+    tops = [
+        (each, max(map(len, each), default=0))
+        for each in (
+            named,
+            _told_disks(free_space),
+            _guessed_disks(saved, used),
+        )
+    ]
+    found: dict[str, list[Any]] = {}
+    for folder, held in saved.items():
+        top = next(filter(None, (_holder(folder, *each) for each in tops)))
+        found.setdefault(top, []).extend(held)
+    return dict(
+        sorted(found.items(), key=lambda each: (-len(each[1]), each[0]))
+    )
 
 
 def holds_known_torrent(
