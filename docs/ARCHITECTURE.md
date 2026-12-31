@@ -131,15 +131,17 @@ prompts, applies, or is refused (dry-run by default), and the TUI adds
 a refresh after APPLY.
 
 APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
-in the CLI and the controller's `apply_*` methods in the TUI; the MCP
-server does not. It reads the values the plan alters (`features/undo.py`)
-and writes them before the first mutation call, so a killed process
-leaves them. A
-change that fails or is interrupted keeps only what it did alter; with a
-call left unanswered it keeps every value, as qBittorrent may still
-carry it out. A journal that cannot be written never stops the change.
-`undo` builds its plan again after its question, and applies only a plan
-equal to the one shown.
+in the CLI, the controller's `apply_*` methods in the TUI and
+`mcp/actions.py` in the MCP server. It reads the values the plan alters
+(`features/undo.py`) and writes them before the first mutation call, so a
+killed process leaves them. After a change that failed, it reads them again
+to keep only what was altered. It keeps every value when the change was
+interrupted or a call left unanswered, as qBittorrent may still carry it out,
+and when the login was refused, as it then reads nothing more. A journal that
+cannot be written never stops the change. Two changes leave no record: a
+reannounce, which alters no value, and the TUI's `apply_add_plan`, which adds
+one torrent. `undo` builds its plan again after its question, and applies only
+a plan equal to the one shown.
 
 A TUI preview runs SELECT again: its plan is built from a complete
 `torrents_info()` read taken for it, never from the listing the screen
