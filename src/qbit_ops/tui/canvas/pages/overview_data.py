@@ -21,7 +21,7 @@ from qbit_core.features.peers import (
 )
 from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from qbit_core.features.status import InstanceStats
-from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_core.shared.torrent_states import TorrentSnapshot, TorrentVerdict
 from qbit_ops.tui.canvas.figures import (
     counted,
     plural,
@@ -39,7 +39,13 @@ from qbit_ops.tui.canvas.pages.history_data import (
     local_today,
     today_together,
 )
-from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
+from qbit_ops.tui.canvas.pages.torrents_data import (
+    is_seed,
+    judged,
+    seconds_left,
+    seeds_of,
+    unseeded,
+)
 from qbit_ops.tui.canvas.together import key, split
 from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.state import TuiState
@@ -171,7 +177,7 @@ def _summed(read: list[tuple[Source, InstanceStats]]) -> OverviewData:
     today = today_together(histories, len(read) - len(histories), local_today())
     return OverviewData(
         seeding=sum(
-            _is_seeding(torrent)
+            is_seed(torrent) is True
             for source, _ in read
             for torrent in source.library
         ),
@@ -209,12 +215,6 @@ def _on_instance(instance: str, reading: TorrentTraffic) -> TorrentTraffic:
         replace(peer, torrent_hash=name) for peer in reading.connected
     )
     return replace(reading, torrent_hash=name, connected=connected)
-
-
-def _is_seeding(torrent: TorrentSnapshot) -> bool:
-    return torrent.progress >= 1 and not (
-        torrent.is_paused or torrent.has_error
-    )
 
 
 #: How a peer was found, by the source `qbit_core` names. qBittorrent says
@@ -314,12 +314,12 @@ def _attention(
         for source, stats in read
         if stats.connection_status == "disconnected"
     ]
-    torrents = [
-        (source.instance, torrent)
-        for source, _ in read
-        for torrent in source.library
-    ]
-    failed = [pair for pair in torrents if pair[1].has_error]
+    held: dict[TorrentVerdict, list[tuple[Source, TorrentSnapshot]]] = {}
+    for source, _ in read:
+        for torrent in source.library:
+            verdict = judged(torrent, source.state.trackers.current)
+            held.setdefault(verdict, []).append((source, torrent))
+    failed = held.get(TorrentVerdict.ERROR)
     if failed:
         missing = sum(1 for _, one in failed if one.state == "missingFiles")
         detail = "stopped on an error"
@@ -328,8 +328,7 @@ def _attention(
         if missing == len(failed):
             detail = "files are missing"
         title = f"{plural(len(failed), 'torrent')} failed"
-        first = key(failed[0][0], failed[0][1].hash)
-        found.append(Attention(Severity.ERROR, title, detail, first))
+        found.append(Attention(Severity.ERROR, title, detail, _named(failed)))
     read_trackers = [
         (source, trackers)
         for source, _ in read
@@ -343,13 +342,34 @@ def _attention(
             if source.instance not in offline
         ]
     )
-    stalled = [pair for pair in torrents if pair[1].state == "stalledDL"]
+    refused = [
+        (source, torrent)
+        for source, torrent in held.get(TorrentVerdict.TRACKERS_FAILING, ())
+        if source.instance not in offline and not _is_said(source, torrent)
+    ]
+    if refused:
+        title = f"{plural(len(refused), 'seed')} failing"
+        detail = f"{'its' if len(refused) == 1 else 'their'} announces fail"
+        found.append(Attention(Severity.ERROR, title, detail, _named(refused)))
+    stalled = held.get(TorrentVerdict.STALLED)
     if stalled:
         title = f"{plural(len(stalled), 'download')} stalled"
-        detail = _why_stalled([seeds_of(torrent) for _, torrent in stalled])
-        first = key(stalled[0][0], stalled[0][1].hash)
-        found.append(Attention(Severity.WARNING, title, detail, first))
-    found += _unregistered(read_trackers)
+        detail = _why_stalled(stalled)
+        found.append(
+            Attention(Severity.WARNING, title, detail, _named(stalled))
+        )
+    found += _unregistered(
+        held.get(TorrentVerdict.UNREGISTERED, ()),
+        # With torrents left unread, there may be more.
+        partial=any(trackers.partial for _, trackers in read_trackers),
+    )
+    unknown = held.get(TorrentVerdict.UNKNOWN)
+    if unknown:
+        title = f"{plural(len(unknown), 'torrent')} unknown"
+        detail = "a state not known here"
+        found.append(
+            Attention(Severity.WARNING, title, detail, _named(unknown))
+        )
     for source, stats in read:
         if stats.connection_status == "firewalled":
             title = "Nobody can reach you"
@@ -372,6 +392,21 @@ def _attention(
         for instance in offline
     ]
     return tuple(found[:ATTENTION_SHOWN])
+
+
+def _named(held: Sequence[tuple[Source, TorrentSnapshot]]) -> str:
+    """The first of them, as `together.key` names it."""
+    source, torrent = held[0]
+    return key(source.instance, torrent.hash)
+
+
+def _is_said(source: Source, torrent: TorrentSnapshot) -> bool:
+    """Whether the trackers of `torrent` are among those said to fail."""
+    trackers = source.state.trackers.current
+    return trackers is not None and all(
+        trackers.answers.get(host) is False
+        for host in trackers.hosts.get(torrent.hash, ())
+    )
 
 
 def _on(instance: str, alone: str) -> str:
@@ -436,20 +471,13 @@ def _tells_a_refusal(state: TuiState) -> bool:
 
 
 def _unregistered(
-    readings: Sequence[tuple[Source, TrackerReading]],
+    held: Sequence[tuple[Source, TorrentSnapshot]], *, partial: bool
 ) -> list[Attention]:
     """The torrents still there that no tracker registers any more."""
-    lost = [
-        key(source.instance, one.hash)
-        for source, trackers in readings
-        for one in source.library
-        if one.hash in trackers.unregistered
-    ]
+    lost = [key(source.instance, torrent.hash) for source, torrent in held]
     count = len(lost)
     if not count:
         return []
-    # With torrents left unread, there may be more.
-    partial = any(trackers.partial for _, trackers in readings)
     more = "+" if partial else ""
     title = f"{counted(count)}{more} unregistered"
     them = "it" if count == 1 and not more else "them"
@@ -466,13 +494,22 @@ def _unregistered(
     ]
 
 
-def _why_stalled(seeds: Sequence[int | None]) -> str:
-    alone = seeds.count(0)
-    if alone == len(seeds):
+def _why_stalled(held: Sequence[tuple[Source, TorrentSnapshot]]) -> str:
+    alone = 0
+    for source, torrent in held:
+        stats = source.state.instance_stats
+        alone += unseeded(
+            torrent,
+            source.state.trackers.current,
+            stats and stats.connection_status,
+        )
+    if alone == len(held):
         return "nobody seeds it" if alone == 1 else "nobody seeds them"
     if alone:
         return f"nobody seeds {counted(alone)} of them"
-    return "nothing arrives" if None in seeds else "seeds do not answer"
+    if all(seeds_of(torrent) for _, torrent in held):
+        return "seeds do not answer"
+    return "nothing arrives"
 
 
 def _arriving(

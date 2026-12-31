@@ -9,7 +9,7 @@ from datetime import datetime
 from difflib import get_close_matches
 from enum import Enum
 from operator import itemgetter
-from typing import NamedTuple
+from typing import NamedTuple, assert_never
 
 from qbit_core.features.shared_files import FreedEstimate
 from qbit_core.features.trackers import tracker_host_or_none, without_keys
@@ -28,7 +28,12 @@ from qbit_core.shared.sorting import (
     TorrentSortField,
     sort_torrent_snapshots,
 )
-from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_core.shared.torrent_states import (
+    TorrentSnapshot,
+    TorrentVerdict,
+    judge_torrent,
+    lacks_a_seed,
+)
 from qbit_ops.tui.canvas.figures import (
     counted,
     days,
@@ -51,10 +56,6 @@ class Mood(Enum):
     ERROR = "×"
 
 
-#: The moods that ask for a look.
-_ALARMS = (Mood.WARNING, Mood.ERROR)
-
-
 class Condition(NamedTuple):
     """The state of a torrent in one or two words, then in one sentence."""
 
@@ -63,71 +64,106 @@ class Condition(NamedTuple):
     why: str
 
 
-def condition(
-    torrent: TorrentSnapshot, trackers: TrackerReading | None = None
-) -> Condition:
-    """Only what the listing and a reading of the trackers prove: a cause
-    they do not give is not told."""
-    state, done = torrent.state, torrent.progress >= 1
-    if state == "missingFiles":
-        return Condition(
-            Mood.ERROR, "Files missing", "qBittorrent does not find its files."
-        )
-    if torrent.has_error:
-        return Condition(
-            Mood.ERROR, "Error", "qBittorrent stopped it on an error."
-        )
-    if torrent.is_paused:
-        said = "Stopped. Resume it to seed again."
-        if not done:
-            said = f"Stopped at {percent(torrent.progress)}."
-            said += " Resume it to finish."
-        return Condition(Mood.QUIET, "Stopped", said)
-    if torrent.is_checking:
-        word = "Moving" if state == "moving" else "Checking"
-        return Condition(Mood.QUIET, word, "qBittorrent works on its files.")
-    if state.startswith("queued"):
-        return Condition(Mood.QUIET, "Queued", "It waits its turn.")
-    if "meta" in state.lower():
-        return Condition(
-            Mood.BUSY, "Metadata", "Waiting for its name and its files."
-        )
-    if state in ("downloading", "forcedDL", "stalledDL"):
-        return _downloading(torrent)
-    if trackers and torrent.hash in trackers.silent:
-        said = "Its tracker does not answer. The torrent still seeds to"
-        return Condition(
-            Mood.ERROR, "Tracker silent", f"{said} the peers it knows."
-        )
-    if trackers and torrent.hash in trackers.unregistered:
-        said = "Its tracker no longer knows this torrent. Seeding it brings"
-        return Condition(Mood.WARNING, "Unregistered", f"{said} nothing there.")
-    if torrent.upload_rate:
-        return Condition(Mood.BUSY, "Seeding", _seeding(torrent))
-    if state in ("uploading", "forcedUP", "stalledUP"):
-        said = "Seeding, and nobody is asking for it right now."
-        return Condition(Mood.QUIET, "Idle", said)
-    return Condition(
-        Mood.QUIET, "Unknown", "qBittorrent reports a state unknown here."
+def judged(
+    torrent: TorrentSnapshot,
+    trackers: TrackerReading | None = None,
+    name: str | None = None,
+) -> TorrentVerdict:
+    """The answer of `explain`, from what was read of its trackers. `name`
+    is what `trackers` calls it, when not by its hash."""
+    if trackers is None:
+        return judge_torrent(torrent)
+    name = name or torrent.hash
+    return judge_torrent(
+        torrent,
+        failing=name in trackers.failing,
+        unregistered=name in trackers.unregistered,
     )
 
 
-def _downloading(torrent: TorrentSnapshot) -> Condition:
-    seeds = seeds_of(torrent)
-    if torrent.state == "stalledDL":
-        at = f"Stuck at {percent(torrent.progress)}"
-        if seeds == 0:
+def condition(
+    torrent: TorrentSnapshot,
+    trackers: TrackerReading | None = None,
+    connection_status: str | None = None,
+) -> Condition:
+    """The words and the sign of what `judged` answers."""
+    verdict = judged(torrent, trackers)
+    match verdict:
+        case TorrentVerdict.ERROR:
+            if torrent.state == "missingFiles":
+                word, said = "Files missing", "does not find its files"
+            else:
+                word, said = "Error", "stopped it on an error"
+            return Condition(Mood.ERROR, word, f"qBittorrent {said}.")
+        case TorrentVerdict.STOPPED:
+            return Condition(Mood.QUIET, "Stopped", _stopped(torrent))
+        case TorrentVerdict.CHECKING:
+            word = "Moving" if torrent.state == "moving" else "Checking"
+            said = "qBittorrent works on its files."
+            return Condition(Mood.QUIET, word, said)
+        case TorrentVerdict.QUEUED:
+            return Condition(Mood.QUIET, "Queued", "It waits its turn.")
+        case TorrentVerdict.UNREGISTERED:
+            said = "Its tracker no longer knows this torrent. Announcing it"
             return Condition(
-                Mood.WARNING, "No seeds", f"{at}: nobody seeds it."
+                Mood.WARNING, "Unregistered", f"{said} brings nothing there."
             )
-        return Condition(Mood.WARNING, "Stalled", f"{at}: nothing arrives.")
-    said = "Downloading"
+        case TorrentVerdict.FETCHING_METADATA:
+            said = "Waiting for its name and its files."
+            return Condition(Mood.BUSY, "Metadata", said)
+        case TorrentVerdict.STALLED:
+            word, cause = "Stalled", "nothing arrives"
+            if unseeded(torrent, trackers, connection_status):
+                word, cause = "No seeds", "nobody seeds it"
+            said = f"Stuck at {percent(torrent.progress)}: {cause}."
+            return Condition(Mood.WARNING, word, said)
+        case TorrentVerdict.DOWNLOADING:
+            return Condition(Mood.BUSY, "Downloading", _downloading(torrent))
+        case TorrentVerdict.TRACKERS_FAILING:
+            said = "Its announces fail. The torrent still seeds to"
+            return Condition(
+                Mood.ERROR, "Announces fail", f"{said} the peers it knows."
+            )
+        case TorrentVerdict.SEEDING:
+            return Condition(Mood.BUSY, "Seeding", _seeding(torrent))
+        case TorrentVerdict.IDLE:
+            said = "Seeding, and nobody is asking for it right now."
+            return Condition(Mood.QUIET, "Idle", said)
+        case TorrentVerdict.UNKNOWN:
+            said = "qBittorrent reports a state unknown here."
+            return Condition(Mood.WARNING, "Unknown", said)
+        case _:
+            assert_never(verdict)
+
+
+def unseeded(
+    torrent: TorrentSnapshot,
+    trackers: TrackerReading | None,
+    connection_status: str | None,
+) -> bool:
+    """Whether a stalled download has nobody to finish it, as `explain`
+    proves it: trackers which all fail are said first."""
+    heard = trackers is not None and torrent.hash in trackers.heard
+    failing = trackers is not None and torrent.hash in trackers.failing
+    return not failing and lacks_a_seed(
+        torrent, heard=heard, connection_status=connection_status
+    )
+
+
+def _stopped(torrent: TorrentSnapshot) -> str:
+    if torrent.progress >= 1:
+        return "Stopped. Resume it to seed again."
+    return f"Stopped at {percent(torrent.progress)}. Resume it to finish."
+
+
+def _downloading(torrent: TorrentSnapshot) -> str:
+    seeds, said = seeds_of(torrent), "Downloading"
     if seeds:
         said += f" from {plural(seeds, 'seed')}"
     left = seconds_left(torrent)
     if left is not None:
         said += f", done in about {time_left(left)}"
-    return Condition(Mood.BUSY, "Downloading", f"{said}.")
+    return f"{said}."
 
 
 def _seeding(torrent: TorrentSnapshot) -> str:
@@ -172,10 +208,16 @@ def views_of(
     torrent: TorrentSnapshot, trackers: TrackerReading | None = None
 ) -> tuple[bool, ...]:
     """Which of `VIEWS` show it. One pass: a library can be large."""
-    stopped, done = torrent.is_paused, torrent.progress >= 1
-    runs = not (stopped or torrent.has_error)
-    alarms = condition(torrent, trackers).mood in _ALARMS
-    return True, runs and not done, runs and done, stopped, alarms
+    seeds, alarms = is_seed(torrent), judged(torrent, trackers).needs_a_look
+    return True, seeds is False, seeds is True, torrent.is_paused, alarms
+
+
+def is_seed(torrent: TorrentSnapshot) -> bool | None:
+    """Whether a torrent that runs has everything, sending or not, as in
+    qBittorrent's own list. `state:seeding` asks for those that send."""
+    if torrent.is_paused or torrent.has_error:
+        return None
+    return torrent.progress >= 1
 
 
 # -- order -------------------------------------------------------------------
@@ -276,17 +318,20 @@ def _activity(
 ) -> tuple[int, float, int, str, str]:
     """What arrives, what is stuck, what is sent, then what rests, those
     a tracker leaves in doubt first."""
-    left, mood = seconds_left(torrent), condition(torrent).mood
+    left, verdict = seconds_left(torrent), judged(torrent)
     if left is not None:
         rank = 0
-    elif mood in _ALARMS:
+    elif verdict.needs_a_look:
         rank = 1
-    elif torrent.upload_rate or mood is Mood.BUSY:
+    elif torrent.upload_rate or verdict in (
+        TorrentVerdict.DOWNLOADING,
+        TorrentVerdict.FETCHING_METADATA,
+    ):
         rank = 2
     elif torrent.is_paused:
         rank = 5
     else:
-        rank = 3 if condition(torrent, trackers).mood in _ALARMS else 4
+        rank = 3 if judged(torrent, trackers).needs_a_look else 4
     return (
         rank,
         left or 0.0,

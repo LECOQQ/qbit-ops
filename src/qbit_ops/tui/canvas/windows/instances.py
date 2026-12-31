@@ -27,6 +27,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     local_today,
     today_together,
 )
+from qbit_ops.tui.canvas.pages.torrents_data import is_seed
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import STILL, Instance, Stage
 from qbit_ops.tui.canvas.strokes import figure
@@ -679,12 +680,7 @@ class InstancesWindow(_Listing):
 def _held(
     library: Sequence[TorrentSnapshot], states: Sequence[TuiState]
 ) -> list[Value]:
-    #: Of those which run, whether each one is complete.
-    done = [
-        torrent.progress >= 1
-        for torrent in library
-        if not (torrent.is_paused or torrent.has_error)
-    ]
+    done = [is_seed(torrent) for torrent in library]
     stats = [s.instance_stats for s in states]
     free = [None if each is None else each.free_space_bytes for each in stats]
     sizes = [t.size if t.size >= 0 else None for t in library]

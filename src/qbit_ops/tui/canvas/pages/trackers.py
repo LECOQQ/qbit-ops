@@ -37,12 +37,12 @@ from qbit_ops.tui.canvas.listing import (
 )
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages import trackers_small
+from qbit_ops.tui.canvas.pages.space_data import LEGEND, Kind
 from qbit_ops.tui.canvas.pages.trackers_data import (
     BY_STATE,
     ORDERS,
     VIEWS,
     Condition,
-    Mark,
     Marks,
     Order,
     Sums,
@@ -90,17 +90,17 @@ def _lent_to_names(trackers: Sequence[Tracker], name: int, state: int) -> int:
 
 
 #: How many torrents of each kind, and their grid.
-type _Laid = tuple[list[tuple[Mark, int]], Marks]
+type _Laid = tuple[list[tuple[Kind, int]], Marks]
 
 
-def _mark_inks(palette: Palette) -> dict[str, Colour]:
+def _mark_inks(palette: Palette) -> dict[Kind, Colour]:
     return {
-        "error": palette.error,
-        "warning": palette.warning,
-        "upload": palette.upload[1],
-        "download": palette.download[1],
-        "faint": mix(palette.background, palette.faint, 0.75),
-        "line": mix(palette.background, palette.faint, 0.6),
+        Kind.FAILING: palette.error,
+        Kind.LOST: palette.warning,
+        Kind.SENDING: palette.upload[1],
+        Kind.RECEIVING: palette.download[1],
+        Kind.QUIET: mix(palette.background, palette.faint, 0.75),
+        Kind.STOPPED: mix(palette.background, palette.faint, 0.6),
     }
 
 
@@ -320,7 +320,7 @@ class TrackersPage(Page):
         self._menu_at = (0, 0)
         #: The marks last laid out, from what, and in what room.
         self._marks: (
-            tuple[tuple[object, object], tuple[int, int], _Laid] | None
+            tuple[tuple[object, ...], tuple[int, int], _Laid] | None
         ) = None
 
     # -- the list ------------------------------------------------------------
@@ -786,13 +786,14 @@ class TrackersPage(Page):
             said = f"One mark for {counted(marks.per_mark)} torrents"
         frame.write(grid, top - 1, said, palette.faint)
         inks = _mark_inks(palette)
-        for row, (mark, count) in enumerate(counts, start=top + 1):
-            frame.write(x + 3, row, mark.sign, inks[mark.ink], bold=True)
-            frame.write(x + 5, row, mark.title, palette.soft)
-            frame.write_right(x + 24, row, counted(count), palette.text)
+        for row, (kind, count) in enumerate(counts, start=top + 1):
+            sign, title = LEGEND[kind]
+            frame.write(x + 3, row, sign, inks[kind], bold=True)
+            frame.write(x + 5, row, title, palette.soft)
+            frame.write_right(x + 26, row, counted(count), palette.text)
         shown = marks.cells[: marks.columns * lines]
-        for number, (glyph, mark, moved) in enumerate(shown):
-            ink = inks[mark.ink]
+        for number, (glyph, kind, moved) in enumerate(shown):
+            ink = inks[kind]
             if moved:
                 glow = 0.55 + 0.45 * strength(moved, 9 * 1024**2)
                 ink = mix(palette.faint, ink, glow)
@@ -801,14 +802,15 @@ class TrackersPage(Page):
 
     def _laid(self, tracker: Tracker, width: int, lines: int) -> _Laid:
         """Sorting a large library is done once per reading, not per image."""
-        source, fitted = (tracker, self._torrents), (width, lines)
+        source = tracker, self._torrents, self._merged
+        fitted = width, lines
         if self._marks is not None:
             held, held_fitted, laid = self._marks
             if all(map(is_, held, source)) and held_fitted == fitted:
                 return laid
-        kinds = marked(tracker, self._torrents)
+        kinds = marked(*source)
         laid = (
-            [(mark, len(torrents)) for mark, torrents in kinds],
+            [(kind, len(torrents)) for kind, torrents in kinds],
             fit_marks(kinds, width, lines),
         )
         self._marks = source, fitted, laid
