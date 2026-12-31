@@ -658,6 +658,26 @@ def test_a_folder_found_where_qbittorrent_says_needs_no_setting(
     assert done == [(None, "/data/b", str(two)), "read"]
 
 
+@pytest.mark.parametrize("found", (False, True))
+def test_a_folder_typed_as_qbittorrent_names_it_is_looked_for(
+    found: bool, here: Path, done: list[Any], settings: Path
+) -> None:
+    shell = shell_on(_client())
+    if found:
+        settings.write_text(f"{_ONE}QBIT_PATH_MAP=/downloads={here}\n")
+        library = LinkLibrary(
+            "", shell.stage.controller.listed_torrents, load_path_map()
+        )
+        shell.stage.links = scan_hardlinks([library])
+        assert shell.stage.links.found("", library.torrents)
+    _shown(shell, done)
+
+    _enter(shell, "/downloads")
+
+    assert _line(shell, "/downloads") == "no torrent in /downloads"
+    assert done == []
+
+
 _SOME = "some not found here"
 
 
