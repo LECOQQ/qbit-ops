@@ -241,6 +241,35 @@ def test_a_hole_in_a_silence_outlives_a_restart() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("minutes", "whole"), [(15, True), (65, True), (66, False)]
+)
+def test_a_silence_read_on_a_schedule_has_no_hole(
+    minutes: int, whole: bool
+) -> None:
+    started = False
+    for turn, answers in enumerate((True, False, False, True)):
+        recorder = _recorder()
+        recorder.observe(
+            library_reading(
+                [_torrent()],
+                at=NOON + timedelta(minutes=minutes * turn),
+                tracker_answers={"one.example": answers},
+            )
+        )
+        recorder.close()
+        if turn == 1:
+            state = load_history(history_path(HOST)).state
+            started = state is not None and state.saw_start("one.example")
+
+    events = load_history(history_path(HOST)).events
+    assert started is whole
+    assert [(event.kind, event.observed) for event in events] == [
+        ("tracker_silent", True),
+        ("tracker_back", whole),
+    ]
+
+
 def test_the_last_answer_of_a_tracker_outlives_a_restart() -> None:
     def reading(minute: int, answers: bool) -> LibraryReading:
         return library_reading(

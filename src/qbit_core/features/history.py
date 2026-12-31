@@ -66,9 +66,9 @@ __all__ = [
 ]
 
 MIDNIGHT_SLACK_SECONDS = 300
-#: Two readings on either side of midnight share a day up to this far apart:
-#: an hour, the longest schedule offered, and what a late run adds.
-_SAME_DAY_SECONDS = 3900
+#: Two readings in a row leave no hole between them up to this far apart: an
+#: hour, the longest schedule offered, and what a late run adds.
+_IN_A_ROW_SECONDS = 3900
 
 
 @dataclass(frozen=True)
@@ -123,7 +123,7 @@ class Silence:
     """A tracker or an instance that has not answered since `since`.
 
     `last` is the latest reading that said something about it, `watched`
-    that no two of them were more than `MIDNIGHT_SLACK_SECONDS` apart.
+    that no two of them were more than `_IN_A_ROW_SECONDS` apart.
     """
 
     since: int
@@ -159,7 +159,7 @@ class RecorderState:
         silence, heard = self.silent_trackers.get(host), self.answered.get(host)
         if silence is None or heard is None:
             return False
-        return _close(heard, silence.since)
+        return _in_a_row(heard, silence.since)
 
 
 @dataclass(frozen=True)
@@ -902,7 +902,7 @@ def _day_between(earlier: int, later: int, zone: tzinfo | None) -> date | None:
     since, until = local_day(earlier, zone), local_day(later, zone)
     if since == until:
         return until
-    if later - earlier > _SAME_DAY_SECONDS:
+    if not _in_a_row(earlier, later):
         return None
     start = datetime(until.year, until.month, until.day, tzinfo=zone)
     midnight = start.timestamp()
@@ -955,7 +955,7 @@ def _arrived(
 
 def _heard(silence: Silence, at: int) -> Silence:
     """`silence` once a reading at `at` says something about it."""
-    watched = silence.watched and _close(silence.last, at)
+    watched = silence.watched and _in_a_row(silence.last, at)
     return Silence(silence.since, at, watched)
 
 
@@ -1023,12 +1023,16 @@ def _last_answers(
     return {
         host: when
         for host, when in heard.items()
-        if host in silent or _close(when, at)
+        if host in silent or _in_a_row(when, at)
     }
 
 
 def _close(earlier: int, later: int) -> bool:
     return later - earlier <= MIDNIGHT_SLACK_SECONDS
+
+
+def _in_a_row(earlier: int, later: int) -> bool:
+    return later - earlier <= _IN_A_ROW_SECONDS
 
 
 def _known(value: int | None, fallback: int | None) -> int | None:
