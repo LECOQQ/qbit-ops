@@ -273,7 +273,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
-    _send_the_probe_bare(client)
+    _watch_what_is_sent(client, guard)
     if send_while is not None:
         _hear_writes()
         client._request = _checked_at_each_write(client._request, gate.check)
@@ -297,9 +297,14 @@ def create_qbit_client(
     return client
 
 
-def _send_the_probe_bare(client: Any) -> None:
+class _HttpsAnnounced(RequestException):
+    """A request kept from HTTP: the server has announced HTTPS."""
+
+
+def _watch_what_is_sent(client: Any, guard: _RedirectGuard) -> None:
     """Send the library's `HEAD`, which tells HTTP from HTTPS, with no
-    `Authorization` header and no cookie, at every hop.
+    `Authorization` header and no cookie, at every hop; and nothing else over
+    HTTP once `guard` saw the server announce HTTPS.
 
     Set on each session: this one, and those the library builds again.
     """
@@ -308,22 +313,25 @@ def _send_the_probe_bare(client: Any) -> None:
         return
     reset = client._trigger_session_initialization
 
-    def bare() -> None:
+    def watched() -> None:
         reset()
         session = client._session
         send = session.send
 
         # `requests` sends every hop through here, with its headers set.
-        def stripped(request: PreparedRequest, **kwargs: Any) -> Any:
+        def checked(request: PreparedRequest, **kwargs: Any) -> Any:
             if request.method == "HEAD":
                 request.headers.pop("Authorization", None)
                 request.headers.pop("Cookie", None)
+            # Stay on HTTPS once the server has announced it.
+            elif guard.https_announced and urlsplit(request.url)[0] == "http":
+                raise _HttpsAnnounced
             return send(request, **kwargs)
 
-        session.send = stripped
+        session.send = checked
 
-    client._trigger_session_initialization = bare
-    bare()
+    client._trigger_session_initialization = watched
+    watched()
 
 
 def _keep_the_session_cookie(client: Any) -> None:
@@ -678,6 +686,11 @@ def _unreachable_text(
         return f"No answer in time from qBittorrent at {shown}."
     if _certificate_refused(error):
         return f"The certificate of qBittorrent at {shown} was not accepted."
+    if isinstance(raised, _HttpsAnnounced):
+        return (
+            f"Unable to connect to qBittorrent at {shown} over HTTPS, which "
+            f"that server uses. Set {HOST_VARIABLE} to its https:// address."
+        )
     return f"Unable to connect to qBittorrent at {shown}."
 
 
@@ -830,21 +843,29 @@ class _RedirectGuard:
     """Refuse a redirect off the configured server before it is followed.
 
     The library's `HEAD`, which tells HTTP from HTTPS, is the exception: it
-    carries nothing (`_send_the_probe_bare`), and the library keeps only the
+    carries nothing (`_watch_what_is_sent`), and the library keeps only the
     scheme it ends on, for the configured server. So it is followed, but
     never off HTTPS. Its first refusal is kept, to be said if the connection
-    fails. The requests after it are judged like any other.
+    fails, and so is an HTTPS address it was sent to or answered from. The
+    requests after it are judged like any other.
 
     One instance per client.
     """
 
     probe_refusal: _RedirectRefused | None = None
+    https_announced: bool = False
 
     def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
+        probe = getattr(response.request, "method", None) == "HEAD"
+        if probe and (
+            response.url.startswith("https:")
+            or (response.is_redirect and _leads_to_https(response))
+        ):
+            self.https_announced = True
         try:
             return _check_redirect(response)
         except _RedirectRefused as refusal:
-            if getattr(response.request, "method", None) != "HEAD":
+            if not probe:
                 raise
             self.probe_refusal = self.probe_refusal or refusal
             if (

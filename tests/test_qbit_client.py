@@ -1755,6 +1755,71 @@ def test_a_probe_redirected_to_https_names_the_address_if_https_fails(
     _assert_nothing_but_bare_probes(fakes.tls_target)
 
 
+def _announces_https(fakes: _Fakes, host: str, mode: str) -> QbitConfig:
+    """`plain_front` sends the probe to HTTPS on the same host."""
+    fakes.plain_front.routes[("HEAD", "/")] = (301, "https://127.0.0.1/")
+    if mode == "key":
+        return _key_config(fakes.plain_front, host)
+    return replace(_config(fakes.plain_front, "http"), host=host)
+
+
+@pytest.mark.parametrize("written", ["http://", ""])
+@pytest.mark.parametrize("mode", ["password", "key"])
+@pytest.mark.usefixtures("default_ports")
+def test_a_sign_in_stays_on_https_once_the_server_announced_it(
+    fakes: _Fakes, mode: str, written: str
+) -> None:
+    config = _announces_https(fakes, f"{written}127.0.0.1", mode)
+    fakes.tls.close()
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(config, request_timeout=5.0)
+
+    _assert_nothing_but_bare_probes(fakes.plain_front)
+    message = str(raised.value)
+    assert f"Set {HOST_VARIABLE} to its https:// address." in message
+    assert failure_motif(raised.value) == "no answer"
+    # The MCP server and the TUI mask addresses: this one stays readable.
+    assert sanitize_tracker_text(message) == message
+
+
+@pytest.mark.parametrize("front", ["redirects", "answers", "never answered"])
+@pytest.mark.parametrize("mode", ["password", "key"])
+@pytest.mark.usefixtures("default_ports")
+def test_an_open_session_stays_on_https_once_the_server_announced_it(
+    fakes: _Fakes, mode: str, front: str
+) -> None:
+    config = _announces_https(fakes, "127.0.0.1", mode)
+    if front == "never answered":
+        # The probe over HTTP fails, the one over HTTPS is answered.
+        fakes.plain_front.routes[("HEAD", "/")] = (301, "http://127.0.0.1/")
+    client = create_qbit_client(config, request_timeout=5.0)
+    fakes.tls.close()
+    if front == "answers":
+        fakes.plain_front.routes.clear()
+
+    with pytest.raises(qbittorrentapi.APIConnectionError) as raised:
+        client.app_version()
+
+    _assert_nothing_but_bare_probes(fakes.plain_front)
+    assert f"Set {HOST_VARIABLE} to its https:" in failure_text(raised.value)
+
+
+@pytest.mark.parametrize("mode", ["password", "key"])
+@pytest.mark.usefixtures("default_ports")
+def test_a_server_that_never_announced_https_is_reached_over_http(
+    fakes: _Fakes, mode: str
+) -> None:
+    """Even when the probe gets no answer."""
+    config = _announces_https(fakes, "127.0.0.1", mode)
+    fakes.plain_front.routes[("HEAD", "/")] = (301, "http://127.0.0.1/")
+    fakes.tls.close()
+
+    create_qbit_client(config, request_timeout=5.0)
+
+    assert fakes.plain_front.requests[-1][0] != "HEAD"
+
+
 @pytest.mark.parametrize("written", ["http://", ""])
 @pytest.mark.parametrize("mode", ["password", "key"])
 @pytest.mark.parametrize("redirected", ["probe", "everything"])
