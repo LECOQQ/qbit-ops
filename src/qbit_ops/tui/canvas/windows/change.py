@@ -30,6 +30,7 @@ from qbit_ops.tui.canvas.frame import (
     bounded,
     clipped,
     spelled,
+    torrent_name,
     width_of,
 )
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
@@ -155,7 +156,7 @@ class Target:
     @property
     def named(self) -> str:
         if len(self.torrents) == 1:
-            return clipped(spelled(self.torrents[0].name), 40)
+            return clipped(torrent_name(self.torrents[0].name), 40)
         return f"{counted(len(self.torrents))} torrents"
 
 
@@ -174,7 +175,7 @@ def left_out(plan: BulkTorrentActionPlan) -> list[str]:
 def named(changes: Sequence[BulkTorrentChange]) -> str:
     """One torrent by its name, more by their number."""
     if len(changes) == 1:
-        return clipped(spelled(changes[0].name), 40)
+        return clipped(torrent_name(changes[0].name), 40)
     return f"{counted(len(changes))} torrents"
 
 

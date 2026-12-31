@@ -16,23 +16,18 @@ from qbit_core.features.tracker_status import TrackerAggregate
 from qbit_core.features.trackers import (
     compute_tracker_aggregate_health,
     sanitize_tracker_text,
+    without_keys,
 )
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, days, plural, rounded
-from qbit_ops.tui.canvas.frame import spelled
+from qbit_ops.tui.canvas.frame import spelled, tracker_host
 from qbit_ops.tui.data import TrackerReading
 
 #: Readings kept for the waves, two of them per cell.
 TRAIL = 2 * 120
 
-#: A UUID, or a long word: what a passkey looks like, a host name's included,
-#: which the masking of addresses does not cover.
-_KEY_SHAPE = re.compile(
-    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{16,}",
-    re.IGNORECASE,
-)
 _TAGS = (
     "a|abbr|b|big|blockquote|body|br|button|center|code|dd|div|dl|dt|em|font"
     "|form|h[1-6]|head|hr|html|i|img|input|li|link|meta|ol|p|pre|s|script"
@@ -47,16 +42,6 @@ _MARKUP = re.compile(
 )
 #: What a tag leaves before the end of a clause.
 _LOOSE = re.compile(r" (?=[,.](?: |$))")
-
-
-def without_keys(text: str) -> str:
-    """`text` with every word that looks like a key written `<key>`."""
-
-    def shown(found: re.Match[str]) -> str:
-        word = found.group()
-        return word if word.isalpha() or word.isdigit() else "<key>"
-
-    return _KEY_SHAPE.sub(shown, text)
 
 
 @lru_cache(maxsize=32)
@@ -334,7 +319,7 @@ def trackers_of(reading: TrackerReading) -> list[Tracker]:
         )
         trackers.append(
             Tracker(
-                without_keys(spelled(figures.identity)),
+                tracker_host(figures.identity),
                 condition_of(figures, announces, answers),
                 figures,
                 announces,

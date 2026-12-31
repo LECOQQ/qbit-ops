@@ -28,6 +28,7 @@ from qbit_core.features.trackers import (
     check_passkey_pair,
     has_tracker_host,
     tracker_host_or_none,
+    without_keys,
 )
 from qbit_core.features.undo import is_recordable_tracker
 from qbit_core.qbit.client import failure_motif
@@ -37,9 +38,15 @@ from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, mix
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    tracker_host,
+    width_of,
+)
 from qbit_ops.tui.canvas.pages.history_data import Said, cannot_undo
-from qbit_ops.tui.canvas.pages.trackers_data import Tracker, without_keys
+from qbit_ops.tui.canvas.pages.trackers_data import Tracker
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
@@ -844,7 +851,7 @@ class AddressSheet(_TrackerSheet):
         plan = shown.plan
         assert isinstance(plan, TrackerReplacementPlan | TrackerAdditionPlan)
         host = tracker_host_or_none(plan.target_tracker) or "the new address"
-        return without_keys(spelled(host))
+        return tracker_host(host)
 
     def _counts(self, shown: FreshTrackerPlan) -> tuple[int, int]:
         """Torrents that gain the address, and those that have it already."""

@@ -34,7 +34,12 @@ from qbit_core.shared.selection import format_category_label
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    clipped,
+    spelled,
+    torrent_name,
+    width_of,
+)
 from qbit_ops.tui.canvas.mosaic import Tile, mosaic
 from qbit_ops.tui.canvas.pages.space_links import (
     UNREAD_LINKS,
@@ -838,7 +843,7 @@ def _several(names: Sequence[str], library: Library) -> tuple[Mood, str]:
     if not listed:
         return Mood.QUIET, ""
     largest = max(listed, key=lambda t: t.size or 0)
-    said = f"The largest is {spelled(largest.name)}"
+    said = f"The largest is {torrent_name(largest.name)}"
     if largest.size is not None:
         said += f", {format_bytes(largest.size)}"
     return Mood.QUIET, f"{said}."
@@ -861,7 +866,7 @@ def card(
     size, unknown = _summed(torrent.size for torrent in listed)
     alone = len(listed) == 1
     if alone:
-        name = brief = spelled(listed[0].name)
+        name = brief = torrent_name(listed[0].name)
         mood, phrase = (
             _why(named[0], torrents[0], library, now)
             if torrents
