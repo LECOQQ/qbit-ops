@@ -85,13 +85,26 @@ def _right_column(shell: Shell, width: int = 120, height: int = 36) -> str:
 
 
 def test_disks_gives_a_line_to_every_disk() -> None:
-    said = _right_column(_disks_shell({path: TIB for path in PATHS}))
+    free = {path: number * TIB for number, path in enumerate(PATHS, 1)}
+    said = _right_column(_disks_shell(free))
 
     under = said.split("Disks")[1].split("\n")[2:6]
     assert [line.count("TiB free") for line in under] == [1] * 4
     assert "/data" in said and "/ssd" in said
     assert "k1/torrents" in said and "k2/torrents" in said
     assert "Main disk" not in said
+
+
+def test_the_folders_of_one_disk_take_one_line() -> None:
+    free = {f"/srv/data/{number:02}": TIB for number in range(40)}
+    said = _right_column(_disks_shell({"/ssd": 2 * TIB, **free}))
+
+    under = said.split("Disks")[1].split("\n")[2:5]
+    assert [line.split() for line in under] == [
+        ["/ssd", "2.0", "TiB", "free"],
+        ["/srv/data", "1.0", "TiB", "free"],
+        [],
+    ]
 
 
 def test_an_unknown_free_space_is_said_and_never_zero() -> None:
@@ -192,7 +205,8 @@ def test_a_path_that_fits_in_cells_is_not_cut() -> None:
 def test_the_disks_read_apart_beside_their_free_space(
     paths: tuple[str, ...],
 ) -> None:
-    shell = _disks_shell({path: TIB for path in paths})
+    free = {path: number * TIB for number, path in enumerate(paths, 1)}
+    shell = _disks_shell(free)
 
     frame = shell.draw(120, 36)
     lines = ["".join(cell.glyph for cell in row[-28:-2]) for row in frame.rows]
@@ -201,7 +215,7 @@ def test_the_disks_read_apart_beside_their_free_space(
     assert len(disks) == len(paths)
     assert len(set(disks)) == len(paths)
     # A space between the name and its free space: none goes under it.
-    assert all(line.removesuffix("1.0 TiB free")[-1] == " " for line in disks)
+    assert all(line[-len("1.0 TiB free") - 1] == " " for line in disks)
 
 
 # -- Settings ----------------------------------------------------------------

@@ -3,12 +3,14 @@ and the free space left under each path.
 
 qBittorrent reports no mount point, so a disk here is one distinct save
 path as reported: two paths are never merged, even when they may share a
-disk. Nor does it report a total size.
+disk, but by `free_space_by_disk`. Nor does it report a total size.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -40,6 +42,7 @@ __all__ = [
     "SpaceUsage",
     "build_space_usage",
     "disk_path",
+    "free_space_by_disk",
     "read_free_space",
     "split_smallest",
 ]
@@ -47,6 +50,12 @@ __all__ = [
 _FREE_SPACE_AT_PATH_VERSION = Version("2.15.2")
 # A save path per torrent would otherwise mean a call per torrent.
 MAX_FREE_SPACE_READS = 32
+#: What may be written to a disk, or freed on it, while its paths are read.
+_DRIFT = 256 * 1024**2
+#: The widest folder of a path that may be a disk: a drive, a network share,
+#: or a first folder, as `/` holds them all.
+_TOP = re.compile(r"[A-Za-z]:[/\\]|\\\\[^/\\]+\\[^/\\]+|/[^/]+")
+_CUTS = {True: re.compile("/"), False: re.compile(r"[/\\]")}
 
 
 @dataclass(frozen=True)
@@ -147,6 +156,32 @@ def _trimmed(path: str) -> str | None:
     return trimmed or path[:1] or None
 
 
+def _folders(path: str) -> list[str]:
+    """The folders that hold `path`, the widest first, then `path`."""
+    top = _TOP.match(path)
+    if top is None or top.group() == path:
+        return [path]
+    cuts = _CUTS[path.startswith("/")].finditer(path, top.end() + 1)
+    return [top.group(), *(path[: cut.start()] for cut in cuts), path]
+
+
+def _in_turn(paths: Iterable[str]) -> list[str]:
+    """`paths` in an order where, at every level, each folder has one before
+    any has two."""
+    order = sorted(paths)
+    folders = {path: _folders(path) for path in order}
+    for level in reversed(range(max(map(len, folders.values()), default=0))):
+        seen: Counter[str] = Counter()
+        turns = {}
+        for path in order:
+            held_by = folders[path]
+            folder = held_by[min(level, len(held_by) - 1)]
+            turns[path] = seen[folder]
+            seen[folder] += 1
+        order.sort(key=turns.__getitem__)
+    return order
+
+
 def _reads_any_path(api_version: str | None) -> bool:
     try:
         return Version(api_version or "") >= _FREE_SPACE_AT_PATH_VERSION
@@ -194,13 +229,13 @@ def read_free_space(
     default_path_free: int | None,
 ) -> tuple[DiskFreeSpace, ...]:
     """The free space of the default save path, first, then of each other
-    path `torrents` use, in path order.
+    path `torrents` use, in path order, those past the limit last.
 
     One `app_default_save_path()`. From Web API 2.15.2, one
-    `app_get_free_space_at_path()` per path, for the first
-    `MAX_FREE_SPACE_READS` only. Before it, qBittorrent reports the default
-    path's alone: `default_path_free`, the `free_space_on_disk` of the sync
-    data.
+    `app_get_free_space_at_path()` per path, for `MAX_FREE_SPACE_READS` only,
+    shared between the folders the paths are in. Before it, qBittorrent
+    reports the default path's alone: `default_path_free`, the
+    `free_space_on_disk` of the sync data.
 
     A failed read leaves its figure unknown, and without the default path
     the others are still listed. Once a request gets no answer, or a new
@@ -211,7 +246,8 @@ def read_free_space(
     default = _trimmed(answer or "")
     used = {disk_path(torrent) for torrent in torrents}
     others = sorted(path for path in used if path and path != default)
-    paths = [default, *others] if default else others
+    first = [default] if default else []
+    paths = [*first, *others]
 
     if not _reads_any_path(api_version):
         known = _free_bytes(default_path_free)
@@ -220,6 +256,9 @@ def read_free_space(
             for path in paths
         )
 
+    if len(paths) > MAX_FREE_SPACE_READS:
+        asked = set(_in_turn(others)[: MAX_FREE_SPACE_READS - len(first)])
+        paths = [*first, *sorted(others, key=lambda path: path not in asked)]
     disks = []
     for path in paths[:MAX_FREE_SPACE_READS]:
         free = None
@@ -233,6 +272,56 @@ def read_free_space(
         for path in paths[MAX_FREE_SPACE_READS:]
     ]
     return tuple(disks)
+
+
+def _shared_folder(disks: Sequence[DiskFreeSpace]) -> str:
+    """The narrowest folder that holds every path of `disks`, which have
+    their widest one in common."""
+    levels = zip(*(_folders(disk.path) for disk in disks), strict=False)
+    return [level[0] for level in levels if len(set(level)) == 1][-1]
+
+
+def free_space_by_disk(
+    read: Sequence[DiskFreeSpace],
+) -> tuple[DiskFreeSpace, ...]:
+    """What `read_free_space` read, one line per disk, unknown ones last.
+
+    Nothing says which disk a path is on: those with the same free space, to
+    what was written meanwhile, are taken for one, and `path` is the folder
+    they share. Without a folder to share they stay apart, for two disks may
+    be as full. A path without a figure goes with the folder that holds it.
+    """
+    figures = {one.free_bytes for one in read if one.free_bytes is not None}
+    levels: dict[int, int] = {}
+    level = None
+    for free in sorted(figures):
+        if level is None or free - level > _DRIFT:
+            level = free
+        levels[free] = level
+
+    disks: dict[tuple[int | None, str], list[DiskFreeSpace]] = {}
+    for one in read:
+        if one.free_bytes is not None:
+            key = levels[one.free_bytes], _folders(one.path)[0]
+            disks.setdefault(key, []).append(one)
+    known = {_shared_folder(held) for held in disks.values()}
+    for one in read:
+        folders = _folders(one.path)
+        if one.free_bytes is None and known.isdisjoint(folders):
+            disks.setdefault((None, folders[0]), []).append(one)
+
+    shared = {key: _shared_folder(held) for key, held in disks.items()}
+    named = Counter(shared.values())
+    found = []
+    for key, held in disks.items():
+        # Two disks under one folder: a path of its own tells each apart.
+        named[shared[key]] -= 1
+        names = (shared[key], *(one.path for one in held))
+        name = next((each for each in names if not named[each]), held[0].path)
+        named[shared[key]] += 1
+        unread = all(one.over_limit for one in held)
+        found.append(DiskFreeSpace(name, key[0], over_limit=unread))
+    return tuple(found)
 
 
 def _total(values: Iterable[int | None]) -> tuple[int | None, int]:
