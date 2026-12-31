@@ -24,6 +24,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, get_args
 
@@ -107,21 +108,21 @@ PLANNING_SCAN_BUDGET: dict[TorrentBulkAction, int] = {
     "throttle": 1,
 }
 
-# Mutation calls applying a plan is allowed, whatever the selection size.
-# Every action batches: qBittorrent takes a hash list, so a torrent count
-# must never reach these numbers.
-APPLY_CALL_BUDGET: dict[TorrentBulkAction, int] = {
-    "pause": 1,
-    "resume": 1,
-    "start": 1,
-    "reannounce": 1,
-    "delete": 1,
-    "category_set": 1,
-    "category_clear": 1,
-    "tag_add": 1,
-    "tag_remove": 1,
-    # 2: one call per direction, and only for a direction that was named.
-    "throttle": 2,
+# Mutation calls applying a plan makes, whatever the selection size. Every
+# action batches: qBittorrent takes a hash list, so a torrent count must
+# never lengthen these lists.
+APPLY_CALLS: dict[TorrentBulkAction, list[str]] = {
+    "pause": ["torrents_pause"],
+    "resume": ["torrents_start"],
+    "start": ["torrents_start"],
+    "reannounce": ["torrents_reannounce"],
+    "delete": ["torrents_delete"],
+    "category_set": ["torrents_set_category"],
+    "category_clear": ["torrents_set_category"],
+    "tag_add": ["torrents_add_tags"],
+    "tag_remove": ["torrents_remove_tags"],
+    # One call per direction, and only for a direction that was named.
+    "throttle": ["torrents_set_download_limit", "torrents_set_upload_limit"],
 }
 
 # What each action needs to produce a real change: a torrent it applies
@@ -174,7 +175,7 @@ def _plan(client: FakeQbitClient, action: TorrentBulkAction) -> Any:
 
 
 @pytest.mark.parametrize(
-    "budget", [PLANNING_SCAN_BUDGET, APPLY_CALL_BUDGET, ACTION_FIXTURE]
+    "budget", [PLANNING_SCAN_BUDGET, APPLY_CALLS, ACTION_FIXTURE]
 )
 def test_every_bulk_action_declares_a_budget(budget: dict[Any, Any]) -> None:
     """A new action must state its cost. Without this, the gate silently
@@ -276,7 +277,7 @@ def test_category_planning_reads_settings_once_and_only_when_managed(
 
 
 @pytest.mark.parametrize("action", ALL_ACTIONS)
-def test_applying_stays_within_its_declared_mutation_budget(
+def test_applying_makes_the_declared_mutation_calls_only(
     action: TorrentBulkAction,
 ) -> None:
     client = _client(action, torrents=3)
@@ -291,7 +292,7 @@ def test_applying_stays_within_its_declared_mutation_budget(
         if name not in _READ_ONLY_METHODS
     ]
 
-    assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
+    assert mutations == APPLY_CALLS[action]
 
 
 @pytest.mark.parametrize("torrents", [1, 60])
@@ -379,7 +380,18 @@ def test_applying_batches_rather_than_calling_once_per_torrent(
         if name not in _READ_ONLY_METHODS
     ]
 
-    assert len(mutations) == APPLY_CALL_BUDGET[action], mutations
+    assert mutations == APPLY_CALLS[action]
+
+
+def test_an_action_with_no_call_of_its_own_sends_nothing() -> None:
+    client = _client("reannounce", torrents=3)
+    plan = replace(_plan(client, "reannounce"), action="recheck")
+    client.calls.clear()
+
+    with pytest.raises(RuntimeError, match="recheck"):
+        apply_bulk_torrent_action(client, plan)
+
+    assert client.calls == []
 
 
 # --- Several instances ----------------------------------------------------

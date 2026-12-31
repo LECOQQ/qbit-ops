@@ -1,6 +1,7 @@
 """Undo: the record of each kind of change, and the way back."""
 
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -675,6 +676,51 @@ def test_a_restore_is_undone_category_tags_and_trackers() -> None:
     undo(client, record)
 
     assert (snapshot(client), urls(client)) == before
+
+
+@pytest.mark.parametrize("operation", MutationOperation)
+def test_every_operation_has_a_record_but_a_reannounce(
+    operation: MutationOperation,
+) -> None:
+    one = SimpleNamespace(
+        hash="a",
+        name="name-a",
+        info_hash="a",
+        display_name="name-a",
+        size=1,
+        changes=(),
+        urls=(PUBLIC_TRACKER,),
+        replace_url=PUBLIC_TRACKER,
+        remove_urls=(),
+        category="new",
+        added_tags=("x",),
+        added_trackers=(OTHER_TRACKER,),
+    )
+    # Holds what the plan of any operation does.
+    plan = SimpleNamespace(
+        changes=(one,),
+        category_changes=(one,),
+        tag_changes=(one,),
+        tracker_changes=(one,),
+        ready=(one,),
+        sources=("a.torrent",),
+        target_tracker=OTHER_TRACKER,
+        category="new",
+        category_needs_creation=False,
+        categories_to_create=(),
+        rule_changes=(),
+        tags=("x",),
+        download_limit=1,
+        upload_limit=1,
+    )
+
+    record = describe_change(None, operation, plan)
+
+    if operation is MutationOperation.TORRENTS_REANNOUNCE:
+        assert record is None
+    else:
+        assert record is not None
+        assert (record.action, record.count) == (operation.value, 1)
 
 
 def test_a_delete_record_says_it_cannot_be_undone() -> None:
