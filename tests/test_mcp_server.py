@@ -53,10 +53,12 @@ from tests.support import FakeQbitClient, make_torrent
 
 
 @pytest.fixture(autouse=True)
-def _reset_cached_client():
+def _reset_cached_client(monkeypatch: pytest.MonkeyPatch):
     """The client cache and a refused login are module-level globals by
     design (they must outlive one tool call); reset them around every test
-    so none leaks into the next."""
+    so none leaks into the next. `main` reads the arguments of the process,
+    which are those of pytest when no worker runs the test."""
+    monkeypatch.setattr("sys.argv", ["qbit-ops-mcp"])
     server._cached_client = server._refused_login = None
     yield
     server._cached_client = server._refused_login = None

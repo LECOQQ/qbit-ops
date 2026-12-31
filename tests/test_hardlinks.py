@@ -433,26 +433,58 @@ def test_a_folder_which_cannot_be_read_tells_no_disk(tmp_path: Path) -> None:
     assert scan.disks == {}
 
 
+class _Mute:
+    """Paths that do not answer before the block ends.
+
+    The time limit of a reader ends as soon as one holds it, and not by the
+    clock: a loaded machine may start a reader once its limit has passed.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, start: Path) -> None:
+        self.limits: list[float | None] = []
+        self.held: dict[threading.Thread, str] = {}
+        self._answers = threading.Event()
+        real, mute = os.lstat, self
+
+        class Reader(threading.Thread):
+            def join(self, timeout: float | None = None) -> None:
+                if mute._answers.is_set():
+                    return super().join(timeout)
+                mute.limits.append(timeout)
+                while self.is_alive() and self not in mute.held:
+                    super().join(0.01)
+
+        def lstat(path: Any, **options: Any) -> os.stat_result:
+            if str(path).startswith(str(start)) and not mute._answers.is_set():
+                mute.held[threading.current_thread()] = str(path)
+                mute._answers.wait(30)
+            return real(path, **options)
+
+        monkeypatch.setattr(threading, "Thread", Reader)
+        monkeypatch.setattr(os, "lstat", lstat)
+
+    def __enter__(self) -> _Mute:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._answers.set()
+        for reader in self.held:
+            reader.join(5)
+
+
 def test_a_folder_which_does_not_answer_costs_no_torrent_its_links(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     proof = _proof(tmp_path)
     hung = tmp_path / "hung"
     hung.mkdir()
-    real = os.lstat
-
-    def lstat(path: Any, **options: Any) -> Any:
-        if str(path) == str(hung):
-            time.sleep(1)
-        return real(path, **options)
-
-    monkeypatch.setattr(os, "lstat", lstat)
     library = LinkLibrary("main", [proof], folders=(str(hung),))
-    began = time.monotonic()
 
-    scan = scan_hardlinks([library], time_limit=0.2)
+    with _Mute(monkeypatch, hung) as mute:
+        scan = scan_hardlinks([library], time_limit=30)
 
-    assert time.monotonic() - began < 0.9
+    assert mute.limits == [30]
+    assert [*mute.held.values()] == [str(hung)]
     assert scan.complete
     assert _states(scan) == {"proof": LinkState.LINKED}
     assert scan.disks == {}
@@ -807,30 +839,18 @@ def test_what_the_time_limit_cuts_short_is_unknown(
     proof = _proof(tmp_path)
     alone = _write(tmp_path / "downloads/alone.mkv")
     hung = _write(tmp_path / "downloads/hung.mkv")
-    release, real = threading.Event(), os.lstat
 
-    def lstat(path: Any, **options: Any) -> Any:
-        if str(path) == str(hung):
-            release.wait(30)
-        return real(path, **options)
-
-    monkeypatch.setattr(os, "lstat", lstat)
-    began = time.monotonic()
-    try:
+    with _Mute(monkeypatch, hung) as mute:
         scan = _scan(
             _torrent("alone", alone),
             proof,
             _torrent("hung", hung),
             _torrent("after", alone),
-            time_limit=0.5,
+            time_limit=30,
         )
-        elapsed = time.monotonic() - began
-        readers = [t for t in threading.enumerate() if t.daemon]
-    finally:
-        release.set()
 
-    assert elapsed < 5
-    assert readers
+    assert mute.limits == [30]
+    assert [reader.daemon for reader in mute.held] == [True]
     assert not scan.complete
     assert _why(scan, "hung") is UnknownLinks.TIME_LIMIT
     assert _why(scan, "after") is UnknownLinks.TIME_LIMIT
@@ -1368,31 +1388,20 @@ def test_a_file_of_another_size_is_not_the_known_torrent(
 def test_a_folder_which_does_not_answer_keeps_no_other_from_being_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    answers, real, asked = threading.Event(), os.lstat, []
-
-    def lstat(path: Any, **options: Any) -> os.stat_result:
-        if "mute" in str(path):
-            asked.append(path)
-            answers.wait(30)
-        return real(path, **options)
-
-    monkeypatch.setattr(os, "lstat", lstat)
     _write(tmp_path / "here/film.mkv")
     torrents = [_torrent("film", "/downloads/film.mkv")]
 
     def holds(name: str) -> bool | None:
         here = str(tmp_path / name)
-        return holds_known_torrent(torrents, "/downloads", here, time_limit=0.2)
+        return holds_known_torrent(torrents, "/downloads", here, time_limit=30)
 
-    try:
+    with _Mute(monkeypatch, tmp_path / "mute") as mute:
         assert [holds(f"mute{number}") for number in range(4)] == [None] * 4
         assert holds("here") is True
         assert holds("nowhere") is False
         # Readers do not pile up in one folder.
         assert [holds("mute0") for _ in range(5)] == [None] * 5
-        assert sum("mute0" in str(path) for path in asked) == 2
-    finally:
-        answers.set()
+        assert sum("mute0" in path for path in mute.held.values()) == 2
 
 
 def test_a_mount_which_gives_up_by_itself_did_not_answer(
@@ -1596,30 +1605,13 @@ def test_a_reread_gives_up_in_time_and_does_not_pile_up_readers(
 ) -> None:
     film = _write(tmp_path / "downloads/a.mkv")
     scan = _scan(_torrent("a", film), _proof(tmp_path))
-    release, real, looked = threading.Event(), os.lstat, []
 
-    def lstat(path: Any, **options: Any) -> Any:
-        if str(path) == str(film):
-            looked.append(threading.current_thread())
-            release.wait(30)
-        return real(path, **options)
-
-    monkeypatch.setattr(os, "lstat", lstat)
-    began = time.monotonic()
-    try:
-        found = [reread_links(scan, _A, time_limit=0.05) for _ in range(5)]
-        elapsed = time.monotonic() - began
-        # A loaded machine may run a reader after its reread gave up.
-        while len(looked) < 2 and time.monotonic() - began < 5:
-            time.sleep(0.01)
-    finally:
-        release.set()
-    for reader in looked:
-        reader.join(5)
+    with _Mute(monkeypatch, film) as mute:
+        found = [reread_links(scan, _A, time_limit=30) for _ in range(5)]
 
     assert found == [None] * 5
-    assert elapsed < 5
-    assert len(looked) == 2
+    assert mute.limits == [30, 30]
+    assert len(mute.held) == 2
     assert reread_links(scan, _A) is not None
 
 
