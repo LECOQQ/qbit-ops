@@ -9,6 +9,7 @@ validation before any client/import, and exit-code-table registration.
 
 import ast
 import builtins
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -22,10 +23,50 @@ from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from qbit_ops.config import APP_ENV_FILE_VARIABLE
 
+# Read before `conftest.py` replaces it for each test.
+_has_terminal = tui_module.has_terminal
+
 
 @pytest.fixture
 def runner() -> CliRunner:
     return CliRunner()
+
+
+def test_tui_without_a_terminal_stops_at_once(
+    monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    monkeypatch.setattr(tui_module, "has_terminal", lambda: False)
+    opened: list[object] = []
+    monkeypatch.setattr(
+        "qbit_ops.tui.canvas.app.run_canvas",
+        lambda **settings: opened.append(settings),
+    )
+
+    result = runner.invoke(app, ["tui"])
+
+    assert opened == []
+    assert result.exit_code == ExitCode.INVALID_USAGE
+    said = " ".join(result.stderr.split())
+    assert "docker run -it" in said and "qbit-ops status" in said
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a pseudo-terminal")
+@pytest.mark.parametrize("missing", [None, 0, 2])
+def test_the_tui_needs_a_terminal_to_read_and_to_draw(
+    missing: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other, terminal = os.openpty()
+    pipe = os.pipe()
+    real = os.isatty
+    monkeypatch.setattr(
+        os, "isatty", lambda fd: real(pipe[0] if fd == missing else terminal)
+    )
+
+    found = _has_terminal()
+
+    for descriptor in (other, terminal, *pipe):
+        os.close(descriptor)
+    assert found is (missing is None)
 
 
 def test_tui_missing_extra_fails_before_creating_a_client(

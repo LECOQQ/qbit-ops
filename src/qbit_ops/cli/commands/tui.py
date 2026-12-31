@@ -5,6 +5,8 @@ command ever loads it.
 """
 
 import math
+import os
+import sys
 from typing import Annotated, Any
 
 import typer
@@ -13,6 +15,7 @@ from qbit_core.config import QbitConfig
 from qbit_core.errors import ErrorCategory
 from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
+from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.config import (
     MissingVariablesError,
@@ -26,6 +29,13 @@ from qbit_ops.tui_preferences import (
     load_tui_preferences,
     save_tui_preferences,
 )
+
+
+def has_terminal() -> bool:
+    """Whether Textual can read keys and draw: on stderr, or on the stdout
+    of Windows."""
+    drawn_on = 1 if sys.platform == "win32" else 2
+    return os.isatty(0) and os.isatty(drawn_on)
 
 
 def register(app: typer.Typer) -> None:
@@ -58,6 +68,14 @@ def register(app: typer.Typer) -> None:
             error_boundary.fail(
                 "--interval must be a finite, positive number of seconds.",
                 ErrorCategory.INVALID_INPUT,
+            )
+        if not has_terminal():
+            error_boundary.fail(
+                "The TUI needs a terminal, for the keys and for the screen. "
+                "In a container, start it with docker run -it; in a script, "
+                "use qbit-ops status.",
+                ErrorCategory.INVALID_INPUT,
+                exit_code=ExitCode.INVALID_USAGE,
             )
 
         try:
