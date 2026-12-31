@@ -53,6 +53,7 @@ from qbit_ops.tui.canvas.windows.change import (
     note_rows,
     stepped,
     troubles,
+    unsent,
 )
 from qbit_ops.tui.state import (
     DeleteChoice,
@@ -287,28 +288,24 @@ class GroupedDeletion(
         # the window showed for all of them is then no longer theirs.
         partly = any(
             reply.part.unread
-            or reply.error
-            or (reply.due and (reply.outcome is None or reply.outcome.error))
-            or (reply.outcome is not None and reply.outcome.differs)
+            or unsent(reply)
+            or (reply.outcome is not None and reply.outcome.error)
             for reply in outcome.replies
         )
         for reply in outcome.replies:
             member = reply.part.member
             name = spelled(member.name)
-            said, removed, failed = "", [], True
             sent = reply.outcome
             if reply.part.unread:
                 short = True
                 lines.append(missed(name, reply.part.unread))
                 continue
-            if reply.error:
-                said = f"Nothing sent: {reply.error}"
-            elif not reply.due:
-                continue
+            said, removed, failed = "", [], True
+            why = unsent(reply)
+            if why:
+                said = why
             elif sent is None:
-                said = "Nothing was sent: the connection changed."
-            elif sent.differs:
-                said = "The library changed: nothing was sent. Check again."
+                continue
             elif sent.error is not None:
                 said, removed = _stopped(sent)
             else:

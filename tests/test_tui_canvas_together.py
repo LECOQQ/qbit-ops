@@ -1131,6 +1131,46 @@ def test_a_server_down_leaves_the_other_its_own_share(down: str) -> None:
     assert f"On {other}: Paused" in said
 
 
+def _emptied(both: _Together) -> None:
+    both.clients["attic"].torrents = []
+
+
+def _reconnected(both: _Together) -> None:
+    attic = both.controllers["attic"]
+    for name in ("apply_action_plans", "apply_delete_plan"):
+        setattr(attic, name, lambda *args: None)
+
+
+@pytest.mark.parametrize(
+    ("spoil", "why"),
+    [
+        (_emptied, "The library changed: nothing was"),
+        (_reconnected, "Nothing was sent: the connection"),
+    ],
+    ids=["library", "connection"],
+)
+@pytest.mark.parametrize(
+    ("ask", "did"),
+    [(_asked_to_pause, "Paused"), (_asked_to_delete, "Deleted")],
+    ids=["pause", "delete"],
+)
+def test_an_instance_sent_nothing_says_why(
+    ask: Callable[[_Together], str],
+    did: str,
+    spoil: Callable[[_Together], None],
+    why: str,
+) -> None:
+    both = _two_of_each()
+    _select_ones(both)
+    ask(both)
+
+    spoil(both)
+    said = _confirmed(both)
+
+    assert f"On attic: {why}" in said
+    assert f"On home: {did}" in said
+
+
 def _refuse(*args: Any, **kwargs: Any) -> None:
     raise RuntimeError("Forbidden")
 
