@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import ssl
@@ -13,37 +14,13 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import cache
 from http.client import responses
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from urllib.request import (
     proxy_bypass_environment,  # type: ignore[attr-defined]
 )
 
-import qbittorrentapi
 from packaging.version import InvalidVersion
-from requests import RequestException, Session
-from requests.auth import AuthBase, HTTPBasicAuth
-from requests.exceptions import (
-    ChunkedEncodingError,
-    ConnectTimeout,
-    ContentDecodingError,
-    HTTPError,
-    ReadTimeout,
-    Timeout,
-)
-from requests.models import PreparedRequest, Response
-from requests.utils import (
-    address_in_network,
-    get_auth_from_url,
-    get_environ_proxies,
-    get_netrc_auth,
-    is_ipv4_address,
-    is_valid_cidr,
-    prepend_scheme_if_needed,
-    select_proxy,
-)
-from urllib3.exceptions import NewConnectionError
-from urllib3.util import parse_url
 
 from qbit_core.config import (
     ANY_CREDENTIALS,
@@ -63,6 +40,25 @@ from qbit_core.errors import (
     QbitConnectionError,
 )
 from qbit_core.qbit.address import split_host
+
+if TYPE_CHECKING:
+    import qbittorrentapi
+    import requests
+    import requests.auth
+else:
+
+    class _Late:
+        """A module loaded once something is read from it: `--help` and the
+        completion of a command send nothing."""
+
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        def __getattr__(self, attribute: str) -> Any:
+            return getattr(importlib.import_module(self._name), attribute)
+
+    qbittorrentapi = _Late("qbittorrentapi")
+    requests = _Late("requests")
 
 __all__ = [
     "UNENCODABLE_VALUE_MESSAGE",
@@ -137,9 +133,6 @@ UNENCODABLE_VALUE_MESSAGE = (
     "A value holds a character that cannot be encoded, so the request was "
     "not sent."
 )
-# What a network can do to a request: `requests` errors are `OSError`s, a
-# malformed address is a `ValueError`. Anything else is a defect.
-_LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
 
 # The requests that change nothing, which may be sent again. Any other counts
 # as a change, one qbit-ops does not know included.
@@ -166,6 +159,12 @@ _CHANGE_NOTHING = frozenset(
 # Whether the reads of the current thread are sent once too, `None` outside
 # `send_once`.
 _sending_once = threading.local()
+
+
+def _login_errors() -> tuple[type[Exception], ...]:
+    """What a network can do to a request: `requests` errors are `OSError`s,
+    a malformed address is a `ValueError`. Anything else is a defect."""
+    return OSError, ValueError, qbittorrentapi.APIError
 
 
 @contextmanager
@@ -349,7 +348,7 @@ def create_qbit_client(
     _send_a_refused_login_once(client, config)
     try:
         client.auth_log_in(**sign_in)
-    except _LOGIN_ERRORS as error:
+    except _login_errors() as error:
         raise _connection_failure(error, config, guard) from _shown_cause(error)
 
     return client
@@ -403,9 +402,10 @@ def _goes_direct(url: str, network: Mapping[str, str | None]) -> bool:
     host = parts.hostname or ""
     lower, upper = network.get("no_proxy"), network.get("NO_PROXY")
     for covered in (lower or upper or "").replace(" ", "").split(","):
-        if is_ipv4_address(host):
+        if requests.utils.is_ipv4_address(host):
             if covered == host or (
-                is_valid_cidr(covered) and address_in_network(host, covered)
+                requests.utils.is_valid_cidr(covered)
+                and requests.utils.address_in_network(host, covered)
             ):
                 return True
         elif covered := covered.lstrip("."):
@@ -485,7 +485,7 @@ def _watch_what_is_sent(
         send = session.send
 
         # `requests` sends every hop through here, with its headers set.
-        def checked(request: PreparedRequest, **kwargs: Any) -> Any:
+        def checked(request: requests.PreparedRequest, **kwargs: Any) -> Any:
             url = request.url or ""
             own = _own_route(url, network)
             if own:
@@ -512,7 +512,7 @@ def _watch_what_is_sent(
                         "allow_redirects": False,
                         "timeout": _PROBE_TIMEOUT,
                     }
-                    with suppress(RequestException, ValueError):
+                    with suppress(requests.RequestException, ValueError):
                         send(api, **kwargs | asked)
 
         session.send = checked
@@ -626,7 +626,11 @@ def _masking_hook(secret: str) -> Any:
                 response.headers[name] = value.replace(secret, "***")
         try:
             body = response.content
-        except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+            RuntimeError,
+        ):
             if response.is_redirect:
                 return response
             raise
@@ -711,7 +715,7 @@ def _blank_login_error(response: Any, *_: Any, **__: Any) -> Any:
     return response
 
 
-class _ApiKeyAuth(AuthBase):
+class _ApiKeyAuth:
     """Send the key as a bearer token on every request but the scheme probe.
 
     A request-level `auth` also keeps `requests` from replacing the header
@@ -722,7 +726,9 @@ class _ApiKeyAuth(AuthBase):
     def __init__(self, api_key: str) -> None:
         self._header = f"Bearer {api_key}"
 
-    def __call__(self, request: PreparedRequest) -> PreparedRequest:
+    def __call__(
+        self, request: requests.PreparedRequest
+    ) -> requests.PreparedRequest:
         if request.method == "HEAD":
             request.headers.pop("Authorization", None)
         else:
@@ -733,7 +739,7 @@ class _ApiKeyAuth(AuthBase):
         return "_ApiKeyAuth()"
 
 
-class _SentWhile(AuthBase):
+class _SentWhile:
     """Let a request leave, or a redirect be followed, only while `wanted`.
 
     Without one of its own, a request is signed as `requests` signs one that
@@ -741,19 +747,22 @@ class _SentWhile(AuthBase):
     """
 
     def __init__(
-        self, wanted: Callable[[], bool], auth: AuthBase | None
+        self, wanted: Callable[[], bool], auth: _ApiKeyAuth | None
     ) -> None:
         self._wanted = wanted
         self._auth = auth
 
-    def __call__(self, request: PreparedRequest) -> PreparedRequest:
+    def __call__(
+        self, request: requests.PreparedRequest
+    ) -> requests.PreparedRequest:
         self.check()
         if self._auth is not None:
             return self._auth(request)
         url = request.url or ""
-        user, password = get_netrc_auth(url) or get_auth_from_url(url)
-        if user or password:
-            return HTTPBasicAuth(user, password)(request)
+        read = requests.utils
+        login = read.get_netrc_auth(url) or read.get_auth_from_url(url)
+        if any(login):
+            return requests.auth.HTTPBasicAuth(*login)(request)
         return request
 
     def check(self, *_: Any, **__: Any) -> None:
@@ -779,7 +788,7 @@ def _check_api_key(
     """
     try:
         version = client.app_web_api_version(**sign_in)
-    except _LOGIN_ERRORS as error:
+    except _login_errors() as error:
         if isinstance(
             error, (qbittorrentapi.HTTP401Error, qbittorrentapi.HTTP403Error)
         ):
@@ -841,7 +850,9 @@ def _connection_failure(
             f"Unable to use {shown} as the address of qBittorrent. Check "
             f"{HOST_VARIABLE}."
         )
-    if isinstance(raised, Exception) and not isinstance(raised, _LOGIN_ERRORS):
+    if isinstance(raised, Exception) and not isinstance(
+        raised, _login_errors()
+    ):
         if not (isinstance(raised, TypeError) and _proxy_without_host(config)):
             return raised
     if isinstance(error, qbittorrentapi.HTTPError):
@@ -878,12 +889,12 @@ def _unreachable_text(
     """Why no answer came from `shown`, in qbit-ops' words."""
     if _certificate_refused(error):
         return f"The certificate of qBittorrent at {shown} was not accepted."
-    if moved_to_https and not isinstance(raised, ReadTimeout):
+    if moved_to_https and not isinstance(raised, requests.ReadTimeout):
         return (
             f"Unable to connect to qBittorrent at {shown} over HTTPS, which "
             f"that server uses. Set {HOST_VARIABLE} to its https:// address."
         )
-    if isinstance(raised, Timeout):
+    if isinstance(raised, requests.Timeout):
         return f"No answer in time from qBittorrent at {shown}."
     return f"Unable to connect to qBittorrent at {shown}."
 
@@ -933,8 +944,10 @@ def _requested_url(host: str, scheme: str) -> str:
 
 def _address_reads(host: str) -> bool:
     """Whether a request can be addressed to `host` at all."""
+    from urllib3.util import parse_url
+
     try:
-        prepared = PreparedRequest()
+        prepared = requests.PreparedRequest()
         prepared.prepare_url(_requested_url(host, "http"), None)
         name = parse_url(str(prepared.url)).host or ""
         name.encode("idna")
@@ -949,11 +962,13 @@ def _proxy_without_host(config: QbitConfig) -> bool:
     for scheme in ("http", "https"):
         url = _requested_url(config.host, scheme)
         own = _own_route(url, config.network)
-        proxies = own["proxies"] if own else get_environ_proxies(url)
-        proxy = select_proxy(url, proxies)
+        proxies = (
+            own["proxies"] if own else requests.utils.get_environ_proxies(url)
+        )
+        proxy = requests.utils.select_proxy(url, proxies)
         if proxy:
             try:
-                prepend_scheme_if_needed(proxy, "http")
+                requests.utils.prepend_scheme_if_needed(proxy, "http")
             except TypeError:
                 return True
             except ValueError:
@@ -977,12 +992,21 @@ def _certificate_refused(error: BaseException) -> bool:
     return False
 
 
-class _RedirectRefused(qbittorrentapi.APIConnectionError):
+class _RedirectRefused(Exception):
     """A redirect qbit-ops does not take for an answer: off the configured
-    server, unreadable, or with no address.
+    server, unreadable, or with no address. Raised by `_refused`."""
 
-    An `APIError`, so the library raises it at once instead of retrying.
-    """
+
+def _refused(text: str) -> _RedirectRefused:
+    """An `APIError` as well, so the library raises it at once instead of
+    retrying."""
+    return _library_refusal()(text)
+
+
+@cache
+def _library_refusal() -> type[_RedirectRefused]:
+    bases = (_RedirectRefused, qbittorrentapi.APIConnectionError)
+    return type(_RedirectRefused.__name__, bases, {})
 
 
 def _shown_cause(error: Exception) -> Exception | None:
@@ -1073,7 +1097,7 @@ class _RedirectGuard:
         root = probe and _PROBED_PATH not in response.url
         seen = [response.url]
         if response.is_redirect:
-            with suppress(RequestException, ValueError):
+            with suppress(requests.RequestException, ValueError):
                 seen.append(_next_request_url(response))
         for url in seen:
             to = _destination(url)
@@ -1100,7 +1124,7 @@ def _leads_to_https(response: Any) -> bool:
     """Whether the redirect in `response` can be read and stays on HTTPS."""
     try:
         return _next_request_url(response).startswith("https:")
-    except (RequestException, ValueError):
+    except (requests.RequestException, ValueError):
         return False
 
 
@@ -1117,7 +1141,7 @@ def _check_redirect(response: Any) -> Any:
     """
     status = response.status_code
     if 300 <= status < 400 and not response.headers.get("Location"):
-        raise _RedirectRefused(
+        raise _refused(
             f"qBittorrent answered with HTTP {status} and no address to "
             f"follow. Check {HOST_VARIABLE}."
         )
@@ -1131,23 +1155,23 @@ def _check_redirect(response: Any) -> Any:
             # Not a verdict: an address `requests` cannot send is refused
             # here once, instead of failing later and being retried as an
             # outage.
-            PreparedRequest().prepare_url(url, None)
+            requests.PreparedRequest().prepare_url(url, None)
             return response
         followed = _destination(url)
         # Without the scheme: a façade masks a URL, target and all.
         shown = _shown_address(url)
-    except (RequestException, ValueError):
+    except (requests.RequestException, ValueError):
         # Not knowing where it leads is not a reason to follow it. The
         # cause is dropped: it quotes the address the server sent.
         raise _unreadable_redirect() from None
     if followed is None or shown is None:
         raise _unreadable_redirect()
     if followed[0] == "http" and response.url.lower().startswith("https://"):
-        raise _RedirectRefused(
+        raise _refused(
             f"qBittorrent answered an https request with a redirect to plain "
             f"HTTP at {shown}; it is refused."
         )
-    raise _RedirectRefused(
+    raise _refused(
         f"qBittorrent answered with a redirect to another address, "
         f"{followed[0].upper()} at {shown}; it is not followed. Set "
         f"{HOST_VARIABLE} to that address if it is your qBittorrent."
@@ -1173,7 +1197,7 @@ def _shown_address(url: str) -> str | None:
 
 
 def _unreadable_redirect() -> _RedirectRefused:
-    return _RedirectRefused(
+    return _refused(
         "qBittorrent answered with a redirect that cannot be read; it is "
         f"refused. Check {HOST_VARIABLE}."
     )
@@ -1189,14 +1213,14 @@ def _next_request_url(response: Any) -> str:
     empty body already read: the real body is left to the library, which
     retries a read that fails.
     """
-    detached = Response()
+    detached = requests.Response()
     detached.status_code = response.status_code
     detached.url = response.url
     detached.headers = response.headers.copy()
     detached.request = response.request
     detached._content = b""
     detached._content_consumed = True
-    session = Session()
+    session = requests.Session()
     session.trust_env = False
     try:
         redirects = session.resolve_redirects(
@@ -1344,13 +1368,15 @@ def is_unreadable_answer(error: BaseException) -> bool:
 def _changed_nothing(error: BaseException) -> bool:
     """Whether what failed is no change, or one that was never made: a read,
     a login, a value that cannot be sent, a redirect, no connection."""
+    from urllib3.exceptions import NewConnectionError
+
     if isinstance(error, _RedirectRefused):
         return True
     # The library raises its own error from the one a request failed with.
     raised = error.__cause__ or error.__context__
     if any(getattr(e, "changed_nothing", False) for e in (error, raised)):
         return True
-    if isinstance(raised, UnicodeEncodeError | ConnectTimeout):
+    if isinstance(raised, UnicodeEncodeError | requests.ConnectTimeout):
         return True
     gave_up = next(iter(getattr(raised, "args", ())), None)
     return isinstance(getattr(gave_up, "reason", None), NewConnectionError)
@@ -1366,7 +1392,7 @@ def went_unanswered(error: BaseException) -> bool:
             return True
         if _changed_nothing(link):
             return False
-        if isinstance(link, HTTPError):
+        if isinstance(link, requests.HTTPError):
             # A proxy gave up waiting; any other status is an answer.
             status = getattr(link.response, "status_code", None)
             return status in _GATEWAY_STATUSES
@@ -1376,7 +1402,7 @@ def went_unanswered(error: BaseException) -> bool:
         ):
             return False
         if isinstance(
-            link, RequestException | TimeoutError | ConnectionError
+            link, requests.RequestException | TimeoutError | ConnectionError
         ) or is_unreadable_answer(link):
             return True
         link = link.__cause__ or link.__context__

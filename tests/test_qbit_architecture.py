@@ -18,7 +18,6 @@ import qbit_core
 import qbit_ops
 from tests.support import (
     all_imported_modules,
-    module_level_imported_roots,
     production_python_files,
 )
 
@@ -77,8 +76,7 @@ def test_qbit_boundary_files_are_the_only_ones_importing_qbittorrentapi() -> (
     import it is supposed to own (an empty allowlist would make the
     negative test above meaningless)."""
     client_source = (BOUNDARY_DIR / "client.py").read_text(encoding="utf-8")
-    roots = module_level_imported_roots(client_source)
-    assert "qbittorrentapi" in roots
+    assert "qbittorrentapi" in all_imported_modules(client_source)
 
 
 def test_no_production_module_imports_the_tests_package() -> None:
