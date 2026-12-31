@@ -4,7 +4,7 @@ description: "L'Overview de qbit-ops tui montre ce que vous envoyez et recevez, 
 lang: fr
 translation: tui/overview/
 ---
-<!-- translates: docs/tui/overview.md 0b2bf63f275f -->
+<!-- translates: docs/tui/overview.md 26e60307ff58 -->
 
 # Overview
 
@@ -26,7 +26,7 @@ Appuyez sur `1` dans `qbit-ops tui`.
 
 ## 🎯 Ce que vous pouvez faire
 
-Vérifiez d'un coup d'œil que tout va bien. Allez sur une alerte et ouvrez-la : vous arrivez sur les torrents ou le tracker derrière elle. Une alerte sur la connexion ouvre Statistics. Choisissez un pays pour voir ses pairs. Ralentissez tout avec les limites de vitesse alternatives de qBittorrent : `space` les bascule aussitôt. `i` ouvre Statistics, avec vos tags les plus utilisés.
+Vérifiez d'un coup d'œil que tout va bien. Allez sur une alerte et ouvrez-la : vous arrivez sur les torrents ou le tracker derrière elle. Une alerte sur la connexion ouvre Statistics. Choisissez un pays pour voir ce qui y circule, les clients de ses pairs et, s'il reste de la place, les trackers des torrents que vous échangez avec lui. Ralentissez tout avec les limites de vitesse alternatives de qBittorrent : `space` les bascule aussitôt. `i` ouvre Statistics, avec vos tags les plus utilisés.
 
 ![La fenêtre Statistics&nbsp;: bibliothèque, trafic, catégories, tags et réglages de l'instance.](../../assets/tui-statistics.webp)
 

@@ -24,20 +24,20 @@ from qbit_ops.tui.canvas.figures import (
     short_rate,
 )
 from qbit_ops.tui.canvas.flow import CountryFlow, Flow, strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped
 from qbit_ops.tui.canvas.globe import STEP, Sphere
 from qbit_ops.tui.canvas.limits import switch_limits
 from qbit_ops.tui.canvas.pages import overview_small
 from qbit_ops.tui.canvas.pages.overview_data import (
     ATTENTION_SHOWN,
-    FOUND_BY,
     Attention,
+    CountryView,
     OverviewData,
     Severity,
     Source,
-    client_rows,
     merged_traffic,
     rate_words,
+    read_country,
     read_overview,
     read_together,
     short_paths,
@@ -50,6 +50,8 @@ from qbit_ops.tui.canvas.windows.statistics import StatisticsWindow
 
 #: The rate that fills the graph of a quiet library.
 _QUIET_RATE = 256 * 1024
+#: The torrents at work shown of a country.
+_MOVING_SHOWN = 4
 #: Seconds without a measure after which the last rates are not current.
 _RATES_HOLD = 5
 _FADE = 0.6
@@ -144,6 +146,11 @@ class OverviewPage(Page):
         self._read: tuple[object, ...] = ()
         self._peers: list[tuple[str, PeerTraffic]] = []
         self._merged: PeerTraffic | None = None
+        #: The country chosen, what it was last read from, and the most
+        #: lines each of its parts had.
+        self._view = CountryView()
+        self._viewed: tuple[object, ...] = ()
+        self._tallest = 0, 0, 0
         self._data = OverviewData()
         #: Whether "Sending" was asked for, or "Arriving". Neither at first.
         self._asked: bool | None = None
@@ -192,11 +199,7 @@ class OverviewPage(Page):
             return
         self._read = read
         if together.shown(self.stage):
-            sources = [
-                Source(each.name, each.state, each.controller.library)
-                for each in found
-            ]
-            self._data = read_together(sources)
+            self._data = read_together(self._sources())
         else:
             controller = self.stage.controller
             self._data = read_overview(controller.state, controller.library)
@@ -204,6 +207,36 @@ class OverviewPage(Page):
         self._lost = by_instance(tuple(lost))
         if self._told_at is None:
             self._told_at = self._age
+
+    def _sources(self) -> list[Source]:
+        return [
+            Source(each.name, each.state, each.controller.library)
+            for each in together.members(self.stage)
+        ]
+
+    def _country(self, code: str) -> CountryView:
+        """What is said of the country chosen, read once per reading. Kept
+        as it was while its last peers fade."""
+        traffic, sources = self._traffic(), self._sources()
+        read = (
+            traffic,
+            *(source.library for source in sources),
+            *(source.state.trackers.current for source in sources),
+        )
+        seen = self._viewed
+        if len(read) == len(seen) and all(map(is_, read, seen)):
+            return self._view
+        self._viewed = read
+        for country in traffic.countries if traffic else ():
+            if country.code == code:
+                self._view = view = read_country(country, sources)
+                moving, clients, found = self._tallest
+                self._tallest = (
+                    max(moving, len(view.moving[:_MOVING_SHOWN])),
+                    max(clients, len(view.clients)),
+                    max(found, len(view.found)),
+                )
+        return self._view
 
     def _traffic(self) -> PeerTraffic | None:
         """The peers last read, those of every instance merged by
@@ -655,16 +688,12 @@ class OverviewPage(Page):
     def _draw_country(self, frame: Frame, code: str) -> None:
         """The chosen country, in place of the right column."""
         layout, palette = self._layout, frame.palette
-        flow = self._flow.countries[code]
-        traffic = self._traffic()
-        read = {one.code: one for one in traffic.countries} if traffic else {}
-        country = read.get(code)
-        torrents = country.torrents if country else ()
-        x, end = layout.right_start, layout.width - 2
+        flow, view = self._flow.countries[code], self._country(code)
+        x = layout.right_start
         frame.write(
             x, 3, clipped(self._world.name(code), layout.right), bold=True
         )
-        peers, count = plural(flow.peers, "peer"), len(torrents)
+        peers, count = plural(flow.peers, "peer"), view.torrents
         said = f"{peers}, {plural(count, 'torrent')}"
         frame.write(x, 4, said, palette.faint)
         y = 6
@@ -680,30 +709,56 @@ class OverviewPage(Page):
                 y += 1
         if y == 6:
             frame.write(x, y, "Nothing moving", palette.faint)
-        moving = [
-            one for one in torrents if one.upload_rate + one.download_rate
-        ][:4]
+        # A part keeps the lines it had: those under it stay where they are
+        # when a torrent stops.
+        top, (moving, clients, found) = 9, self._tallest
         if moving:
-            frame.write(x, 9, "Moving Now", palette.faint)
-        names = self._names_of({one.torrent_hash for one in moving})
-        for line, one in enumerate(moving, start=11):
-            sends = one.upload_rate >= one.download_rate
-            ramp = palette.upload if sends else palette.download
-            said = rate_words(max(one.upload_rate, one.download_rate))
-            start = figure(frame, end, line, said, ramp[1])
-            name = spelled(names.get(one.torrent_hash, "unknown"))
-            frame.write(x, line, clipped(name, start - x - 1), palette.soft)
-        if country:
-            clients = client_rows(country.clients)
-            self._draw_shares(frame, 16, "Clients", clients, country.peers)
-            found = tuple(
-                (FOUND_BY[group.name], group.peers) for group in country.sources
-            )
-            self._draw_shares(
-                frame, 24, "How They Found You", found, country.peers
-            )
+            self._draw_moving_now(frame, top, view)
+            top += moving + 3
+        self._draw_shares(frame, top, "Clients", view.clients, view.peers)
+        top += clients + 3
+        self._draw_shares(
+            frame, top, "How They Found You", view.found, view.peers
+        )
+        self._draw_trackers(frame, top + found + 3, view.trackers)
         part = 1.0 if self.stage.calm else (self._age - self._chosen_at) / 0.35
         frame.appear(x, 3, layout.right, layout.height - 6, part)
+
+    def _draw_moving_now(
+        self, frame: Frame, top: int, view: CountryView
+    ) -> None:
+        palette, layout = frame.palette, self._layout
+        x, end = layout.right_start, layout.width - 2
+        frame.write(x, top, "Moving Now", palette.faint)
+        if not view.moving:
+            frame.write(x, top + 2, "nothing", palette.soft)
+        moving = view.moving[:_MOVING_SHOWN]
+        for line, (name, rate, sends) in enumerate(moving, start=top + 2):
+            ramp = palette.upload if sends else palette.download
+            start = figure(frame, end, line, rate_words(rate), ramp[1])
+            frame.write(x, line, clipped(name, start - x - 1), palette.soft)
+
+    def _draw_trackers(
+        self, frame: Frame, top: int, trackers: Sequence[tuple[str, int]]
+    ) -> None:
+        """Those of the torrents exchanged with the country, in the lines
+        left above the footer."""
+        palette, layout = frame.palette, self._layout
+        x, end, room = layout.right_start, layout.width - 2, layout.height - 5
+        room -= top
+        shown = trackers
+        if len(trackers) > room:
+            shown = trackers[: max(0, room - 1)]
+        if not shown:
+            return
+        frame.write(x, top, "Trackers", palette.faint)
+        frame.write_right(end, top, "torrents", palette.faint)
+        for line, (host, count) in enumerate(shown, start=top + 2):
+            start = frame.write_right(end, line, counted(count), palette.text)
+            frame.write(x, line, clipped(host, start - x - 1), palette.soft)
+        if len(shown) < len(trackers):
+            more = f"+{len(trackers) - len(shown)} more"
+            frame.write(x, top + 2 + len(shown), more, palette.faint)
 
     def _draw_shares(
         self,
@@ -725,15 +780,6 @@ class OverviewPage(Page):
             frame.write(x, line, clipped(name, 15), palette.soft)
             bar(frame, x + 16, line, width, count / total, ramp)
             frame.write_right(end, line, str(count), palette.text)
-
-    def _names_of(self, wanted: set[str]) -> dict[str, str]:
-        """The names of these torrents, by their `together.key`."""
-        return {
-            named: torrent.name
-            for member in together.members(self.stage)
-            for torrent in member.controller.library
-            if (named := together.key(member.name, torrent.hash)) in wanted
-        }
 
     # -- the small window --------------------------------------------------
 
@@ -846,29 +892,8 @@ class OverviewPage(Page):
             overview_small.draw_said(frame, place, said, palette.faint)
 
     def _draw_small_country(self, frame: Frame, code: str) -> None:
-        flow = self._flow.countries[code]
-        traffic = self._traffic()
-        read = {one.code: one for one in traffic.countries} if traffic else {}
-        country = read.get(code)
-        torrents = country.torrents if country else ()
-        moving = [
-            one for one in torrents if one.upload_rate + one.download_rate
-        ]
-        names = self._names_of({one.torrent_hash for one in moving})
-        overview_small.draw_country(
-            frame,
-            self._world.name(code),
-            flow,
-            len(torrents),
-            [
-                (
-                    spelled(names.get(one.torrent_hash, "unknown")),
-                    max(one.upload_rate, one.download_rate),
-                    one.upload_rate >= one.download_rate,
-                )
-                for one in moving
-            ],
-        )
+        flow, name = self._flow.countries[code], self._world.name(code)
+        overview_small.draw_country(frame, name, flow, self._country(code))
         part = 1.0 if self.stage.calm else (self._age - self._chosen_at) / 0.35
         width = narrow.OVERVIEW_COLUMN
         frame.appear(2, 11, width - 2, frame.height - 14, part)
@@ -1009,6 +1034,8 @@ class OverviewPage(Page):
     def _choose(self, code: str | None) -> None:
         if code != self._camera.country:
             self._chosen_at = self._age
+            self._view, self._viewed = CountryView(), ()
+            self._tallest = 0, 0, 0
         self._camera.choose(code)
 
     def _change_section(self, step: int) -> None:

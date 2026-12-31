@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -12,6 +13,7 @@ from packaging.version import InvalidVersion, Version
 
 from qbit_core.features.history import RecordedHistory
 from qbit_core.features.peers import (
+    CountryTraffic,
     PeerGroup,
     PeerTraffic,
     TorrentTraffic,
@@ -32,7 +34,7 @@ from qbit_ops.tui.canvas.pages.history_data import (
     today_together,
 )
 from qbit_ops.tui.canvas.pages.torrents_data import seconds_left, seeds_of
-from qbit_ops.tui.canvas.together import key
+from qbit_ops.tui.canvas.together import key, split
 from qbit_ops.tui.data import TrackerReading
 from qbit_ops.tui.state import TuiState
 
@@ -238,6 +240,61 @@ def client_rows(groups: Sequence[PeerGroup]) -> tuple[tuple[str, int], ...]:
         shown = shown[: _CLIENT_ROWS - 1]
     rest = sum(count for _, count in named) - sum(count for _, count in shown)
     return (*shown, ("Other", rest)) if rest else tuple(shown)
+
+
+class CountryView(NamedTuple):
+    """What the last readings say of a country. `moving` is its torrents at
+    work, each with its rate and whether it sends; `clients` and `found`
+    count its peers, `trackers` its torrents."""
+
+    torrents: int = 0
+    peers: int = 0
+    moving: tuple[tuple[str, int, bool], ...] = ()
+    clients: tuple[tuple[str, int], ...] = ()
+    found: tuple[tuple[str, int], ...] = ()
+    trackers: tuple[tuple[str, int], ...] = ()
+
+
+def read_country(
+    country: CountryTraffic, sources: Sequence[Source]
+) -> CountryView:
+    held: dict[str, set[str]] = {source.instance: set() for source in sources}
+    for one in country.torrents:
+        instance, torrent_hash = split(one.torrent_hash)
+        held.setdefault(instance, set()).add(torrent_hash)
+    names = {
+        key(source.instance, torrent.hash): spelled(torrent.name)
+        for source in sources
+        for torrent in source.library
+        if torrent.hash in held[source.instance]
+    }
+    trackers = Counter(
+        spelled(host)
+        for source in sources
+        if (reading := source.state.trackers.current) is not None
+        for torrent_hash in held[source.instance]
+        for host in set(reading.hosts.get(torrent_hash, ()))
+    )
+    return CountryView(
+        torrents=len(country.torrents),
+        peers=country.peers,
+        moving=tuple(
+            (
+                names.get(one.torrent_hash, "unknown"),
+                max(one.upload_rate, one.download_rate),
+                one.upload_rate >= one.download_rate,
+            )
+            for one in country.torrents
+            if one.upload_rate + one.download_rate
+        ),
+        clients=client_rows(country.clients),
+        found=tuple(
+            (FOUND_BY[group.name], group.peers) for group in country.sources
+        ),
+        trackers=tuple(
+            sorted(trackers.items(), key=lambda one: (-one[1], one[0]))
+        ),
+    )
 
 
 def _attention(
