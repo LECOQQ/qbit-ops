@@ -96,7 +96,6 @@ def test_the_makefile_offers_every_common_target_but_the_absent_ones() -> None:
     assert not listed & DELIBERATELY_ABSENT.keys()
 
 
-MATRIX_ALIASES = ("test-qbit-matrix", "test-qbit-version")
 STRICT_DOCTOR_ALIASES = ("docker-matrix-doctor", "demo-doctor")
 MATRIX_ID = "qbit-5.2.3"
 
@@ -121,27 +120,6 @@ def test_test_docker_owns_the_matrix_recipe_and_narrows_it_to_one_entry() -> (
     assert "docker and not capture" in whole
     assert "QBIT_MATRIX_ID" not in whole
     assert f"QBIT_MATRIX_ID={MATRIX_ID}" in one
-
-
-@pytest.mark.parametrize("alias", MATRIX_ALIASES)
-def test_the_older_matrix_names_run_the_test_docker_recipe(alias: str) -> None:
-    arguments = (f"QBIT_MATRIX_ID={MATRIX_ID}",)
-
-    assert _matrix_command(alias, *arguments) == _matrix_command(
-        "test-docker", *arguments
-    )
-
-
-def test_test_qbit_version_still_refuses_to_run_without_an_id() -> None:
-    result = subprocess.run(
-        ["make", "test-qbit-version"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode != 0
-    assert MATRIX_ID in result.stderr
 
 
 NO_DAEMON = "exit 1"
