@@ -521,6 +521,49 @@ def test_the_frame_marks_each_kind_of_torrent(shell: Shell) -> None:
     assert "! Unregistered" in text and "↑ Sending" in text
 
 
+@pytest.mark.parametrize("size", [(120, 36), (160, 45), (80, 24)])
+def test_a_tracker_that_fails_is_quoted_whole(size: tuple[int, int]) -> None:
+    message = "Host not found (non-authoritative), try again later"
+    failing = {"status": 4, "msg": message}
+    shell = shell_with(client_of(((ALPHA, _WORKING), (BRAVO, failing))))
+
+    text = screen(shell, *size)
+
+    assert f"“{message}”" in text
+    assert "If it has moved, replace it." in text
+    assert "Seeding Time" in text and "Received" in text
+
+    shell.press_key("down")
+
+    assert _under_cursor(shell) == "alpha.example"
+    assert "“" not in screen(shell, *size)
+
+
+def test_a_long_answer_takes_two_lines_of_the_page() -> None:
+    message = " ".join(f"word{number}" for number in range(24))
+    failing = {"status": 4, "msg": message}
+    shell = shell_with(client_of(((BRAVO, failing),)))
+
+    lines = screen(shell).split("\n")
+
+    first = next(n for n, line in enumerate(lines) if "“word0" in line)
+    # Beside the button that acts on it, which takes the end of a line.
+    said = [re.split(r" {2,}", line.strip())[0] for line in lines[first:]]
+    assert " ".join(said[:2]) == f"“{message}”"
+    assert said[2].startswith("If it has moved")
+    assert "Total Seeding Time" in "\n".join(lines)
+
+
+def test_an_answer_quoted_keeps_no_key_nor_tag() -> None:
+    answer = "<b>Refused</b>: https://bravo.example/UNMISTAKABLE/announce"
+    failing = {"status": 4, "msg": f"{answer} 0a1b2c3d4e5f60718293"}
+
+    text = screen(shell_with(client_of(((BRAVO, failing),))))
+
+    assert "“Refused : <redacted-url> <key>”" in text
+    assert "UNMISTAKABLE" not in text and "0a1b2c3d" not in text
+
+
 def test_ten_thousand_torrents_of_one_tracker_fit_its_frame() -> None:
     library = ((ALPHA, _WORKING),) * 10_000
     shell = shell_with(client_of(library, include_trackers_supported=True))

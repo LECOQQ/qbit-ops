@@ -879,11 +879,12 @@ def test_the_tracker_under_the_cursor_is_said_in_a_small_window() -> None:
     assert "1 of 3" in rows[8]
     assert "bravo.example" in rows[9] and rows[9].rstrip().endswith("Replace…")
     assert "Not answering for any of 1 torrent" in rows[10]
-    assert "replace it" in rows[11]
+    assert "“Connection timed out”" in rows[11]
+    assert "replace it" in rows[12]
     for title in ("Size", "Sent", "Received", "Only Here", "Seeding Time"):
-        assert title in rows[13]
-    assert "1.0 GiB" in rows[14]
-    assert rows[16].lstrip().startswith("Flow")
+        assert title in rows[14]
+    assert "1.0 GiB" in rows[15]
+    assert rows[17].lstrip().startswith("Flow")
     assert "Details" not in "".join(rows)
 
 

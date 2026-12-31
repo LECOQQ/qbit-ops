@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from enum import Enum
+from functools import lru_cache
 from typing import NamedTuple
 
 from qbit_core.features.history import MIDNIGHT_SLACK_SECONDS, Silence
@@ -32,6 +33,13 @@ _KEY_SHAPE = re.compile(
     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[a-z0-9]{16,}",
     re.IGNORECASE,
 )
+#: A tag of a web page, one cut short by the next included, and not what
+#: stands for a secret taken out.
+_MARKUP = re.compile(
+    r"<(?!(?:key|secret|redacted-[a-z]+)>)[a-zA-Z/!][^<>]*(?:>|(?=<))"
+)
+#: What a tag leaves before the end of a clause.
+_LOOSE = re.compile(r" (?=[,.](?: |$))")
 
 
 def without_keys(text: str) -> str:
@@ -42,6 +50,14 @@ def without_keys(text: str) -> str:
         return word if word.isalpha() or word.isdigit() else "<key>"
 
     return _KEY_SHAPE.sub(shown, text)
+
+
+def answer_words(message: str) -> str:
+    """What a tracker answered as plain words, without a key nor the tags of
+    a web page: they are a stranger's."""
+    said = without_keys(spelled(message))
+    plain = " ".join(_MARKUP.sub(" ", said).split())
+    return _LOOSE.sub("", plain) or said
 
 
 class Condition(Enum):
@@ -403,11 +419,12 @@ def seeding_time(seconds: int) -> str:
 
 
 class Verdict(NamedTuple):
-    """What happens, then what to do about it."""
+    """What happens, then what to do about it, and what the tracker says."""
 
     sign: str
     phrase: str
     advice: str
+    answer: str = ""
 
 
 def _fail(count: int) -> str:
@@ -447,8 +464,27 @@ def verdict(
     library: Mapping[str, TorrentSnapshot],
     since: str = "",
 ) -> Verdict:
+    """What to say of `tracker`, with its own words when it fails. `since`
+    is what `silent_since` wrote."""
+    figures, answer = tracker.figures, ""
+    if tracker.condition is Condition.UNREGISTERED:
+        if message := figures.unregistered_message:
+            answer = f"It answers “{_words(message)}”."
+    elif tracker.announces.failing and figures.representative_message:
+        answer = f"“{_words(figures.representative_message)}”"
+    return _judged(tracker, library, since)._replace(answer=answer)
+
+
+@lru_cache(maxsize=32)
+def _words(message: str) -> str:
+    return answer_words(sanitize_tracker_text(message))
+
+
+def _judged(
+    tracker: Tracker, library: Mapping[str, TorrentSnapshot], since: str
+) -> Verdict:
     """A sentence about every torrent holds only if every address said it,
-    and on a library read whole. `since` is what `silent_since` wrote."""
+    and on a library read whole."""
     figures, announces = tracker.figures, tracker.announces
     count = plural(figures.torrent_count, "torrent")
     condition = tracker.condition
@@ -485,13 +521,8 @@ def verdict(
         )
     if condition is Condition.UNREGISTERED:
         lost = counted(figures.unregistered_count)
-        message = sanitize_tracker_text(figures.unregistered_message or "")
-        said = f"It answers “{without_keys(spelled(message))}”."
-        return Verdict(
-            sign,
-            f"{lost} of {count} are no longer registered.",
-            said if message else "",
-        )
+        said = f"{lost} of {count} are no longer registered."
+        return Verdict(sign, said, "")
     replied = f"{counted(announces.working)} of {counted(announces.total)}"
     if condition is Condition.PARTIAL:
         if announces.failing:

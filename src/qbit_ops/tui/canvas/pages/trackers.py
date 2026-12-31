@@ -63,7 +63,7 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.stage import Page, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure, wave
-from qbit_ops.tui.canvas.window import Value, draw_box
+from qbit_ops.tui.canvas.window import Value, capped, draw_box
 from qbit_ops.tui.canvas.windows.tracker_change import (
     AddressSheet,
     PasskeySheet,
@@ -703,9 +703,8 @@ class TrackersPage(Page):
         """What happens and what to do, the figures and the torrents, then
         the flow."""
         palette, zones = frame.palette, []
-        sign, phrase, advice = verdict(
-            tracker, self._torrents, self._since(tracker)
-        )
+        told = verdict(tracker, self._torrents, self._since(tracker))
+        sign, phrase, advice, answer = told
         frame.write(2, y, tracker.name, palette.text, bold=True)
         x = 2
         if sign:
@@ -714,20 +713,22 @@ class TrackersPage(Page):
                 ink = palette.error
             x = frame.write(x, y + 1, sign, ink, bold=True) + 1
         frame.write(x, y + 1, phrase, palette.text if sign else palette.soft)
-        remedy = self._remedy(tracker)
+        remedy, room = self._remedy(tracker), frame.width - 2 - x
         if remedy:
             said, _, press = remedy
             start, end = frame.width - max(20, len(said) + 8), frame.width - 2
-            advice = clipped(advice, start - 1 - x)
+            room = start - 2 - x
             draw_box(frame, start, y, end - start, 1, palette.border)
             frame.write_centred(
                 start, y + 1, end - start, said, palette.text, bold=True
             )
             zones.append(Zone(start, y, end, y + 3, press))
-        frame.write(x, y + 2, advice, palette.faint)
+        said = capped(answer, room, 2) + [clipped(advice, room)] * bool(advice)
+        for line, text in enumerate(said, start=y + 2):
+            frame.write(x, line, text, palette.faint)
         # Two boxes of one height, then the wave in what is left.
         lines = max(5, min(10, (frame.height - 11 - y) // 3))
-        top = y + 5
+        top = y + 4 + max(1, len(said))
         if top + lines + 2 > frame.height - 2:
             return zones
         left = 36 + min(10, (frame.width - 120) // 6)

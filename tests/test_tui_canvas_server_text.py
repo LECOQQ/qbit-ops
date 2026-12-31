@@ -176,8 +176,8 @@ def test_a_tracker_answer_is_cleaned_and_kept_short_in_the_detail() -> None:
     assert key not in drawn
     assert not _CONTROL.search(drawn)
     answered = [line for line in drawn.splitlines() if "overflow" in line]
-    assert len(answered) == 2
-    assert "…" in answered[-1]
+    assert len(answered) == 1
+    assert "…”" in answered[0]
 
 
 @pytest.mark.parametrize("kind", sorted(VALUES))

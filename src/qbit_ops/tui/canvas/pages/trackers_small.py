@@ -25,6 +25,7 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     size,
 )
 from qbit_ops.tui.canvas.strokes import figure, wave
+from qbit_ops.tui.canvas.window import capped
 
 _TITLES = (
     ("name", "Name"),
@@ -197,8 +198,13 @@ def draw_detail(
     room = frame.width - 2 - x
     ink = palette.text if told.sign else palette.soft
     frame.write(x, y + 1, clipped(told.phrase, room), ink)
-    frame.write(x, y + 2, clipped(told.advice, room), palette.faint)
-    y += 3 + bool(told.advice or frame.height > narrow.MIN_HEIGHT)
+    # The answer takes a second line when the figures keep theirs.
+    advice = [clipped(told.advice, room)] if told.advice else []
+    most = max(1, min(2, frame.height - 7 - y - len(advice)))
+    said = capped(told.answer, room, most) + advice
+    for line, text in enumerate(said, start=y + 2):
+        frame.write(x, line, text, palette.faint)
+    y += 3 + max(len(said), frame.height > narrow.MIN_HEIGHT)
     x = 2
     for title, value, ink in (
         ("Size", size(figures.total_size_bytes), palette.text),
