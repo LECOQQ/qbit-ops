@@ -2411,12 +2411,14 @@ class TuiController:
         stopped: bool,
         still_wanted: Callable[[], bool] = lambda: True,
     ) -> AddOutcome | None:
-        """Send the one torrent of `fresh`. Blocking, worker threads only.
+        """Send the one torrent of `fresh`, as `torrents add` does.
+        Blocking, worker threads only.
 
         `None`, and nothing sent, once `still_wanted` says no, or when the
         plan, the listing on screen and this call do not share one client.
         """
         self._refuse_halted()
+        outcome: AddOutcome | None = None
         try:
             with self._remote_operation(still_wanted) as client:
                 if (
@@ -2424,15 +2426,30 @@ class TuiController:
                     or not self.lists_client_of(fresh)
                 ):
                     return None
-                # Asked again: the wait for the client may have been long.
-                self._refuse_halted()
-                (outcome,) = apply_torrent_add(
+
+                def apply() -> AddOutcome:
+                    nonlocal outcome
+                    (outcome,) = apply_torrent_add(
+                        client,
+                        fresh.plan,
+                        category=category,
+                        save_path=save_path,
+                        tags=tags,
+                        stopped=stopped,
+                    )
+                    return outcome
+
+                self.state.journal_failure = None
+                self._record_and_apply(
                     client,
+                    MutationOperation.TORRENTS_ADD,
                     fresh.plan,
-                    category=category,
-                    save_path=save_path,
-                    tags=tags,
-                    stopped=stopped,
+                    apply,
+                    incomplete=lambda: (
+                        outcome is not None
+                        and outcome.status in ("failed", "pending")
+                    ),
+                    still_wanted=still_wanted,
                 )
                 return outcome
         except _AbandonedReadError:
