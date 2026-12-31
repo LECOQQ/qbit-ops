@@ -496,24 +496,23 @@ def _ended(event: HistoryEvent) -> Fact:
 def _silent(
     event: HistoryEvent, state: RecorderState | None, now: float
 ) -> Fact:
-    silence, dated = None, True
-    if state is not None:
-        if event.kind == "instance_silent":
-            silence = state.silence
-        else:
-            silence = state.silent_trackers.get(event.subject)
-            # Silent when first read: it may be far older than its date.
-            dated = state.saw_start(event.subject)
+    silence = None
+    if state is not None and event.kind == "instance_silent":
+        silence = state.silence
+    elif state is not None:
+        silence = state.silent_trackers.get(event.subject)
     still = silence is not None and silence.since == event.at
     figures = []
     if event.torrents:
         figures.append(("Torrents", counted(event.torrents)))
     phrase = ""
-    if still and dated:
-        figures.append((_LASTING, span(now - event.at)))
+    if still:
         phrase = "It still does not answer."
-    elif still:
-        phrase = "It still does not answer. qbit-ops did not see it stop."
+        if state is not None and state.saw_start(event.subject):
+            figures.append((_LASTING, span(now - event.at)))
+        else:
+            # Silent when first read: it may be far older than its date.
+            phrase += " qbit-ops did not see it stop."
     return _fact(
         event.at,
         Kind.PROBLEM,
@@ -1043,7 +1042,7 @@ def told_by(one: InstanceHistory) -> tuple[object, ...]:
     silences = None
     if state is not None:
         silences = (
-            state.silence and state.silence.since,
+            state.silence and (state.silence.since, state.saw_start()),
             {
                 host: (silence.since, state.saw_start(host))
                 for host, silence in state.silent_trackers.items()

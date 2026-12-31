@@ -16,6 +16,7 @@ import pytest
 from qbit_core.features.history import (
     Bucket,
     HistoryEvent,
+    LibraryReading,
     RecordedHistory,
     RecorderState,
     Silence,
@@ -419,17 +420,30 @@ def test_a_silence_whose_start_was_not_seen_has_no_length(
     assert row[column].ink == frame.palette.warning
 
 
-def test_a_silence_of_qbittorrent_still_going_says_how_long() -> None:
-    history = RecordedHistory(
-        events=[HistoryEvent(at=_at(0, 10), kind="instance_silent")]
-    )
-    history.state = RecorderState(
-        seen_at=_at(0, 11), silence=Silence(since=_at(0, 10), last=_at(0, 11))
-    )
+@pytest.mark.parametrize(
+    ("answered", "seen"),
+    [(_at(0, 9, 58), True), (_at(0, 8), False)],
+    ids=["seen stopping", "found silent after a gap"],
+)
+def test_a_silence_of_qbittorrent_has_a_length_when_seen_from_its_start(
+    answered: int, seen: bool
+) -> None:
+    history = RecordedHistory()
+    for at, torrents in (
+        (answered, ()),
+        (_at(0, 10), None),
+        (_at(0, 11), None),
+    ):
+        moment = datetime.fromtimestamp(at).astimezone()
+        step = advance(history.state, LibraryReading(moment, torrents))
+        history.state = step.state
+        history.events += step.events
 
     [fact] = _facts(history)
 
-    assert "Lasting" in dict(fact.figures)
+    assert ("Lasting" in dict(fact.figures)) is seen
+    unseen = "It still does not answer. qbit-ops did not see it stop."
+    assert (fact.phrase == unseen) is not seen
 
 
 def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:

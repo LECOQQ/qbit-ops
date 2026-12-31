@@ -157,11 +157,15 @@ class RecorderState:
     #: it: one never heard cannot be said to stop.
     answered: Mapping[str, int] = field(default_factory=dict)
 
-    def saw_start(self, host: str) -> bool:
-        """Whether `host` answered just before its current silence: without
-        that, the silence may be far older than its date.
+    def saw_start(self, host: str = "") -> bool:
+        """Whether `host`, or qBittorrent when empty, answered just before
+        its current silence: without that, the silence may be far older than
+        its date.
         """
-        silence, heard = self.silent_trackers.get(host), self.answered.get(host)
+        silence, heard = self.silence, self.counted_at
+        if host:
+            silence = self.silent_trackers.get(host)
+            heard = self.answered.get(host)
         if silence is None or heard is None:
             return False
         return _in_a_row(heard, silence.since)
