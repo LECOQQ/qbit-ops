@@ -8,6 +8,7 @@ the canvas reads them.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 import pytest
 from qbittorrentapi import APIConnectionError
 
+from qbit_core.errors import QbitConnectionError
 from qbit_core.features.history import LibraryReading, RecordedHistory
 from qbit_ops.history_store import (
     HistoryRecorder,
@@ -164,7 +166,36 @@ def test_a_free_space_read_given_up_asks_nothing_more_and_says_nothing(
     assert len(client.calls) - listed == reads_wanted
 
 
-def test_what_waits_goes_out_between_two_free_space_reads() -> None:
+def _refresh(controller: TuiController, client: FakeQbitClient) -> None:
+    controller.collect_refresh()
+
+
+def _hold(
+    controller: TuiController,
+    client: FakeQbitClient,
+    waiting: Callable[[], bool] | None = None,
+) -> None:
+    with controller.requests_held_back(waiting):
+        client.app_version()
+
+
+def _hold_for_a_while(
+    controller: TuiController, client: FakeQbitClient
+) -> None:
+    _hold(controller, client, lambda: True)
+
+
+@pytest.mark.parametrize(
+    ("other", "sent"),
+    [
+        (_refresh, ["transfer_info", "sync_maindata"]),
+        (_hold, ["app_version"]),
+        (_hold_for_a_while, ["app_version"]),
+    ],
+)
+def test_what_waits_goes_out_between_two_free_space_reads(
+    other: Callable[[TuiController, FakeQbitClient], None], sent: list[str]
+) -> None:
     client = FakeQbitClient(torrents=_TORRENTS, api_version="2.16.0")
     controller = _controller(client)
     controller.refresh()
@@ -173,21 +204,37 @@ def test_what_waits_goes_out_between_two_free_space_reads() -> None:
     client.calls.clear()
 
     reads = threading.Thread(target=controller.collect_free_space)
-    refresh = threading.Thread(target=controller.collect_refresh)
+    waits = threading.Thread(target=other, args=(controller, client))
     reads.start()
     assert first.entered.wait(PATIENCE)
-    refresh.start()
+    waits.start()
     assert waited.wait(PATIENCE)
     first.released.set()
-    for thread in (reads, refresh):
+    for thread in (reads, waits):
         thread.join(PATIENCE)
 
     assert [name for name, *_ in client.calls] == [
         "app_default_save_path",
-        "transfer_info",
-        "sync_maindata",
+        *sent,
         "app_get_free_space_at_path",
     ]
+
+
+def test_a_free_space_read_is_dropped_once_its_connection_is_lost() -> None:
+    client = FakeQbitClient(torrents=_TORRENTS, api_version="2.16.0")
+    controller = _controller(client)
+    controller.refresh()
+    asked: list[str] = []
+
+    def lost(path: str) -> int:
+        asked.append(path)
+        controller.apply_refresh_failure(QbitConnectionError("gone"))
+        return 2**30
+
+    client.app_get_free_space_at_path = lost  # type: ignore[method-assign]
+
+    assert controller.collect_free_space() is None
+    assert asked == [client.default_save_path]
 
 
 def test_no_data_is_read_before_the_session_listed_the_library() -> None:
