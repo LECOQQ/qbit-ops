@@ -99,11 +99,14 @@ class TuiRefreshCache:
     may target a different instance; see
     `qbit_ops.tui.state.TuiController.reset_connection` and
     `.apply_refresh_failure`.
+
+    `snapshots` holds the one built from each torrent of `library`.
     """
 
     qbittorrent_version: str | None = None
     api_version: str | None = None
     library: LibraryCache = field(default_factory=LibraryCache)
+    snapshots: dict[str, TorrentSnapshot] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -157,6 +160,25 @@ def _read_version(client: Any, name: str) -> str | None:
     return None if raw is None else str(raw)
 
 
+def _library_snapshots(
+    library: LibraryCache, cache: TuiRefreshCache
+) -> dict[str, TorrentSnapshot]:
+    """The snapshot of each torrent of `library`, by hash and in its order.
+
+    One is built again only for a new object: a delta never writes into a
+    torrent, it replaces the ones it changes.
+    """
+    before, built = cache.library.torrents, cache.snapshots
+    return {
+        torrent_hash: (
+            built[torrent_hash]
+            if torrent_hash in built and before.get(torrent_hash) is torrent
+            else build_torrent_snapshot(torrent)
+        )
+        for torrent_hash, torrent in library.torrents.items()
+    }
+
+
 def collect_tui_refresh(
     client: Any,
     *,
@@ -194,7 +216,8 @@ def collect_tui_refresh(
         cache=cache.library,
     )
     torrents = list(library.torrents.values())
-    snapshots = tuple(build_torrent_snapshot(torrent) for torrent in torrents)
+    kept_snapshots = _library_snapshots(library, cache)
+    snapshots = tuple(kept_snapshots.values())
 
     status = build_status_snapshot_from_data(
         qbittorrent_version=qbittorrent_version,
@@ -220,5 +243,6 @@ def collect_tui_refresh(
             qbittorrent_version=qbittorrent_version,
             api_version=api_version,
             library=library,
+            snapshots=kept_snapshots,
         ),
     )
