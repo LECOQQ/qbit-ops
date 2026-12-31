@@ -17,10 +17,15 @@ from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
 from qbit_core.features import status as status_features
+from qbit_core.features.space import FREE_SPACE_SECONDS
 from qbit_core.qbit import client as client_module
 from qbit_core.qbit.client import create_qbit_client
 from qbit_ops import app_services
 from qbit_ops.cli.app import app
+from qbit_ops.cli.commands.status import (
+    _collect_status_snapshot_for_watch,
+    _WatchClient,
+)
 from qbit_ops.tui.state import TuiController
 from tests.fake_web_api import FakeWebApi, fake_web_api
 from tests.support import make_torrent
@@ -138,6 +143,37 @@ def test_a_command_sends_the_requests_it_declares(
 
     assert result.exit_code == 0, result.output
     assert Counter(web.asked) == Counter([*_CONNECTION, *_REQUESTS[command]])
+
+
+@pytest.mark.parametrize("list_alone", [False, True])
+def test_a_watch_reads_the_disks_every_five_minutes(
+    web: FakeWebApi, clock: _Clock, list_alone: bool
+) -> None:
+    _hold(web, 60)
+    watched = _WatchClient(web.host)
+    each_time = (
+        [_VERSION, "transfer/info", "torrents/info"]
+        if list_alone
+        else _WATCH_CYCLE
+    )
+
+    def cycle(now: float) -> Counter[str]:
+        clock.now = now
+        web.asked.clear()
+        snapshot = _collect_status_snapshot_for_watch(
+            watched, list_alone=list_alone
+        )
+        assert snapshot.connected
+        assert len(snapshot.disks) == _FOLDERS + 1
+        assert {disk.free_bytes for disk in snapshot.disks} == {1000}
+        return Counter(web.asked)
+
+    first = [*_CONNECTION, *each_time, _API_VERSION, *_DISKS]
+    assert cycle(0.0) == Counter(first)
+    assert cycle(5.0) == cycle(55.0) == Counter(each_time)
+    # The version of the API is kept for a minute.
+    assert cycle(60.0) == cycle(299.0) == Counter([*each_time, _API_VERSION])
+    assert cycle(FREE_SPACE_SECONDS) == Counter([*each_time, *_DISKS])
 
 
 def test_a_tui_asks_the_versions_again_every_minute(

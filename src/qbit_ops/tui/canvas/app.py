@@ -23,6 +23,7 @@ from textual.timer import Timer
 from textual.worker import Worker, WorkerState
 
 from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
+from qbit_core.features.space import FREE_SPACE_SECONDS
 from qbit_core.features.status import StatusSnapshot
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
@@ -51,7 +52,6 @@ from qbit_ops.tui.canvas.together import ALL_TOGETHER, TOGETHER
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.data import (
     CHANGES_SECONDS,
-    FREE_SPACE_SECONDS,
     SPACE_SECONDS,
     TRACKERS_SECONDS,
     Reading,

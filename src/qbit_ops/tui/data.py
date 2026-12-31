@@ -43,8 +43,6 @@ from qbit_ops.history_store import HistoryFileError
 #: minutes, and a server that embeds no tracker list costs one call per
 #: torrent.
 TRACKERS_SECONDS = 240.0
-#: One call per save path, 32 at most.
-FREE_SPACE_SECONDS = 300.0
 #: No API call: the listing already read, and the journal on disk.
 SPACE_SECONDS = 60.0
 CHANGES_SECONDS = 60.0

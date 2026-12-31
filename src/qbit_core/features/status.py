@@ -18,7 +18,13 @@ from urllib.parse import urlsplit
 
 from qbit_core.config import HOST_VARIABLE
 from qbit_core.errors import QbitCoreError
-from qbit_core.features.space import DiskFreeSpace, read_free_space
+from qbit_core.features.space import (
+    FREE_SPACE_SECONDS,
+    DiskFreeSpace,
+    disk_path,
+    read_free_space,
+    reads_any_path,
+)
 from qbit_core.qbit.address import AT_SIGN, split_host
 from qbit_core.qbit.fields import (
     get_field,
@@ -354,6 +360,9 @@ class LibraryCache:
     read_at: float | None = None
     # Set by `collect_watched_status` once its session proved shared.
     shared: bool = False
+    # What it last read of the disks, and when.
+    disks: tuple[DiskFreeSpace, ...] = ()
+    disks_read_at: float | None = None
 
 
 def collect_library_delta(
@@ -582,23 +591,28 @@ def collect_watched_status(
     host: str | None = None,
     cache: LibraryCache | None = None,
     now: float | None = None,
+    list_alone: bool = False,
 ) -> tuple[StatusSnapshot, LibraryCache]:
-    """`collect_status_snapshot` for a caller repeating it on one client.
+    """`collect_status_snapshot` for a caller repeating it on one client,
+    with the free space.
 
     The torrents come from `sync_maindata` alone, so an unchanged library
     is not transferred again, unless the session is shared: then they come
-    from `torrents_info()` alone. The whole library is asked for again
-    (`rid=0`) every `LIBRARY_REREAD_SECONDS`: a removal lost on a shared
-    session would otherwise stay counted. Returns the snapshot and the
-    cache to pass into the next cycle.
+    from `torrents_info()` alone, as they always do with `list_alone`. The
+    whole library is asked for again (`rid=0`) every
+    `LIBRARY_REREAD_SECONDS`: a removal lost on a shared session would
+    otherwise stay counted. Returns the snapshot and the cache to pass into
+    the next cycle.
     """
+    cache = cache if cache is not None else LibraryCache()
+    now = time.monotonic() if now is None else now
     qbittorrent_version = _get_optional_value(client, "app_version")
     api_version = _get_optional_value(client, "app_web_api_version")
     transfer_info_data = client.transfer_info()
-    library = _collect_synced_library(
-        client,
-        cache if cache is not None else LibraryCache(),
-        time.monotonic() if now is None else now,
+    library = (
+        LibraryCache(torrents=_read_library(client))
+        if list_alone
+        else _collect_synced_library(client, cache, now)
     )
 
     torrents = list(library.torrents.values())
@@ -614,16 +628,47 @@ def collect_watched_status(
     )
     if wasted is not None and wasted >= 0:
         snapshot = replace(snapshot, total_wasted_session=wasted)
-    disks = read_free_space(
-        client,
-        torrents,
-        api_version=api_version,
-        default_path_free=get_optional_int(
-            library.server.server_state, "free_space_on_disk"
-        ),
-    )
+    disks, disks_read_at = cache.disks, cache.disks_read_at
+    if not _disks_still_hold(cache, torrents, api_version, now):
+        disks_read_at = now
+        disks = read_free_space(
+            client,
+            torrents,
+            api_version=api_version,
+            default_path_free=get_optional_int(
+                library.server.server_state, "free_space_on_disk"
+            ),
+        )
     load = read_engine_load(library.server.server_state)
-    return replace(snapshot, disks=disks, load=load), library
+    return (
+        replace(snapshot, disks=disks, load=load),
+        replace(library, disks=disks, disks_read_at=disks_read_at),
+    )
+
+
+def _disks_still_hold(
+    cache: LibraryCache,
+    torrents: list[Any],
+    api_version: str | None,
+    now: float,
+) -> bool:
+    """Whether the disks last read can be shown again, for
+    `FREE_SPACE_SECONDS`: a path new in use is asked for at once, and a
+    missing figure after `LIBRARY_REREAD_SECONDS`.
+
+    A server that gives the default path alone sends its figure with the sync
+    data, so it is never shown late.
+    """
+    if cache.disks_read_at is None or not reads_any_path(api_version):
+        return False
+    missing = any(
+        disk.free_bytes is None and not disk.over_limit for disk in cache.disks
+    )
+    kept_for = LIBRARY_REREAD_SECONDS if missing else FREE_SPACE_SECONDS
+    used = {disk_path(torrent) for torrent in torrents} - {None}
+    return now - cache.disks_read_at < kept_for and used <= {
+        disk.path for disk in cache.disks
+    }
 
 
 def build_status_snapshot_from_data(

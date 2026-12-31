@@ -17,7 +17,6 @@ from qbit_core.features.status import (
     StatusSnapshot,
     UnreadableStatusError,
     build_unavailable_snapshot,
-    collect_status_snapshot,
     collect_watched_status,
     read_status_glance,
     status_exit_code,
@@ -147,12 +146,11 @@ def _collect_status_snapshot_for_watch(
     """
     try:
         client = cache.get()
-        if list_alone:
-            return collect_status_snapshot(
-                client, host=cache.host, with_disks=True
-            )
         snapshot, cache.library = collect_watched_status(
-            client, host=cache.host, cache=cache.library
+            client,
+            host=cache.host,
+            cache=cache.library,
+            list_alone=list_alone,
         )
         return snapshot
     except Exception as error:
