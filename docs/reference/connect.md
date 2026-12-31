@@ -44,7 +44,7 @@ The first source wins:
 | `QBIT_PATH_MAP` | [where the files are](deleting-and-space.md#-where-the-files-are) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | a proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | your certificate authority |
-| `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | turns the certificate check off |
+| `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | `1`, `true`, `yes` or `on` turns the certificate check off; `0`, `false`, `no`, `off` or nothing keeps it |
 
 - qbit-ops stays on HTTPS once your server has sent it there. If HTTPS then
   fails, write the `https://` address in `QBIT_HOST`.

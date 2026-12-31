@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md 8e4a63375dcb -->
+<!-- translates: docs/reference/connect.md 2cb7a89c8624 -->
 
 # Connexion
 
@@ -49,7 +49,7 @@ La première source l'emporte :
 | `QBIT_PATH_MAP` | [où sont les fichiers](suppression-et-espace.md#-où-sont-les-fichiers) |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | un proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | votre autorité de certification |
-| `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | désactive la vérification du certificat |
+| `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | `1`, `true`, `yes` ou `on` désactive la vérification du certificat ; `0`, `false`, `no`, `off` ou rien la garde |
 
 - qbit-ops reste en HTTPS dès que votre serveur l'y a envoyé. Si HTTPS échoue
   ensuite, écrivez l'adresse en `https://` dans `QBIT_HOST`.

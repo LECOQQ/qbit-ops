@@ -30,6 +30,7 @@ from qbit_core.config import (
     PASSWORD_COMMAND_VARIABLE,
     PASSWORD_VARIABLE,
     QbitConfig,
+    certificate_check_off_by,
     normalize_value,
     validate_api_key,
 )
@@ -350,6 +351,10 @@ def load_qbit_config(*, apply_settings: bool = True) -> QbitConfig:
         )
 
     network = _network(resolution)
+    try:
+        certificate_check_off_by(network)
+    except InvalidInputError as error:
+        raise ConfigError(str(error)) from None
     if command:
         return _CommandConfig(
             host=host,

@@ -19,6 +19,7 @@ __all__ = [
     "PASSWORD_VARIABLE",
     "QbitConfig",
     "USER_VARIABLE",
+    "certificate_check_off_by",
     "credential_names",
     "normalize_value",
     "validate_api_key",
@@ -76,6 +77,36 @@ def credential_names(config: QbitConfig | None) -> str:
     if config.api_key:
         return API_KEY_VARIABLE
     return f"{USER_VARIABLE} and {PASSWORD_VARIABLE}"
+
+
+# The first that is set counts, as for `qbittorrentapi`.
+_CERTIFICATE_SWITCHES = (
+    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
+)
+
+
+def certificate_check_off_by(
+    settings: Mapping[str, str | None],
+) -> str | None:
+    """Name the variable of `settings` that turns the certificate check off,
+    `None` while certificates are checked: by default, and against a bundle
+    whatever that variable says, as `requests` does."""
+    for name in _CERTIFICATE_SWITCHES:
+        value = settings.get(name)
+        if value is None:
+            continue
+        said = value.strip().casefold()
+        if said in ("", "0", "false", "no", "off"):
+            return None
+        if said not in ("1", "true", "yes", "on"):
+            raise InvalidInputError(
+                f"{name} must be 1, true, yes or on to turn the certificate "
+                "check off, or 0, false, no, off or empty to keep it."
+            )
+        bundles = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+        return None if any(map(settings.get, bundles)) else name
+    return None
 
 
 def _is_latin_1(value: str) -> bool:
