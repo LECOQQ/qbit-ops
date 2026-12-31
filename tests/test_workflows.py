@@ -1296,15 +1296,26 @@ def test_ci_checks_every_supported_python() -> None:
     assert '["3.12", "3.13", "3.14", "3.15"]' in check
 
 
+def _oldest_python() -> str:
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    oldest = re.search(r'^python = "\^([\d.]+)"$', pyproject, re.M)
+    assert oldest
+    return oldest.group(1)
+
+
 def test_the_jobs_that_share_the_suite_play_all_of_it() -> None:
-    """The gates, then every part of the tests: none is left out."""
+    """Every part of the tests on each Python, and the gates on one."""
     check = _jobs(_read("ci.yml"))["check"]
     listed = re.search(r"^        part: \[(.+)\]$", check, re.MULTILINE)
     assert listed
-    gates, *parts = listed.group(1).split(", ")
+    parts = listed.group(1).split(", ")
     total = len(parts)
 
-    assert gates == "gates"
+    assert check.count("include:") == 1
+    assert (
+        "        include: [{ part: gates, python-version: "
+        f'"{_oldest_python()}" }}]\n'
+    ) in check
     assert parts == [f"tests {n}/{total}" for n in range(1, total + 1)]
     # An `exclude` would take a part away from some of the Pythons.
     assert "exclude:" not in check
@@ -1329,12 +1340,8 @@ def test_the_two_halves_of_make_ci_are_make_ci() -> None:
     install, check, entrypoint = recipe("ci")
     assert check == "\t@$(MAKE) check"
     assert re.search(r"^check: \$\(CHECK_TARGETS\) test ##", makefile, re.M)
-    assert recipe("ci-gates") == [
-        install,
-        "\t@$(MAKE) $(CHECK_TARGETS)",
-        entrypoint,
-    ]
-    assert recipe("ci-tests") == [install, "\t@$(MAKE) test"]
+    assert recipe("ci-gates") == [install, "\t@$(MAKE) $(CHECK_TARGETS)"]
+    assert recipe("ci-tests") == [install, "\t@$(MAKE) test", entrypoint]
 
 
 @pytest.mark.parametrize("total", [1, 2, 3])
@@ -1437,14 +1444,11 @@ def test_the_windows_job_runs_the_oldest_supported_python(
     step = job.split("- name: Read the oldest supported Python", 1)[1]
     script = re.search(r"^        run: (.+)$", step, re.M)
     assert script
-    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    oldest = re.search(r'^python = "\^([\d.]+)"$', pyproject, re.M)
-    assert oldest
 
     output = tmp_path / "output"
     _run(f"cd '{REPO_ROOT}'\n{script.group(1)}", GITHUB_OUTPUT=str(output))
 
-    assert output.read_text() == f"version={oldest.group(1)}\n"
+    assert output.read_text() == f"version={_oldest_python()}\n"
     assert "python-version: ${{ steps.python.outputs.version }}" in job
 
 
