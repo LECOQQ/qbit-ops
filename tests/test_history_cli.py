@@ -348,4 +348,4 @@ def test_one_silent_instance_leaves_the_others_recorded(
     recorded = load_history(history_path("http://main.example"))
     assert recorded.state is not None and recorded.state.counters
     silent = load_history(history_path("http://box.example"))
-    assert [event.kind for event in silent.events] == ["instance_silent"]
+    assert silent.state is not None and silent.state.silence is not None

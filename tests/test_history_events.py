@@ -169,13 +169,123 @@ def test_a_tracker_that_stops_and_resumes_is_dated_with_its_duration() -> None:
 
 def test_a_silence_that_spans_an_absence_says_so() -> None:
     steps = _run(
+        _read(NOON - timedelta(minutes=1), answers={"one.example": True}),
         _read(NOON, answers={"one.example": False}),
         _read(NOON + timedelta(days=2), answers={"one.example": True}),
     )
 
-    (back,) = steps[1].events
+    (back,) = steps[2].events
     assert back.seconds == 2 * 86400
     assert not back.observed
+
+
+def _on_tracker(status: int, message: str = "") -> dict[str, Any]:
+    url = "https://one.example/announce"
+    return _torrent(trackers=[{"url": url, "status": status, "msg": message}])
+
+
+@pytest.mark.parametrize("library_first", [False, True])
+def test_what_failed_before_the_first_reading_is_no_event(
+    library_first: bool,
+) -> None:
+    down, up = {"one.example": False}, {"one.example": True}
+    refused = _on_tracker(4, "Unregistered torrent")
+    later = [NOON + timedelta(minutes=minute) for minute in range(5)]
+    # The TUI lists the library before it knows of the trackers.
+    first = [_read(NOON, _torrent())] if library_first else []
+
+    *_, seen, again, back, stopped = _run(
+        *first,
+        _read(later[1], refused, answers=down),
+        _read(later[2], refused, answers=down),
+        _read(later[3], _on_tracker(2), answers=up),
+        _read(later[4], refused, answers=down),
+    )
+
+    assert seen.state.silent_trackers.keys() == {"one.example"}
+    assert seen.state.unregistered == {_torrent()["hash"]}
+    assert (seen.events, again.events, back.events) == ((), (), ())
+    assert [event.kind for event in stopped.events] == [
+        "tracker_silent",
+        "unregistered",
+    ]
+
+
+def test_an_instance_first_read_down_is_no_event_until_it_stops() -> None:
+    def down(minute: int) -> LibraryReading:
+        return library_reading(None, at=NOON + timedelta(minutes=minute))
+
+    steps = _run(
+        down(0),
+        down(1),
+        _read(NOON + timedelta(minutes=2), _torrent()),
+        down(3),
+    )
+
+    assert steps[0].state.silence is not None
+    assert [[event.kind for event in step.events] for step in steps] == [
+        [],
+        [],
+        [],
+        ["instance_silent"],
+    ]
+
+
+@pytest.mark.parametrize("listed_first", [False, True])
+def test_a_silence_found_after_an_absence_may_be_older_than_it_says(
+    listed_first: bool,
+) -> None:
+    down, up = {"one.example": False}, {"one.example": True}
+    found = NOON + timedelta(days=3)
+    # What the TUI reads first when it opens: the library alone.
+    opened = [_read(found, _torrent())] if listed_first else []
+
+    *_, silent, back = _run(
+        _read(NOON, _torrent(), answers=up),
+        *opened,
+        _read(found + timedelta(seconds=30), _torrent(), answers=down),
+        _read(found + timedelta(seconds=330), _torrent(), answers=up),
+    )
+
+    assert [event.kind for event in silent.events] == ["tracker_silent"]
+    (event,) = back.events
+    assert (event.kind, event.seconds, event.observed) == (
+        "tracker_back",
+        300,
+        False,
+    )
+
+
+def test_an_outage_found_after_an_absence_may_be_older_than_it_says() -> None:
+    found = NOON + timedelta(days=3)
+
+    *_, silent, back = _run(
+        _read(NOON, _torrent()),
+        library_reading(None, at=found),
+        _read(found + timedelta(minutes=5), _torrent()),
+    )
+
+    assert [event.kind for event in silent.events] == ["instance_silent"]
+    (event,) = back.events
+    assert (event.kind, event.seconds, event.observed) == (
+        "instance_back",
+        300,
+        False,
+    )
+
+
+def test_a_tracker_no_torrent_has_any_more_is_forgotten() -> None:
+    up = {"one.example": True}
+    others = _torrent(2, tracker="https://two.example/announce")
+
+    steps = _run(
+        _read(NOON, _torrent(), answers=up),
+        _read(NOON + timedelta(days=1), _torrent()),
+        _read(NOON + timedelta(days=2), others),
+    )
+
+    kept = [set(step.state.answered) for step in steps]
+    assert kept == [{"one.example"}, {"one.example"}, set()]
 
 
 @pytest.mark.parametrize(
@@ -205,7 +315,7 @@ def test_a_silence_remembers_a_hole_however_many_readings_follow(
 
     for reading in (tracker, instance):
         silences = (reading(seconds, False) for seconds in silent_at)
-        steps = _run(*silences, reading(back_at, True))
+        steps = _run(reading(-1, True), *silences, reading(back_at, True))
 
         (back,) = steps[-1].events
         assert (back.seconds, back.observed) == (back_at, watched)
@@ -222,6 +332,11 @@ def test_a_tracker_nothing_is_said_about_for_long_is_not_watched(
     ]
 
     steps = _run(
+        _read(
+            NOON - timedelta(minutes=1),
+            _torrent(),
+            answers={"one.example": True},
+        ),
         _read(NOON, _torrent(), answers=down),
         *unknown,
         _read(
@@ -306,7 +421,7 @@ def test_a_torrent_no_longer_registered_says_its_size_and_one_host(
     endpoints: list[dict[str, Any]], host: str
 ) -> None:
     _, second = _run(
-        _read(NOON, _torrent(size=4096)),
+        _read(NOON, _torrent(size=4096, trackers=[])),
         _read(
             NOON + timedelta(minutes=1),
             _torrent(size=4096, trackers=endpoints),
@@ -320,7 +435,7 @@ def test_a_torrent_no_longer_registered_says_its_size_and_one_host(
 
 def test_a_torrent_of_no_known_size_says_none() -> None:
     _, second = _run(
-        _read(NOON, _torrent(size=0)),
+        _read(NOON, _torrent(size=0, trackers=[])),
         _read(
             NOON + timedelta(minutes=1),
             _torrent(size=0, trackers=[_endpoint(_ONE)]),
