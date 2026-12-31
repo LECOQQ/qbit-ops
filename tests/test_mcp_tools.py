@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import time
+from typing import Any
 
 import pytest
 
@@ -415,6 +417,52 @@ def test_find_pages_through_everything_it_reports_as_matched() -> None:
 
     assert len(seen) == 69
     assert len(set(seen)) == 69, "paging must not repeat or skip a torrent"
+
+
+def _listings(client: FakeQbitClient) -> int:
+    return sum(1 for call in client.calls if call[0] == "torrents_info")
+
+
+@pytest.mark.parametrize("count", [200, 800])
+def test_the_pages_of_one_list_read_the_library_once(
+    count: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    client = _library(count)
+    offset: int | None = 0
+    while offset is not None:
+        page = tools.find_torrents(client, limit=50, offset=offset)
+        offset = page["next_offset"]
+
+    assert _listings(client) == 1
+
+
+def test_a_page_of_another_list_reads_the_library_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    client, other = _library(120), _library(120)
+    tools.find_torrents(client)
+    read = [_listings(client)]
+
+    def page(**asked: Any) -> None:
+        tools.find_torrents(client, **asked)
+        read.append(_listings(client))
+
+    page(offset=20)
+    page(offset=20, state_group="seeding")
+    page(offset=20, sort="size")
+    page(offset=20, sort="size", descending=True)
+    page()
+    page()
+    tools.find_torrents(other, offset=20)
+    page(offset=20)
+    now[0] = 60.0
+    page(offset=20)
+
+    assert read == [1, 1, 2, 3, 4, 5, 6, 7, 8]
+    assert _listings(other) == 1
 
 
 def test_inspect_asks_upstream_for_one_torrent_not_the_library() -> None:

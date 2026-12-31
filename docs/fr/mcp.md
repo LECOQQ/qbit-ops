@@ -4,7 +4,7 @@ description: "Laissez un agent IA consulter votre bibliothèque qBittorrent, et 
 lang: fr
 translation: MCP/
 ---
-<!-- translates: docs/MCP.md 6c0827bbfcc4 -->
+<!-- translates: docs/MCP.md 43c3351ec79c -->
 
 # MCP (expérimental)
 
@@ -53,8 +53,11 @@ le démarrez avec
 Avec `--allow-changes`, deux de plus : `preview_action` et `apply_action`.
 
 Les réponses sont bornées : une page, et `next_offset` indique où
-reprendre. `aggregate_peers` ne renvoie aucune adresse de pair, et compte comme
-le fait [`peers`](reference/etat-et-rapports.md#-les-pairs).
+reprendre. Les pages suivantes de `find_torrents` viennent de la liste lue par la
+première, pendant une minute au plus : appelez-le sans `offset` pour voir la
+bibliothèque telle qu'elle est maintenant. `aggregate_peers` ne renvoie aucune
+adresse de pair, et compte comme le fait
+[`peers`](reference/etat-et-rapports.md#-les-pairs).
 
 ## 🔎 Choisir les torrents
 
