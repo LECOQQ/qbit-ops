@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import secrets
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
@@ -68,6 +69,7 @@ __all__ = [
     "chosen_keep_history",
     "history_path",
     "load_history",
+    "record_once",
     "recorder_for",
 ]
 
@@ -84,6 +86,9 @@ CLOCK_TOLERANCE_SECONDS = 86400
 #: What the journal may hold before the file is written whole again; a
 #: fifth of the size limit when that is less.
 JOURNAL_BYTES = 4_000_000
+#: How often, and how many times, a lone reading asks for a file in use.
+LOCK_WAIT_SECONDS = 0.25
+LOCK_WAITS = 20
 #: What a file or a journal line of another shape raises.
 _MALFORMED = (
     AttributeError,
@@ -320,6 +325,19 @@ def recorder_for(host: str) -> HistoryRecorder:
         keep=None if "keep_history" in misread else keep,
         max_bytes=megabytes * 1_000_000,
     )
+
+
+def record_once(host: str, reading: LibraryReading) -> HistoryWrite | None:
+    """Add this one reading to the history of the instance at `host`, once
+    another qbit-ops writing it is done. `None` when no history is kept."""
+    recorder = recorder_for(host)
+    recorder.observe(reading)
+    for _ in range(LOCK_WAITS):
+        if recorder.outcome is not HistoryWrite.BUSY:
+            break
+        time.sleep(LOCK_WAIT_SECONDS)
+        recorder.close()
+    return recorder.outcome
 
 
 class HistoryRecorder:

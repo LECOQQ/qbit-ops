@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md 9c5b4c44f285 -->
+<!-- translates: docs/reference/status-and-reports.md 85ba38cd1005 -->
 
 # État et rapports
 
@@ -72,7 +72,8 @@ Un long total s'écrit avec `1y` (365 jours) et `1mo` (30 jours).
 `--calendar` donne à la place une ligne par jour, sans `--by`. Les filtres de
 tracker, de catégorie et de tag restreignent le rapport.
 
-- `qbit-ops tui` enregistre l'historique tant qu'il est ouvert.
+- `qbit-ops tui` enregistre l'historique tant qu'il est ouvert, et
+  `qbit-ops history record` ajoute un seul relevé, puis s'arrête.
 - Un jour sans relevé est `unknown`, jamais zéro. Le détail jour par jour de
   chaque torrent est gardé 31 jours, puis mois par mois.
 - Un torrent présent sur deux trackers ou portant deux tags compte dans chacun :

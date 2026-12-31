@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.config import QbitConfig
+from qbit_core.features.history import LibraryReading, library_reading
 from qbit_core.features.status import (
     InstanceStats,
     LibraryCache,
@@ -24,12 +25,18 @@ from qbit_core.features.status import (
     collect_library_delta,
     redact_host,
 )
+from qbit_core.features.tracker_status import (
+    LentTrackerReads,
+    TrackerStatusReport,
+    collect_tracker_status,
+)
 from qbit_core.qbit.client import (
     RecoverableFailure,
     classify_recoverable_qbit_failure,
 )
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
 from qbit_core.qbit.fields import get_optional_int
+from qbit_core.shared.selection import TorrentFilter
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
@@ -44,6 +51,8 @@ __all__ = [
     "TuiRefreshCache",
     "TuiRefreshResult",
     "collect_tui_refresh",
+    "read_for_history",
+    "tracker_answers",
 ]
 
 
@@ -79,6 +88,39 @@ def create_qbit_client(
         bound["request_timeout"] = request_timeout
     return _create_qbit_client(
         with_password(config or load_qbit_config()), **bound
+    )
+
+
+def tracker_answers(
+    report: TrackerStatusReport, listed: LibraryReading
+) -> dict[str, bool]:
+    """Whether each tracker host of `listed` answers, for its history. A
+    `False` is kept only when every torrent was read: one left unread may
+    have had a reply."""
+    hosts = {host for each in listed.torrents or () for host in each.trackers}
+    partial = bool(report.unread_torrents or report.collection_errors)
+    return {
+        tracker.identity: tracker.answering
+        for tracker in report.trackers
+        if tracker.answering is not None
+        and tracker.identity in hosts
+        and (tracker.answering or not partial)
+    }
+
+
+def read_for_history(client: Any) -> LibraryReading:
+    """The library as its history keeps it, in one `torrents_info()`.
+
+    A server that does not list the trackers with the library is not asked
+    torrent by torrent: which of them answer stays unknown.
+    """
+    reads = LentTrackerReads(lambda: nullcontext(client))
+    report = collect_tracker_status(reads, TorrentFilter(), max_lookups=0)
+    listed = library_reading(reads.listed, at=report.generated_at)
+    return replace(
+        listed,
+        tracker_answers=tracker_answers(report, listed),
+        unregistered=None if report.unread_torrents else listed.unregistered,
     )
 
 

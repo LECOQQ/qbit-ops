@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 3d2806ef463d -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 9785e1e72946 -->
 
 # Erreurs et codes de sortie
 
@@ -75,6 +75,7 @@ le code de son état.
 | `backup diff` | `0` identiques, `2` différents (catégories, tags et règles RSS compris), `4` pas de droit de lecture |
 | `backup diff`, `backup restore` | `1` : le fichier est absent ou n'est pas un export valide |
 | `report` | `0` quand rien n'est enregistré ; `1` : l'historique est endommagé, illisible ou vient d'une version plus récente |
+| `history record` | `1` : qBittorrent n'a pas répondu (la panne est enregistrée), **Keep History** est sur `off`, ou l'historique est inutilisable |
 | `backup export --output` | `1`, avant toute requête : la destination ne peut pas être écrite |
 
 Une commande dont le lecteur s'arrête avant la fin (`| head`) sort avec le

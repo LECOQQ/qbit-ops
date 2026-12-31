@@ -90,6 +90,7 @@ EXIT_CODE_TABLE: dict[str, type[IntEnum]] = {
     "doctor": DoctorExitCode,
     "version": ExitCode,
     "report": ExitCode,
+    "history record": ExitCode,
     "init": ExitCode,
     "tui": ExitCode,
     "undo": ExitCode,

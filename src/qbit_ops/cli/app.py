@@ -16,6 +16,7 @@ from qbit_ops.cli.commands import version as version_commands
 from qbit_ops.cli.commands.backup import backup_app
 from qbit_ops.cli.commands.connection import connection_app
 from qbit_ops.cli.commands.explain import explain_app
+from qbit_ops.cli.commands.history import history_app
 from qbit_ops.cli.commands.status import register as register_status
 from qbit_ops.cli.commands.torrents import torrents_app
 from qbit_ops.cli.commands.torrents_add import register as register_add
@@ -67,6 +68,7 @@ register_add(torrents_app)
 app.add_typer(torrents_app, name="torrents")
 app.add_typer(trackers_app, name="trackers")
 app.add_typer(explain_app, name="explain")
+app.add_typer(history_app, name="history")
 
 # Root-level singular commands are registered via a small `register(app)`
 # function per module so command modules never import this composition

@@ -72,6 +72,7 @@ state.
 | `backup diff` | `0` same, `2` different (categories, tags and RSS rules included), `4` no read permission |
 | `backup diff`, `backup restore` | `1`: the file is missing or not a valid export |
 | `report` | `0` with nothing recorded; `1`: the history is damaged, unreadable or from a later version |
+| `history record` | `1`: qBittorrent did not answer (the outage is recorded), **Keep History** is off, or the history cannot be used |
 | `backup export --output` | `1`, before any request: the destination cannot be written |
 
 A command whose reader stops early (`| head`) exits `1` without a message.

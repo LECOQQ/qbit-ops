@@ -13,6 +13,10 @@ from qbit_core.features.history import (
     report_history,
 )
 from qbit_ops.cli import error_boundary, fleet, rendering
+from qbit_ops.cli.commands._shared import (
+    keep_history_remedy,
+    unusable_history,
+)
 from qbit_ops.cli.completion_live import complete_live_choices
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
@@ -202,7 +206,7 @@ def register(app: typer.Typer) -> None:
                 return path, load_history(path)
             except HistoryFileError as error:
                 error_boundary.fail(
-                    _unusable(error), code=f"history_{error.reason}"
+                    unusable_history(error), code=f"history_{error.reason}"
                 )
 
         def _show(answer: tuple[Path, RecordedHistory]) -> None:
@@ -266,32 +270,17 @@ def _warn_misread() -> None:
 def _nothing_yet(recording: bool, read_once: bool) -> str:
     """What to do about a history that says nothing."""
     if not recording:
-        return (
-            'No history: Keep History is off. Set "keep_history" to '
-            f'"3months", "1year" or "3years" in {tui_preferences_path()}.'
-        )
+        return f"No history: Keep History is off. {keep_history_remedy()}"
     name = selected_instance()
     option = f" --instance {name}" if name else ""
     if not read_once:
         return (
             "No history yet for this instance. "
-            f"`qbit-ops tui{option}` records it while it is open."
+            f"`qbit-ops tui{option}` records it while it is open, "
+            f"`qbit-ops history record{option}` once."
         )
     return (
         "Nothing measured yet: an amount takes two readings. Keep "
-        f"`qbit-ops tui{option}` open a little longer."
+        f"`qbit-ops tui{option}` open a little longer, or run "
+        f"`qbit-ops history record{option}` again."
     )
-
-
-def _unusable(error: HistoryFileError) -> str:
-    if error.reason == "newer":
-        return (
-            f"A later qbit-ops wrote {error.path}: upgrade to read it. "
-            "It is left as it is."
-        )
-    if error.reason == "damaged":
-        return (
-            f"{error.path} is damaged. The next recording sets it aside "
-            "and starts a new history."
-        )
-    return f"{error.path} cannot be read."
