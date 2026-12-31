@@ -64,7 +64,7 @@ have changed since the preview.
 
 | Filter | Example | Keeps torrents |
 | --- | --- | --- |
-| `--state` | `seeding` | `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped` or `unknown`; a stalled or stopped torrent is neither `seeding` nor `downloading` |
+| `--state` | `seeding` | `downloading`, `seeding`, `checking`, `stalled`, `errored`, `stopped` or `unknown`; a stalled or stopped torrent is neither `seeding` nor `downloading`, but the Seeding view of the [TUI](tui/torrents.md) shows a finished stalled one |
 | `--exclude-state` | `stopped` | not in this group; `seeding` or `downloading` here also excludes the stopped ones of that direction |
 | `--completed` | | whose download is finished |
 | `--incomplete` | | whose download is not finished |

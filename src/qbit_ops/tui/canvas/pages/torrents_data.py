@@ -210,7 +210,7 @@ def views_of(
 
 def is_seed(torrent: TorrentSnapshot) -> bool | None:
     """Whether a torrent that runs has everything, sending or not, as in
-    qBittorrent's own list. `state:seeding` asks for those that send."""
+    qBittorrent's own list. `state:seeding` leaves out the stalled ones."""
     if torrent.is_paused or torrent.has_error:
         return None
     return torrent.progress >= 1
