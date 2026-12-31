@@ -52,6 +52,7 @@ OTHERS = [
     "nas.example:8080",
     "http://nas.example/qbit",
     "http://nas.example.org",
+    "//http://nas.example",
 ]
 
 

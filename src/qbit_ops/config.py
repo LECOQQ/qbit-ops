@@ -1493,8 +1493,12 @@ def instance_address(host: str) -> str | None:
     differently, or that does not read as one: it equals itself only.
     Compared, never shown: a misread address may hold a password.
     """
-    spelled = normalize_value(host).removeprefix("//")
+    value = normalize_value(host)
+    spelled = value.removeprefix("//")
     if any(character in spelled for character in "\\\t\r\n?#"):
+        return None
+    if spelled != value and "://" in spelled:
+        # `//http://nas` leads to a host named `http`.
         return None
     try:
         parts = urlsplit(spelled if "://" in spelled else f"http://{spelled}")
