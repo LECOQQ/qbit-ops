@@ -44,6 +44,7 @@ from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
+from tests.canvas_app import until as _until
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
 from tests.integration._bencode import bencode
@@ -63,14 +64,6 @@ def _screen(app: CanvasApp) -> str:
     return "\n".join(
         app.canvas.render_line(row).text for row in range(app.size.height)
     )
-
-
-async def _until(pilot: Pilot[None], reached: Callable[[], bool]) -> None:
-    for _ in range(200):
-        if reached():
-            return
-        await pilot.pause(0.02)
-    raise AssertionError("never reached")
 
 
 async def test_the_library_shows_and_the_keys_answer() -> None:
