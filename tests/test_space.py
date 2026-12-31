@@ -17,6 +17,7 @@ from qbit_core.features.space import (
     DiskFreeSpace,
     build_space_usage,
     free_space_by_disk,
+    free_space_of,
     read_free_space,
     split_smallest,
 )
@@ -318,6 +319,35 @@ def test_two_disks_under_one_folder_do_not_share_a_name() -> None:
         "/srv/d",
         "/srv/b",
     ]
+
+
+@pytest.mark.parametrize(
+    ("path", "free"),
+    [
+        ("/srv/data/a", 9),
+        ("/srv/data/unread", 8.9),
+        ("/srv/data/deep/er/still", 8.9),
+        ("/srv/data/deep/disk/unread", 2),
+        ("/srv/tv/unread", 5),
+        ("/srv/database", None),
+        ("/ssd/unread", None),
+        ("/", None),
+    ],
+)
+def test_a_path_not_read_has_the_free_space_of_its_disk(
+    path: str, free: float | None
+) -> None:
+    figures = {"/srv/data/a": 9, "/srv/data/b": 8.9, "/srv/tv/a": 5}
+    figures |= {"/srv/tv/b": 5, "/ssd/films": 7}
+    figures |= {f"/srv/data/deep/disk/{name}": 2 for name in "ab"}
+    read = [
+        DiskFreeSpace(name, int(gib * _GIB)) for name, gib in figures.items()
+    ]
+    read.append(DiskFreeSpace("/srv/data/unread", None, over_limit=True))
+
+    said = free_space_of(read, path)
+
+    assert said == (None if free is None else int(free * _GIB))
 
 
 def test_no_path_is_past_the_bound_when_none_is_read() -> None:

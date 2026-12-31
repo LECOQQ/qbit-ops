@@ -3,7 +3,8 @@ and the free space left under each path.
 
 qBittorrent reports no mount point, so a disk here is one distinct save
 path as reported: two paths are never merged, even when they may share a
-disk, but by `free_space_by_disk`. Nor does it report a total size.
+disk, but by `free_space_by_disk` and `free_space_of`. Nor does it report a
+total size.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ __all__ = [
     "build_space_usage",
     "disk_path",
     "free_space_by_disk",
+    "free_space_of",
     "read_free_space",
     "split_smallest",
 ]
@@ -322,6 +324,17 @@ def free_space_by_disk(
         unread = all(one.over_limit for one in held)
         found.append(DiskFreeSpace(name, key[0], over_limit=unread))
     return tuple(found)
+
+
+def free_space_of(read: Sequence[DiskFreeSpace], path: str) -> int | None:
+    """What `read` says is free under `path`, or else on the disk of
+    `free_space_by_disk` that holds it. `None` when nothing was read there."""
+    for one in read:
+        if one.path == path and one.free_bytes is not None:
+            return one.free_bytes
+    disks = {one.path: one.free_bytes for one in free_space_by_disk(read)}
+    holding = (disks.get(folder) for folder in reversed(_folders(path)))
+    return next((free for free in holding if free is not None), None)
 
 
 def _total(values: Iterable[int | None]) -> tuple[int | None, int]:
