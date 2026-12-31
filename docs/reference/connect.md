@@ -84,7 +84,8 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   server. What it started is not killed: in a script, end with `exec`.
 - `qbit-ops init` asks no password when the command gives it, and the TUI form
   takes an empty one. Neither writes it. For another host, type the password:
-  the command of the file is removed.
+  the command of the file is removed. Unset one your shell exports first: it
+  answers for any host.
 
 On Windows, a backslash stays as written. Quote a path with spaces, and wrap the
 whole value in single quotes:
