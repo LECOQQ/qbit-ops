@@ -26,6 +26,8 @@ from qbit_ops.tui.canvas.frame import (
     clipped,
     spelled,
     tail_of,
+    torrent_name,
+    tracker_host,
     width_of,
 )
 from qbit_ops.tui.canvas.listing import (
@@ -64,6 +66,7 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     condition,
     hidden_measure,
     known_values,
+    offerable,
     percent,
     seconds_left,
     since,
@@ -406,7 +409,7 @@ class TorrentsPage(Page):
     def _suggestions(self) -> tuple[Suggestion, ...]:
         if self._suggested is None:
             self._suggested = suggestions(
-                self._text, self._values(), self._count_each
+                self._text, offerable(self._values()), self._count_each
             )
         return self._suggested
 
@@ -590,7 +593,7 @@ class TorrentsPage(Page):
         )
 
     def values(self, key: str) -> Sequence[str]:
-        return self._values().get(key, ())
+        return offerable(self._values()).get(key, ())
 
     def search(self, text: str, *, pause: float | None = None) -> None:
         """Replace the text. A large library waits for the typing to
@@ -854,7 +857,7 @@ class TorrentsPage(Page):
         ink = palette.text if lively or here else palette.soft
         if words:
             ink = palette.soft
-        name = clipped(spelled(torrent.name), columns.name)
+        name = clipped(torrent_name(torrent.name), columns.name)
         frame.write(3, y, name, ink, bold=here)
         for word in words:
             at = name.casefold().find(word)
@@ -983,7 +986,7 @@ class TorrentsPage(Page):
         hosts = reading and reading.hosts.get(torrent.hash)
         where = self._owners[key].name
         facts = [
-            ", ".join(map(spelled, hosts or ())),
+            ", ".join(map(tracker_host, hosts or ())),
             spelled(torrent.save_path or ""),
             f"added {added}" if torrent.added_at else "",
             f"on {spelled(where)}" if where else "",
@@ -1003,7 +1006,7 @@ class TorrentsPage(Page):
         frame.write(
             2,
             y,
-            clipped(spelled(torrent.name), room),
+            clipped(torrent_name(torrent.name), room),
             bold=not self.selected,
         )
         ink = {Mood.WARNING: palette.warning, Mood.ERROR: palette.error}.get(

@@ -13,7 +13,13 @@ from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.figures import counted, rounded, short_time_left
 from qbit_ops.tui.canvas.flow import strength
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    Frame,
+    clipped,
+    spelled,
+    torrent_name,
+    width_of,
+)
 from qbit_ops.tui.canvas.pages.torrents_data import (
     Condition,
     Mood,
@@ -260,7 +266,7 @@ def draw_about(
         word = "seed" if seeds == 1 else "seeds"
         many = "?" if seeds is None else counted(seeds)
         said = f"ratio {torrent.ratio:.2f}   {many} {word}"
-    name = clipped(spelled(torrent.name), end - 4 - len(said))
+    name = clipped(torrent_name(torrent.name), end - 4 - len(said))
     frame.write(2, y, name, bold=bold)
     frame.write_right(end, y, said, palette.faint)
     # The rule and the keys keep their rows.

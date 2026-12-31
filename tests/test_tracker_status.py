@@ -1098,6 +1098,45 @@ def test_one_announce_in_flight_does_not_make_a_silent_tracker_answer() -> None:
 
     assert report.trackers[0].critical_count == 99
     assert report.trackers[0].answering is False
+    assert report.trackers[0].health is TrackerHealth.CRITICAL
+    assert tracker_status_exit_code(report.overall_health) == 2
+
+
+@pytest.mark.parametrize(
+    "others", [[3], [2], [3, 2], [4, 1]], ids=["in flight", "ok", "both", "new"]
+)
+def test_a_tracker_with_no_failure_or_an_answer_is_not_critical(
+    others: list[int],
+) -> None:
+    refused = {"status": 4, "msg": "Unregistered torrent"}
+    statuses = [refused, *({"status": status} for status in others)]
+
+    assert _health_of(statuses) is TrackerHealth.WARNING
+
+
+def test_one_failure_among_announces_in_flight_is_not_a_silent_tracker() -> (
+    None
+):
+    failed = {"status": 4, "msg": "Connection timed out"}
+
+    assert _health_of([failed, *[{"status": 3}] * 9]) is TrackerHealth.WARNING
+    assert _health_of([failed, {"status": 3}]) is TrackerHealth.CRITICAL
+
+
+def _health_of(statuses: list[dict[str, Any]]) -> TrackerHealth:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=f"{index:040x}") for index in range(len(statuses))
+        ],
+        trackers_by_hash={
+            f"{index:040x}": [{"url": TRACKER_ONE, **status}]
+            for index, status in enumerate(statuses)
+        },
+    )
+
+    report = collect_tracker_status(client, build_torrent_filter())
+
+    return report.trackers[0].health
 
 
 # --- A server that embeds no tracker list -----------------------------------

@@ -15,7 +15,7 @@ import re
 import sys
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -108,6 +108,8 @@ from qbit_core.features.trackers import (
     make_control_characters_visible,
     redact_tracker_identity,
     sanitize_tracker_text,
+    shown_name,
+    without_keys,
 )
 from qbit_core.features.version import (
     VersionReport,
@@ -123,6 +125,7 @@ from qbit_core.shared.search import SearchHit, SearchMode, SearchResults
 from qbit_core.shared.selection import (
     ResolvedTorrent,
     Selection,
+    TorrentFilter,
     describe_torrent_filter,
     format_category_label,
     torrent_filter_to_dict,
@@ -445,6 +448,19 @@ def prompt_secret(label: str) -> str:
     )
 
 
+def describe_shown_filter(filters: TorrentFilter) -> str:
+    """The filter as asked for, a key in a tracker host hidden."""
+    return describe_torrent_filter(
+        replace(
+            filters,
+            trackers=tuple(map(without_keys, filters.trackers)),
+            trackers_excluded=tuple(
+                map(without_keys, filters.trackers_excluded)
+            ),
+        )
+    )
+
+
 def print_line(message: str) -> None:
     """Print one plain line on stdout, control characters made visible.
 
@@ -579,7 +595,7 @@ def print_ambiguous_hash_error(
                 "  ",
                 literal(candidate.hash[:12]),
                 "…  ",
-                literal(candidate.name),
+                literal(shown_name(candidate.name)),
             )
         )
 
@@ -799,6 +815,16 @@ def _keep_hashes_whole(
             table.columns[index].width = widths[index]
 
 
+#: What hides an announce key in the columns where a server may put one.
+#: JSON and CSV keep the values as they are.
+_KEYLESS: dict[str, Callable[[str], str]] = {
+    "Name": shown_name,
+    "Tracker": without_keys,
+    "Trackers Added": without_keys,
+    "Trackers Removed": without_keys,
+}
+
+
 def print_table(
     title: str,
     columns: list[str],
@@ -817,8 +843,17 @@ def print_table(
     Cell values and the title are literal text: a torrent name is
     third-party text and must not be interpreted as markup. A cell given
     as a list is one line per item: each item is made literal, then the
-    items are joined with qbit-ops's own line break.
+    items are joined with qbit-ops's own line break. No announce key is
+    shown, in a name nor in a tracker host.
     """
+    hiders = [_KEYLESS.get(column, str) for column in columns]
+    rows = [
+        [
+            hide(cell) if isinstance(cell, str) else list(map(hide, cell))
+            for hide, cell in zip(hiders, row, strict=True)
+        ]
+        for row in rows
+    ]
     section = _sections or _change
     if section is not None:
         columns = ["Instance", *columns]
@@ -1260,6 +1295,53 @@ _CONTEXT_EVIDENCE = frozenset(
 )
 
 
+def _without_its_keys(report: ExplanationReport) -> ExplanationReport:
+    """`report` without the announce key that its torrent name or a tracker
+    host may hold, nor a command that would carry one."""
+    held: dict[str, str] = {}
+    if report.target_type == "tracker":
+        held[report.target_identity] = without_keys(report.target_identity)
+    for finding in report.findings:
+        for item in finding.evidence:
+            hide = {"name": shown_name, "tracker": without_keys}.get(item.code)
+            if hide is not None:
+                held[str(item.value)] = hide(str(item.value))
+    held = {text: said for text, said in held.items() if text != said}
+    if not held:
+        return report
+
+    def shown(text: str) -> str:
+        for value, said in held.items():
+            text = text.replace(value, said)
+        return text
+
+    return replace(
+        report,
+        target_identity=shown(report.target_identity),
+        summary=shown(report.summary),
+        findings=tuple(
+            replace(
+                finding,
+                explanation=shown(finding.explanation),
+                evidence=tuple(
+                    (
+                        replace(item, value=shown(str(item.value)))
+                        if item.code in ("name", "tracker")
+                        else item
+                    )
+                    for item in finding.evidence
+                ),
+                next_commands=tuple(
+                    command
+                    for command in finding.next_commands
+                    if not any(value in command for value in held)
+                ),
+            )
+            for finding in report.findings
+        ),
+    )
+
+
 def _render_torrent_explanation(report: ExplanationReport) -> None:
     """Print the sentence first, its proof, then the one command to try."""
     for finding in report.findings:
@@ -1296,6 +1378,7 @@ def render_explanation(report: ExplanationReport) -> None:
     Deliberately not a table: a narrative report has no stable tabular
     shape, so this builds its own structured text layout instead.
     """
+    report = _without_its_keys(report)
     if report.target_type == "torrent":
         _render_torrent_explanation(report)
         return
@@ -1734,7 +1817,7 @@ def print_torrent_lines(selection: Selection, *, limit: int = 0) -> None:
                 snapshot.state,
                 _format_percentage(snapshot.progress),
                 _format_optional_bytes(snapshot.size),
-                snapshot.name,
+                shown_name(snapshot.name),
             )
         )
         print_line(line.replace("\u2028", " ").replace("\u2029", " "))
@@ -1830,7 +1913,7 @@ def print_torrent_selection(
         return
 
     if not filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_shown_filter(filters)}")
 
     if not torrents:
         typer.echo("No torrents found.")
@@ -2149,14 +2232,15 @@ def _describe_history_event(event: HistoryEvent) -> str:
     )
     if not event.observed:
         lasted += " (not watched all along)"
+    name, host = shown_name(event.subject), without_keys(event.subject)
     texts = {
-        "arrived": f"{event.subject} arrived",
-        "removed": f"{event.subject} removed",
-        "unregistered": f"{event.subject} is no longer registered",
+        "arrived": f"{name} arrived",
+        "removed": f"{name} removed",
+        "unregistered": f"{name} is no longer registered",
         "tracker_silent": (
-            f"{event.subject} stopped answering ({event.torrents} torrents)"
+            f"{host} stopped answering ({event.torrents} torrents)"
         ),
-        "tracker_back": f"{event.subject} answers again{lasted}",
+        "tracker_back": f"{host} answers again{lasted}",
         "instance_silent": "qBittorrent stopped answering",
         "instance_back": f"qBittorrent answers again{lasted}",
     }
@@ -2207,7 +2291,7 @@ def render_torrent_stats(
 
     filters = report.request.filters
     if not filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(filters)}")
+        print_line(f"Filter: {describe_shown_filter(filters)}")
 
     console.print(build_torrent_stats_renderable(report))
 
@@ -2424,7 +2508,7 @@ def render_tracker_inventory(
         return
 
     if not report.filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_shown_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -2546,7 +2630,7 @@ def render_tracker_status(
         return
 
     if not report.filters.is_empty:
-        print_line(f"Filter: {describe_torrent_filter(report.filters)}")
+        print_line(f"Filter: {describe_shown_filter(report.filters)}")
 
     if not report.trackers:
         typer.echo("No trackers found.")
@@ -2626,7 +2710,7 @@ def print_torrent_details(report: dict[str, Any]) -> None:
             ),
             "active_trackers": report["active_tracker_count"],
         },
-        title=f"Torrent: {report['name']} ({report['hash']})",
+        title=f"Torrent: {shown_name(report['name'])} ({report['hash']})",
     )
 
     if report["trackers"]:
@@ -3272,7 +3356,7 @@ def _print_left_out_by_links(plan: BulkTorrentActionPlan) -> None:
         literal(f"Left out, now hardlinked or not readable ({len(left)}):")
     )
     for change in left[:MAX_DISPLAYED_DELETE_NAMES]:
-        console.print(literal(f"  {change.name}"))
+        console.print(literal(f"  {shown_name(change.name)}"))
     if len(left) > MAX_DISPLAYED_DELETE_NAMES:
         hidden = len(left) - MAX_DISPLAYED_DELETE_NAMES
         console.print(literal(f"  and {hidden} more"))
@@ -3290,7 +3374,7 @@ def _print_delete_names(plan: BulkTorrentActionPlan, *, applied: bool) -> None:
     )
     console.print(literal(heading))
     for change in plan.changes[:MAX_DISPLAYED_DELETE_NAMES]:
-        console.print(Text.assemble("  ", literal(change.name)))
+        console.print(Text.assemble("  ", literal(shown_name(change.name))))
     hidden = count - MAX_DISPLAYED_DELETE_NAMES
     if hidden > 0:
         console.print(
@@ -3304,7 +3388,7 @@ MAX_DISPLAYED_SHARERS = 3
 def _first_names(refs: Sequence[TorrentRef], count: int, limit: int) -> str:
     """Up to `limit` names of `refs`, then how many of `count` are left."""
     named = refs[:limit]
-    names = ", ".join(ref.name for ref in named)
+    names = ", ".join(shown_name(ref.name) for ref in named)
     hidden = count - len(named)
     return f"{names} and {hidden} more" if hidden > 0 else names
 
@@ -3314,19 +3398,14 @@ def _shared_files_line(
 ) -> str:
     """`listed` holds the hashes of the selected torrents reported as
     shared: one of them named as a sharer keeps its files."""
+    name = shown_name(entry.name)
     if entry.reason is SharedReason.OWN_PATH_UNKNOWN:
-        return (
-            f"  {entry.name}: qBittorrent gives no reliable path for "
-            "these files"
-        )
+        return f"  {name}: qBittorrent gives no reliable path for these files"
     if entry.leaves_folder:
-        return (
-            f"  {entry.name}: its file list names a path that may leave "
-            "its folder"
-        )
+        return f"  {name}: its file list names a path that may leave its folder"
     if not entry.used_by:
         return (
-            f"  {entry.name}: qBittorrent lists a missing or repeated hash, "
+            f"  {name}: qBittorrent lists a missing or repeated hash, "
             "so these files cannot be told apart"
         )
     used = (
@@ -3339,9 +3418,9 @@ def _shared_files_line(
     names = _first_names(entry.used_by, count, limit)
     if entry.used_by[0].hash in listed:
         keeps = "keeps its" if count == 1 else "keep their"
-        return f"  {entry.name}: {used} {names}, which {keeps} files"
+        return f"  {name}: {used} {names}, which {keeps} files"
     others = f"{count} torrent(s) outside the selection"
-    return f"  {entry.name}: {used} {others}: {names}"
+    return f"  {name}: {used} {others}: {names}"
 
 
 def _print_shared_files(
@@ -3444,11 +3523,15 @@ def print_addition_details(plan: TrackerAdditionPlan, *, applied: bool) -> None:
     print_table("Details", ["Action", "Name", "Hash"], rows)
 
 
+def _shown_host(tracker: str) -> str:
+    return without_keys(redact_tracker_identity(tracker))
+
+
 def addition_confirmation_message(plan: TrackerAdditionPlan) -> str:
     return (
-        f"Add tracker {redact_tracker_identity(plan.target_tracker)} to "
+        f"Add tracker {_shown_host(plan.target_tracker)} to "
         f"{len(plan.changes)} torrent(s) already using "
-        f"{redact_tracker_identity(plan.source_tracker)}?"
+        f"{_shown_host(plan.source_tracker)}?"
     )
 
 
@@ -3484,7 +3567,7 @@ def print_removal_details(plan: TrackerRemovalPlan, *, applied: bool) -> None:
 
 def removal_confirmation_message(plan: TrackerRemovalPlan) -> str:
     return (
-        f"Remove tracker {redact_tracker_identity(plan.tracker)} from "
+        f"Remove tracker {_shown_host(plan.tracker)} from "
         f"{plan.matched_tracker} torrent(s) "
         f"({plan.removed_url_count} URL(s) total)? Private torrents relying "
         "solely on this tracker will lose their announce."
@@ -3538,8 +3621,8 @@ _KEEP_A_KEY = "To keep one, put {passkey} where it goes in --target."
 
 def replacement_confirmation_message(plan: TrackerReplacementPlan) -> str:
     message = (
-        f"Replace {redact_tracker_identity(plan.source_tracker)} with "
-        f"{redact_tracker_identity(plan.target_tracker)} on "
+        f"Replace {_shown_host(plan.source_tracker)} with "
+        f"{_shown_host(plan.target_tracker)} on "
         f"{plan.matched_source} torrent(s) "
         f"({plan.replaced_url_count} replaced, {plan.removed_url_count} "
         "removed)? Private torrents relying solely on the source tracker "
@@ -4004,9 +4087,10 @@ def print_backup_restore_failures(result: BackupRestoreResult | None) -> None:
         )
     )
     for failure in result.failures[:MAX_DISPLAYED_IMPORT_FAILURES]:
+        name = shown_name(failure.name)
         err_console.print(
             literal(
-                f"  {failure.action} {failure.name} {failure.hash}".rstrip()
+                f"  {failure.action} {name} {failure.hash}".rstrip()
                 + f": {failure.message}"
             )
         )

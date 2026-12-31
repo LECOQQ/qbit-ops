@@ -12,3 +12,17 @@ tests/test_gitleaks_config.py:generic-api-key:34
 # since rewritten. No commit on the line, because a rebase merge changes the
 # hash of the commit that added it.
 tests/test_shared_inspection.py:generic-api-key:257
+
+# Not credentials: made-up torrent names, which put a run of digits and letters
+# after a word such as `Key:` to prove that an ordinary title stays readable.
+tests/fixtures/ordinary_torrent_names.txt:generic-api-key:71
+tests/fixtures/ordinary_torrent_names.txt:generic-api-key:77
+tests/fixtures/ordinary_torrent_names.txt:generic-api-key:151
+tests/fixtures/ordinary_torrent_names.txt:generic-api-key:152
+tests/fixtures/ordinary_torrent_names.txt:generic-api-key:164
+
+# Not credentials: made-up keys, which prove that a name and a recorded value
+# that hold one are hidden.
+tests/test_tracker_masking.py:generic-api-key:522
+tests/test_tracker_masking.py:generic-api-key:523
+tests/test_undo_cli.py:generic-api-key:554

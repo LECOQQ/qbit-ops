@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from functools import lru_cache
 from math import hypot
 from typing import NamedTuple
 
 from rich.cells import get_character_cell_size
 
+from qbit_core.features.trackers import shown_name, without_keys
 from qbit_ops.tui.canvas.colours import Colour, mix, stepped
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.formatting import visible
@@ -71,6 +73,21 @@ def spelled(value: object, *, end: bool = False) -> str:
     """`value` cut, then made visible: spelling a control out makes a text
     longer, and every image would pay for all of it."""
     return visible(bounded(str(value), end=end, most=MOST_READ))
+
+
+#: Kept: an image writes again the names of the one before.
+_keyless = lru_cache(maxsize=1 << 14)(shown_name)
+
+
+def torrent_name(name: str) -> str:
+    """The name of a torrent as every page writes it, without an announce
+    key."""
+    return spelled(_keyless(bounded(name, most=MOST_READ)))
+
+
+def tracker_host(host: str) -> str:
+    """The host of a tracker as every page writes it, without a key."""
+    return without_keys(spelled(host))
 
 
 def clipped(text: str, width: int) -> str:

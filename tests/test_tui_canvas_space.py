@@ -891,6 +891,23 @@ def test_the_servers_text_on_space_brings_no_control_character() -> None:
             assert cell.glyph == "" or cell.glyph.isprintable()
 
 
+def test_space_never_shows_an_announce_key() -> None:
+    key = "0a1b2c3d" * 4
+    client = _client()
+    for item in client.torrents:
+        item.update(name=f"One https://tracker.example/{key}/announce")
+    shell = _space(client)
+
+    drawn = [screen(shell)]
+    for pressed in ("tab", "down", "enter", "space"):
+        shell.press_key(pressed)
+        _sized(shell)
+        drawn.append(screen(shell))
+
+    assert key[:8] not in "".join(drawn)
+    assert "<redacted>" in "".join(drawn)
+
+
 def test_an_empty_library_says_so() -> None:
     shell = _space(library_client(torrents=[]), "down", "enter", "space")
 

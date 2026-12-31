@@ -45,7 +45,6 @@ from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
     ListedHash,
     SelectionRequest,
-    describe_torrent_filter,
     validate_selection_request,
 )
 from qbit_core.shared.sorting import (
@@ -1143,9 +1142,10 @@ def inspect_qbit_torrent(
     Exactly one selector: `--hash` for one torrent, or any combination
     of filters for every matching torrent. Filtered mode reports the
     same per-torrent detail as `--hash`: never a full announce URL; the
-    tracker host is shown as is. To *find* a torrent by name first, use
-    `torrents search` -- read-only and ranked, but a cul-de-sac: it
-    never doubles as a selector here or anywhere else.
+    table writes `<key>` for a part of a tracker host that looks like a
+    key. To *find* a torrent by name first, use `torrents search` --
+    read-only and ranked, but a cul-de-sac: it never doubles as a
+    selector here or anywhere else.
     """
     validate_format_support("torrents_inspect", output_format)
     torrent_hash = validate_hash_option(torrent_hash)
@@ -1224,7 +1224,7 @@ def inspect_qbit_torrent(
         rendering.print_filtered_torrent_inspection(
             report,
             output_format,
-            description=describe_torrent_filter(filters),
+            description=rendering.describe_shown_filter(filters),
         )
         rendering.print_unreported_wasted(wasted_unreported)
         exit_if_no_targeted_matches(report["summary"]["matched"])

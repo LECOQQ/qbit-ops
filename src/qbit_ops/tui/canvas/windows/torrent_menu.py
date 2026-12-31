@@ -14,7 +14,7 @@ from qbit_core.shared.torrent_states import (
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, torrent_name
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.stage import MOVING, Stage
 from qbit_ops.tui.canvas.window import Window
@@ -43,7 +43,7 @@ def copy_hashes(stage: Stage, target: Target) -> None:
     one = len(hashes) == 1
     many = f"{counted(len(hashes))} hashes"
     if stage.copy("\n".join(hashes)):
-        name = clipped(spelled(target.torrents[0].name), 60)
+        name = clipped(torrent_name(target.torrents[0].name), 60)
         said = f"the hash of {name}" if one else f"{many}, one per line"
         stage.tell(f"Copied {said}")
     else:

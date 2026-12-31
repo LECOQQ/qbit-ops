@@ -12,7 +12,7 @@ from operator import itemgetter
 from typing import NamedTuple
 
 from qbit_core.features.shared_files import FreedEstimate
-from qbit_core.features.trackers import tracker_host_or_none
+from qbit_core.features.trackers import tracker_host_or_none, without_keys
 from qbit_core.shared.parsers import format_bytes
 from qbit_core.shared.query import (
     EXCLUDABLE,
@@ -370,7 +370,7 @@ def host_only(value: str) -> str:
         return value
     # A host that could be a key is left as a filter that is not
     # understood, as an address that names no host is.
-    return shown or "?"
+    return shown if shown and without_keys(shown) == shown else "?"
 
 
 def without_addresses(text: str) -> str:
@@ -413,6 +413,16 @@ def known_values(
         key: tuple(value for value, _ in counter.most_common())
         for key, counter in counts.items()
     }
+
+
+def offerable(
+    known: Mapping[str, Sequence[str]],
+) -> Mapping[str, Sequence[str]]:
+    """The values a search may offer: a tracker whose host could hold a key
+    is none of them, as the search writes the whole of it."""
+    hosts = known.get("tracker", ())
+    whole = tuple(host for host in hosts if without_keys(host) == host)
+    return known if len(whole) == len(hosts) else {**known, "tracker": whole}
 
 
 def suggestions(

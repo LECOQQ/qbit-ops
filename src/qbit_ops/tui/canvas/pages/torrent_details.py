@@ -22,6 +22,8 @@ from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
     spelled,
+    torrent_name,
+    tracker_host,
     width_of,
     wrapped,
 )
@@ -171,7 +173,7 @@ def _tracker_rows(
             shown[spare[-1] if spare else -1] = worst
     for number, tracker in enumerate(shown):
         health = tracker["health"]
-        said = spelled(tracker["tracker"])
+        said = tracker_host(tracker["tracker"])
         if health in _SIGNS:
             said = f"{_SIGNS[health]} {said}"
         label = "" if number else f"Tracker{plural}"
@@ -187,7 +189,7 @@ def _tracker_rows(
 def _sharing(detail: Detail) -> str:
     """Whether other torrents use the same files, so far as was proven."""
     for files in detail.shared:
-        names = ", ".join(spelled(other.name) for other in files.used_by)
+        names = ", ".join(torrent_name(other.name) for other in files.used_by)
         if files.used_by_unnamed:
             names += f" and {counted(files.used_by_unnamed)} more"
         if files.reason is SharedReason.SHARED:
@@ -213,7 +215,7 @@ def _one_tracker_row(
     ink = palette.warning if "warning" in health else None
     if "critical" in health:
         ink = palette.error
-    said = ", ".join(spelled(one["tracker"]) for one in detail.trackers)
+    said = ", ".join(tracker_host(one["tracker"]) for one in detail.trackers)
     label = "Trackers" if len(detail.trackers) > 1 else "Tracker"
     return Value(label, clipped(said, 24), ink)
 
@@ -297,7 +299,7 @@ def draw_small_detail(
     width, height = frame.width - 2 - x, min(frame.height - 9, 27)
     draw_box(frame, x, 4, width, height, palette.border)
     left, room = x + 3, width - 6
-    name = _lines(spelled(torrent.name), room, max(1, height - 7))
+    name = _lines(torrent_name(torrent.name), room, max(1, height - 7))
 
     worst = _worst(detail.trackers or ())
     answer = _answer(worst, room - 2) if worst else []
@@ -311,7 +313,7 @@ def draw_small_detail(
     # less those of the name, which goes on two when they are short.
     kept = len(figures) + len(facts) + (len(answer) or len(last))
     if kept > height - 2 - len(name):
-        name = _lines(spelled(torrent.name), room, 2)
+        name = _lines(torrent_name(torrent.name), room, 2)
     rows = [*figures, *answer, *facts, *last]
 
     line = _draw_head(frame, left, 5, room, name, torrent, _age(detail, now))
@@ -374,7 +376,7 @@ def draw_detail(
         said = [sharing[:cut], sharing[cut + 1 :]]
 
     # A name without end leaves the figures their room.
-    name = _lines(spelled(torrent.name), room, height - len(figures) - 10)
+    name = _lines(torrent_name(torrent.name), room, height - len(figures) - 10)
     age = _age(detail, now)
     line = _draw_head(frame, left, y + 1, room, name, torrent, age) - 1
 

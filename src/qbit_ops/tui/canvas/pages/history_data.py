@@ -28,7 +28,7 @@ from qbit_core.features.undo import (
     RecordedTorrent,
     UndoPlan,
     irreversible_reason,
-    shown_name,
+    is_recordable_text,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
@@ -37,7 +37,14 @@ from qbit_ops.changes_store import JournalEntry
 from qbit_ops.history_store import Visit
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.figures import counted, plural, rounded
-from qbit_ops.tui.canvas.frame import clipped, spelled, width_of, wrapped
+from qbit_ops.tui.canvas.frame import (
+    clipped,
+    spelled,
+    torrent_name,
+    tracker_host,
+    width_of,
+    wrapped,
+)
 
 #: A year, today included.
 DAYS = 365
@@ -406,7 +413,9 @@ def _left(
         if deletions and deletions[-1] <= event.at:
             deletions.pop()
         else:
-            readings.setdefault(event.at, []).append(spelled(event.subject))
+            readings.setdefault(event.at, []).append(
+                torrent_name(event.subject)
+            )
     for at, names in readings.items():
         text, phrase = f"{names[0]} removed", ""
         if len(names) > 1:
@@ -419,16 +428,18 @@ def _left(
 @lru_cache(maxsize=1 << 16)
 def _same_name(name: str) -> str:
     """`name` as the journal and the history both can hold it: each hides
-    a link its own way.
+    a link its own way, and has hidden more names than it does now.
 
     Kept: every name of the year comes back each time the facts are read.
     """
-    return "<redacted>" if name == "(link)" else shown_name(name)
+    if name == "(link)" or not is_recordable_text(name):
+        return "<redacted>"
+    return name
 
 
 def _arrival(event: HistoryEvent, library: _Library) -> Fact:
     torrent = library.added.get((event.subject, event.at))
-    name = spelled(event.subject)
+    name = torrent_name(event.subject)
     if torrent is None:
         return _fact(event.at, Kind.ARRIVED, name)
     return _fact(
@@ -444,7 +455,7 @@ def _arrival(event: HistoryEvent, library: _Library) -> Fact:
 def _subject(event: HistoryEvent) -> str:
     if event.kind.startswith("instance"):
         return "qBittorrent"
-    return spelled(event.subject)
+    return tracker_host(event.subject)
 
 
 def _tracker_link(event: HistoryEvent) -> dict[str, object]:
@@ -508,7 +519,7 @@ def _silent(
 def _gone(
     at: int, host: str, gone: Sequence[HistoryEvent], library: _Library
 ) -> Fact:
-    said = [spelled(event.subject) for event in gone]
+    said = [torrent_name(event.subject) for event in gone]
     found = library.named.get(gone[0].subject, [])
     line = found[0].hash if len(found) == 1 else ""
     many = plural(len(gone), "torrent")
@@ -518,7 +529,7 @@ def _gone(
         text = f"{many} are no longer registered"
         phrase = ", ".join(said[:5])
     if host:
-        text = f"{spelled(host)} no longer knows {many}"
+        text = f"{tracker_host(host)} no longer knows {many}"
         phrase = said[0]
         if len(gone) > 1:
             phrase = "Seeding them brings nothing there any more."
@@ -588,7 +599,7 @@ def _change(entry: JournalEntry, library: _Library) -> Fact | None:
         operation = None
     who = plural(record.count, "torrent")
     if record.count == 1 and len(record.torrents) == 1:
-        who = spelled(record.torrents[0].name) or who
+        who = torrent_name(record.torrents[0].name) or who
     text = (
         _DONE.get(operation, "Changed {}").format(who)
         if operation
@@ -892,7 +903,7 @@ def _hosts(record: ChangeRecord) -> tuple[str, str] | None:
     first, second = before.pop(), after.pop()
     if first is None or second is None:
         return None
-    return spelled(first), spelled(second)
+    return tracker_host(first), tracker_host(second)
 
 
 def _values(record: ChangeRecord, kind: str) -> tuple[str, str] | None:

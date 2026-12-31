@@ -4,7 +4,7 @@ description: "Remettez ce qu'un changement a modifié, grâce au journal que tie
 lang: fr
 translation: reference/undo/
 ---
-<!-- translates: docs/reference/undo.md 0a7ca6d91826 -->
+<!-- translates: docs/reference/undo.md 50563ac15bd4 -->
 
 # Annuler
 
@@ -66,8 +66,8 @@ derniers changements, 16 Mio au plus.
 
 Il contient des noms de torrents, des catégories, des tags, des limites et des
 adresses de tracker sans clé, mais aucun mot de passe ni aucune adresse
-d'instance. Ce qui ressemble, dans un nom, à une adresse ou à une clé
-`passkey:` est laissé de côté ; une clé seule n'est pas reconnue. Un très gros
-changement peut perdre des noms ou ne pas être noté : la confirmation vous
-prévient. Quand le journal ne peut pas être écrit, vous en êtes averti, et le
-changement s'applique quand même.
+d'instance. Un nom de torrent qui contient une adresse d'annonce, ou une clé
+précédée de son nom comme `passkey:`, devient `<redacted>` ; une clé seule
+n'est pas reconnue. Un très gros changement peut perdre des noms ou ne pas être
+noté : la confirmation vous prévient. Quand le journal ne peut pas être écrit,
+vous en êtes averti, et le changement s'applique quand même.

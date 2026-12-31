@@ -24,7 +24,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.figures import counted, plural
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, torrent_name
 from qbit_ops.tui.canvas.pages.history_data import Said
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.strokes import figure
@@ -545,7 +545,7 @@ def _frees_breaking(report: DeleteFilesReport, width: int) -> str:
     others = f" and {counted(more)} more" if more else ""
     said = f"{_frees(report)}, {breaks} "
     room = max(8, width - len(said) - len(others))
-    first = clipped(spelled(next(iter(users.values()))), room)
+    first = clipped(torrent_name(next(iter(users.values()))), room)
     return f"{said}{first}{others}"
 
 
@@ -881,7 +881,7 @@ class DeleteWindow(Window):
             for one in fresh.torrents_only.changes
         }
         listed = asked.torrents[:_NAMES]
-        return [spelled(read.get(one.hash, one.name)) for one in listed]
+        return [torrent_name(read.get(one.hash, one.name)) for one in listed]
 
     def _rows(
         self,

@@ -10,7 +10,7 @@ from itertools import chain
 from operator import is_
 from typing import Literal
 
-from qbit_core.features.trackers import normalize_tracker_host
+from qbit_core.features.trackers import normalize_tracker_host, without_keys
 from qbit_core.shared.parsers import format_byte_rate
 from qbit_core.shared.query import parse_query
 from qbit_core.shared.selection import TorrentFilter
@@ -58,7 +58,6 @@ from qbit_ops.tui.canvas.pages.trackers_data import (
     size,
     trackers_of,
     verdict,
-    without_keys,
 )
 from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.stage import Page, Stage, reason
