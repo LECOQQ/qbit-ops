@@ -592,6 +592,10 @@ class DeleteWindow(Window):
         #: What was last judged to hold only a floor, and the verdict.
         self._judged: tuple[object, ...] = (None, None)
         self._floor = False
+        #: The links last looked at for these torrents, and whether they
+        #: hold every one.
+        self._looked: tuple[object, ...] = (None, None)
+        self._covers = False
 
     def lit(self) -> Collection[int]:
         return self.target.on_screen()
@@ -637,12 +641,20 @@ class DeleteWindow(Window):
         scan = self.stage.links
         if scan is None or self._links_failed:
             return None
-        for name in self.target.keys:
-            instance, torrent_hash = together.split(name)
-            found = scan.torrents.get((instance, torrent_hash.lower()))
-            if found is None or found.state is LinkState.UNKNOWN:
-                return None
-        return scan
+        looked = scan, self.target
+        if not all(map(is_, looked, self._looked)):
+            self._looked = looked
+            links = (
+                scan.torrents.get((instance, torrent_hash.lower()))
+                for instance, torrent_hash in map(
+                    together.split, self.target.keys
+                )
+            )
+            self._covers = all(
+                found is not None and found.state is not LinkState.UNKNOWN
+                for found in links
+            )
+        return scan if self._covers else None
 
     def _asked_of(self, scan: HardlinkScan) -> bool:
         asked = self._asked_links
@@ -671,7 +683,7 @@ class DeleteWindow(Window):
         """What reads the links of the torrents chosen again, off the thread
         which draws."""
         members = (
-            [member for member, _ in self.target.shares()]
+            [member for member, _ in self.target.shares]
             if self.target.owners
             else [together.Member("", self.stage.controller)]
         )
@@ -918,7 +930,7 @@ class DeleteWindow(Window):
                     f"{format_bytes(sum(one.size for one in torrents))}",
                     member.name in unread,
                 )
-                for member, torrents in self.target.shares()
+                for member, torrents in self.target.shares
             ]
             # Two lines take no less than a first one and the count.
             if room is None or len(losses) <= max(room, 2):

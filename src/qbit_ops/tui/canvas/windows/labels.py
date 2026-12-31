@@ -215,7 +215,7 @@ class _ListSheet(ChangeSheet):
         """What reads the lists of the instances of the torrents: the
         categories they all have, as choosing one makes none, and every
         tag."""
-        shares = self.target.shares()
+        shares = self.target.shares
         if not shares:
             return self.stage.controller.collect_instance_lists
         members = [member for member, _ in shares]
