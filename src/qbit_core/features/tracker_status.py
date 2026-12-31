@@ -291,9 +291,12 @@ class _AggregateBuilder:
         answering = (
             True if self.answered else False if self.unanswered else None
         )
+        # Without an answer, the healthy ones are announces in flight. More of
+        # them than failures says that the tracker was just asked again, not
+        # that it is silent.
+        silent = answering is False and self.critical >= self.healthy
         health = compute_tracker_aggregate_health(
-            # Without an answer, the healthy ones are announces in flight.
-            healthy=0 if answering is False else self.healthy,
+            healthy=0 if silent else self.healthy,
             warning=self.warning,
             critical=self.critical,
             disabled=self.disabled,
