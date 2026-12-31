@@ -10,8 +10,19 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from qbit_core.features.backup import diff_backup_exports, redact_backup_diff
-from qbit_core.features.torrents import build_torrent_filter, select_torrents
+from qbit_core.features.backup import (
+    BackupRestoreFailure,
+    BackupRestoreResult,
+    diff_backup_exports,
+    redact_backup_diff,
+)
+from qbit_core.features.history import HistoryEvent
+from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
+    BulkTorrentChange,
+    build_torrent_filter,
+    select_torrents,
+)
 from qbit_core.features.trackers import (
     describe_tracker_url,
     export_tracker_state,
@@ -25,6 +36,7 @@ from qbit_core.features.trackers import (
 )
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.mcp import tracker_change
 from tests.support import FakeQbitClient, make_torrent
@@ -415,6 +427,7 @@ def test_ordinary_text_stays_readable(text: str) -> None:
 
 #: Shaped like the key of an ordinary tracker: letters and digits mixed.
 HEX_KEY = "0a1b2c3d" * 4
+KEYED_HOST = f"{HEX_KEY}.alpha.example"
 NAMES = Path(__file__).parent / "fixtures" / "ordinary_torrent_names.txt"
 
 
@@ -467,3 +480,131 @@ def test_a_name_that_holds_an_announce_key_is_hidden(name: str) -> None:
     name = name.format(k=HEX_KEY, s="a1b2c3d4e5", u=uuid)
 
     assert shown_name(name) == "<redacted>"
+
+
+def _keyed_client(name: str, url: str) -> Any:
+    hashes = ("a" * 40, "a" * 39 + "c", "b" * 40)
+    return FakeQbitClient(
+        torrents=[
+            make_torrent(
+                hash=each,
+                name=name,
+                state="stalledUP",
+                tracker=url,
+                save_path="/data",
+                content_path="/data/one",
+            )
+            for each in hashes
+        ],
+        trackers_by_hash={each: _unregistered(url) for each in hashes},
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["torrents", "list"],
+        ["torrents", "list", "--format", "lines"],
+        ["torrents", "search", "one"],
+        ["torrents", "inspect", "--hash", "a" * 40],
+        ["torrents", "inspect", "--hash", "a" * 12],
+        ["torrents", "pause", "--all", "--verbose"],
+        ["torrents", "delete", "--all"],
+        ["torrents", "delete", "--hash", "b" * 40, "--with-data"],
+        ["explain", "torrent", "--hash", "a" * 40],
+        ["explain", "tracker", "--tracker", KEYED_HOST],
+        ["trackers", "list"],
+        ["trackers", "status", "--verbose"],
+        ["trackers", "inspect", "--tracker", KEYED_HOST],
+        ["trackers", "remove", "--tracker", KEYED_HOST, "--verbose"],
+    ],
+    ids=" ".join,
+)
+def test_no_table_shows_an_announce_key(
+    command: list[str],
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., None],
+) -> None:
+    name = f"One passkey={HEX_KEY}"
+    configure_qbit_backend(
+        client=_keyed_client(name, f"https://{KEYED_HOST}/announce")
+    )
+
+    result = runner.invoke(app, command, env={"COLUMNS": "250"})
+
+    assert HEX_KEY[:8] not in result.output
+    assert "<redacted>" in result.output or "<key>.alpha" in result.output
+
+
+@pytest.mark.parametrize("output", ["json", "csv"])
+def test_the_machine_formats_keep_names_and_hosts(
+    output: str,
+    runner: CliRunner,
+    configure_qbit_backend: Callable[..., None],
+) -> None:
+    name = f"One passkey={HEX_KEY}"
+    configure_qbit_backend(
+        client=_keyed_client(name, f"https://{KEYED_HOST}/announce")
+    )
+
+    _, torrents = _report(runner, "torrents", "list", output=output)
+    _, trackers = _report(runner, "trackers", "list", output=output)
+
+    assert name in torrents
+    assert KEYED_HOST in trackers
+
+
+def test_a_failed_restore_names_no_announce_key(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    failure = BackupRestoreFailure(
+        "a" * 40, f"One passkey={HEX_KEY}", "set_category", "refused"
+    )
+
+    rendering.print_backup_restore_failures(
+        BackupRestoreResult((), 0, 0, 0, failures=(failure,))
+    )
+
+    said = capsys.readouterr().err
+    assert HEX_KEY[:8] not in said
+    assert "set_category <redacted> aaaa" in said
+
+
+def test_no_line_nor_cell_of_a_report_holds_an_announce_key(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = f"One passkey={HEX_KEY}"
+    plan = BulkTorrentActionPlan(
+        action="delete",
+        torrent_hash=None,
+        select_all=True,
+        filters=build_torrent_filter(),
+        scanned=1,
+        matched=1,
+        changes=(),
+        skipped=(),
+        left_out_by_links=(BulkTorrentChange(hash="a" * 40, name=name),),
+    )
+
+    rendering._print_left_out_by_links(plan)
+    columns = ["Trackers Added", "Trackers Removed"]
+    rendering.print_table("Diff", columns, [[[KEYED_HOST], [KEYED_HOST]]])
+    said = capsys.readouterr().out
+    for kind, subject in (("arrived", name), ("tracker_silent", KEYED_HOST)):
+        event = HistoryEvent(at=0, kind=kind, subject=subject)
+        said += rendering._describe_history_event(event)
+
+    assert HEX_KEY[:8] not in said
+    assert said.count("<redacted>") == 2
+    assert said.count("<key>.alpha") == 3
+
+
+def test_explain_gives_no_command_with_an_announce_key(
+    runner: CliRunner, configure_qbit_backend: Callable[..., None]
+) -> None:
+    for host, shown in ((KEYED_HOST, False), ("alpha.example", True)):
+        configure_qbit_backend(
+            client=_keyed_client("One", f"https://{host}/announce")
+        )
+        result = runner.invoke(app, ["explain", "tracker", "--tracker", host])
+        assert ("--tracker" in result.output) is shown
