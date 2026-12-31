@@ -540,12 +540,12 @@ def test_a_torrent_added_without_the_journal_is_sent_once(
     assert "may or may not have been added" in outcome.message
     assert _sent(web) == ["torrents/add"]
 
-    # What it reads first is still sent again.
-    web.asked.clear()
+    # What it reads first is still sent again. A client remembers the
+    # version it read: this one has read nothing.
     web.answers["torrents/add"] = "Ok."
     web.failing["app/webapiVersion"] = [503]
 
-    (outcome,) = torrent_import.apply_torrent_add(client, plan)
+    (outcome,) = torrent_import.apply_torrent_add(_client(web), plan)
 
     assert outcome.status == "sent"
     assert not web.failing["app/webapiVersion"]
