@@ -20,3 +20,9 @@ tests/fixtures/ordinary_torrent_names.txt:generic-api-key:77
 tests/fixtures/ordinary_torrent_names.txt:generic-api-key:151
 tests/fixtures/ordinary_torrent_names.txt:generic-api-key:152
 tests/fixtures/ordinary_torrent_names.txt:generic-api-key:164
+
+# Not credentials: made-up keys, which prove that a name and a recorded value
+# that hold one are hidden.
+tests/test_tracker_masking.py:generic-api-key:522
+tests/test_tracker_masking.py:generic-api-key:523
+tests/test_undo_cli.py:generic-api-key:554
