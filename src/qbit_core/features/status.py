@@ -904,7 +904,8 @@ def _count_torrents(
 ) -> TransferCounts:
     """Tally torrents by state, a stopped one in its direction."""
     groups: Counter[TorrentStateGroup] = Counter(
-        classify_torrent_direction(snapshot.state) for snapshot in snapshots
+        classify_torrent_direction(snapshot.state, snapshot.download_rate)
+        for snapshot in snapshots
     )
     return TransferCounts(
         total=len(torrents),

@@ -83,10 +83,14 @@ def is_completed_torrent(torrent: Any) -> bool:
     return get_field_as_float(torrent, "progress") >= 1.0
 
 
-def classify_torrent_state(state: str) -> TorrentStateGroup:
+def classify_torrent_state(
+    state: str, download_rate: int | None = None
+) -> TorrentStateGroup:
     """Classify a raw qBittorrent torrent state into a status group.
 
-    A stopped torrent is `stopped`, never `seeding` or `downloading`.
+    A stopped torrent is `stopped`, never `seeding` or `downloading`. A
+    forced download is `stalled` when `download_rate` is 0: qBittorrent
+    never lists a forced torrent as stalled.
     Handles the qBittorrent 4 (`paused*`) vs 5 (`stopped*`) naming split
     by reusing `is_stopped_state` instead of re-deriving that rule.
     """
@@ -94,7 +98,7 @@ def classify_torrent_state(state: str) -> TorrentStateGroup:
         return "errored"
     if state in _CHECKING_STATES:
         return "checking"
-    if state in _STALLED_STATES:
+    if state in _STALLED_STATES or (state == "forcedDL" and download_rate == 0):
         return "stalled"
     if state in _SEEDING_ACTIVE_STATES:
         return "seeding"
@@ -107,11 +111,13 @@ def classify_torrent_state(state: str) -> TorrentStateGroup:
     return "unknown"
 
 
-def classify_torrent_direction(state: str) -> TorrentStateGroup:
+def classify_torrent_direction(
+    state: str, download_rate: int | None = None
+) -> TorrentStateGroup:
     """`classify_torrent_state`, with a stopped torrent under the
     direction it was going: what the status counters and
     `--exclude-state` read."""
-    group = classify_torrent_state(state)
+    group = classify_torrent_state(state, download_rate)
     if group != "stopped":
         return group
     return "seeding" if state.endswith("UP") else "downloading"
@@ -325,17 +331,18 @@ def _seen_complete(torrent: Any) -> tuple[datetime | None, bool | None]:
 
 def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
     state = get_field_as_string(torrent, "state")
+    download_rate = get_field_as_int(torrent, "dlspeed")
     seen_complete_at, never_seen_complete = _seen_complete(torrent)
     return TorrentSnapshot(
         hash=get_field_as_string(torrent, "hash"),
         name=get_field_as_string(torrent, "name"),
         category=get_field_as_string(torrent, "category"),
         state=state,
-        state_group=classify_torrent_state(state),
+        state_group=classify_torrent_state(state, download_rate),
         size=get_field_as_int(torrent, "size"),
         progress=get_field_as_float(torrent, "progress"),
         ratio=get_field_as_float(torrent, "ratio"),
-        download_rate=get_field_as_int(torrent, "dlspeed"),
+        download_rate=download_rate,
         upload_rate=get_field_as_int(torrent, "upspeed"),
         download_limit=get_field_as_int(torrent, "dl_limit"),
         upload_limit=get_field_as_int(torrent, "up_limit"),
@@ -436,13 +443,12 @@ def judge_torrent(
         return TorrentVerdict.UNREGISTERED
     if state in ("metaDL", "forcedMetaDL"):
         return TorrentVerdict.FETCHING_METADATA
-    if state == "stalledDL":
+    if group == "stalled" and state != "stalledUP":
         return TorrentVerdict.STALLED
     if group == "downloading":
         return TorrentVerdict.DOWNLOADING
     if failing:
         return TorrentVerdict.TRACKERS_FAILING
-    # By its rate: a forced seed never reads as stalled.
     return (
         TorrentVerdict.SEEDING if torrent.upload_rate else TorrentVerdict.IDLE
     )

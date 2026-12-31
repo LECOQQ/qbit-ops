@@ -263,6 +263,7 @@ _ADMITTED_READS: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     # The filtering layer: reads optional values, never a default.
     ("qbit_core/shared/selection.py", "_matches_state"): (
+        "get_optional_int(torrent, 'dlspeed')",
         "get_optional_float(torrent, 'progress')",
     ),
     ("qbit_core/shared/selection.py", "_matches_measures"): (

@@ -69,7 +69,7 @@ def test_group_table_covers_every_qbittorrent_state() -> None:
 def test_state_filter_selects_a_torrent_under_its_group_only(
     state: str, group: str
 ) -> None:
-    torrent = make_torrent(state=state)
+    torrent = make_torrent(state=state, dlspeed=1)
 
     accepted = {
         value
@@ -88,6 +88,8 @@ def test_state_filter_selects_a_torrent_under_its_group_only(
         ("pausedDL", {"stopped", "downloading"}),
         ("stoppedDL", {"stopped", "downloading"}),
         ("uploading", {"seeding"}),
+        # Forced, and it receives nothing.
+        ("forcedDL", {"stalled", "downloading"}),
     ],
 )
 def test_excluding_a_direction_still_excludes_its_stopped_torrents(

@@ -9,6 +9,9 @@ import pytest
 
 from qbit_core.features.explain import explain_torrent
 from qbit_core.features.status import collect_status_snapshot
+from qbit_core.shared.selection import TorrentFilter, matches_cheap_filters
+from qbit_core.shared.torrent_states import TorrentStateGroup
+from qbit_ops.mcp.tools import find_torrents
 from qbit_ops.tui.canvas.pages.overview_data import read_overview
 from qbit_ops.tui.canvas.shell import Shell
 from tests.canvas_library import library_client, screen, shell_on, torrent, wait
@@ -127,6 +130,34 @@ def test_the_overview_says_nobody_seeds_it_as_explain_proves_it(
     assert report is not None
     assert ("no peer it can reach" in report.summary) is alone
     assert ("nobody seeds it" in screen(shell, 160, 45)) is alone
+
+
+@pytest.mark.parametrize(
+    ("rate", "finding", "health", "group"),
+    [
+        (0, "TORRENT_STALLED_DL", "warning", "stalled"),
+        (5_000, "TORRENT_HEALTHY_DOWNLOADING", "healthy", "downloading"),
+    ],
+)
+def test_a_forced_download_is_judged_by_its_rate(
+    rate: int, finding: str, health: str, group: TorrentStateGroup
+) -> None:
+    asked = torrent(1, state="forcedDL", progress=0.4, dlspeed=rate)
+    client = library_client(torrents=[asked])
+    stalled = group == "stalled"
+
+    report = explain_torrent(client, asked["hash"])
+    status = collect_status_snapshot(client)
+
+    assert report is not None and report.findings[0].code == finding
+    assert status.health.value == health
+    assert (status.counts.stalled, status.counts.downloading) == (
+        (1, 0) if stalled else (0, 1)
+    )
+    assert find_torrents(client)["torrents"][0]["state_group"] == group
+    assert bool(find_torrents(client, stalled=True)["torrents"]) is stalled
+    assert matches_cheap_filters(asked, TorrentFilter(stalled=True)) is stalled
+    assert matches_cheap_filters(asked, TorrentFilter(states=(group,)))
 
 
 @pytest.mark.parametrize(("state", "answer"), product(_ALONE, _ANSWERS))
