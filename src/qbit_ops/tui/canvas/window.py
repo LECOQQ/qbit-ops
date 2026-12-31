@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Sequence
 from typing import ClassVar, NamedTuple
 from unicodedata import category
 
-from qbit_ops.tui.canvas import narrow
+from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint, Zone
 from qbit_ops.tui.canvas.colours import Colour, along, stepped
 from qbit_ops.tui.canvas.frame import (
@@ -22,6 +22,7 @@ from qbit_ops.tui.canvas.frame import (
 )
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage
 from qbit_ops.tui.canvas.strokes import bar, figure
+from qbit_ops.tui.state import TuiController
 
 _BUTTON_WIDTH = 18
 
@@ -103,6 +104,8 @@ class Window:
 
     def __init__(self, stage: Stage) -> None:
         self.stage = stage
+        #: The server each instance it may change was on as it opened.
+        self._servers: dict[TuiController, str] = {}
         self.opened_at = stage.now
         self.zones: list[Zone] = []
 
@@ -183,6 +186,24 @@ class Window:
         if self.arming is not None and not self.names_instance:
             self._name_instance(frame, x + width - 2, y - 1, width - 4)
         self.body(frame, x, y, width)
+
+    def changes(self) -> Collection[TuiController]:
+        """The connections it may send a change to."""
+        if self.arming is None:
+            return ()
+        return [each.controller for each in together.every(self.stage)]
+
+    def moved(self) -> bool:
+        """Whether one of them now leads to another server than as it opened,
+        which may hold the same torrents."""
+        for controller in self.changes():
+            server = controller.listed_server
+            if (
+                server
+                and self._servers.setdefault(controller, server) != server
+            ):
+                return True
+        return False
 
     def _name_instance(self, frame: Frame, end: int, y: int, room: int) -> None:
         """On its edge, the instance on screen when there are several: the

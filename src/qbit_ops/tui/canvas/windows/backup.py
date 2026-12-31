@@ -270,6 +270,9 @@ class RestoreWindow(_WarnedSheet):
         self._sending = False
         self._arming = self.arming = Arming(stage, _ARMED_AFTER)
 
+    def changes(self) -> Sequence[TuiController]:
+        return (self._controller,)
+
     def _typed(self) -> str:
         return self._from.value.strip()
 

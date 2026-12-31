@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md 0973863f53fe -->
+<!-- translates: docs/reference/connect.md 8690df072fcd -->
 
 # Connexion
 
@@ -166,6 +166,8 @@ Pendant que la TUI tourne, une ligne en bas dit ce qui ne va pas :
 - **Session ended** : la TUI s'identifie de nouveau, une fois.
 - **Not configured** : vos réglages sont inutilisables. Corrigez le fichier : il
   est relu jusqu'à ce qu'il convienne, et la TUI se connecte sans redémarrer.
+  Une commande de mot de passe qui a échoué est relancée quand vous enregistrez
+  la connexion.
 - **Internal error** : le rafraîchissement s'arrête et plus rien n'est envoyé. Redémarrez qbit-ops.
   La ligne donne le type de l'erreur.
 

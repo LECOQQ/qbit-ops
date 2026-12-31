@@ -198,6 +198,12 @@ class Shell:
         for page in (*self.pages, *([self.welcome] if self.welcome else ())):
             page.advance(dt)
         window = self.stage.window
+        if window is not None and window.moved():
+            self.stage.close()
+            self.stage.warn(
+                "The address of qBittorrent changed: the window was closed."
+            )
+            window = None
         if window is not None:
             window.advance()
             if window.arming is not None:
@@ -333,6 +339,9 @@ class Shell:
         x = frame.write(x, row, said) + 2
         error = state.last_error
         why = "" if error is None else spelled(error.message)
+        if state.connection is ConnectionState.SESSION_ENDED:
+            # The refusal names settings to check: nothing says they are wrong.
+            why = "Signing in again."
         end = frame.width - 2
         # Over a window or a filter being typed, the same keys do else.
         busy = self.stage.window is not None or self.page.typing
