@@ -14,7 +14,7 @@ from qbit_ops.tui.canvas.pages.overview_data import Severity, read_overview
 from qbit_ops.tui.canvas.palettes import PALETTES
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import STILL
-from qbit_ops.tui.canvas.windows.help import EVERYWHERE
+from qbit_ops.tui.canvas.windows.help import EVERYWHERE, keys_of
 from qbit_ops.tui.canvas.windows.star import (
     OPENED,
     BugWindow,
@@ -1275,6 +1275,9 @@ _HELP_KEYS = {
     "↑ ↓": ("up", "down"),
     "← →": ("left", "right"),
     "↑ ↓ ← →": ("up", "down", "left", "right"),
+    "↑ ↓ pgup pgdn home end": (
+        *("up", "down", "pageup", "pagedown", "home", "end"),
+    ),
     "shift tab": ("shift+tab",),
     "shift ← →": ("shift+left", "shift+right"),
     "esc": ("escape",),
@@ -1285,16 +1288,13 @@ _HELP_KEYS = {
     # `f1` is a second name of the help key.
     "?": ("?", "f1"),
 }
-#: Left out of the help on purpose: they page through a list and go to its
-#: ends, as on any list.
-_UNLISTED = frozenset({"pageup", "pagedown", "home", "end"})
 _KEYBOARD = (
     *string.ascii_lowercase,
     *"0123456789/+*!?,.-=",
     *("space", "enter", "escape", "tab", "shift+tab", "backspace", "delete"),
     *("up", "down", "left", "right", "shift+left", "shift+right"),
     *("shift+up", "shift+down", "ctrl+a", "ctrl+d", "ctrl+r", "f1"),
-    *sorted(_UNLISTED),
+    *("pageup", "pagedown", "home", "end"),
 )
 #: What may have to be pressed first for a key to have something to do.
 _BEFORE = (
@@ -1369,7 +1369,7 @@ def _acts(shell: Shell, key: str) -> bool:
 
 
 def _lines(shell: Shell, tab: int) -> list[tuple[str, str]]:
-    keys = (*shell.pages[tab - 1].keys, *EVERYWHERE)
+    keys = (*keys_of(shell.pages[tab - 1]), *EVERYWHERE)
     return [entry for entry in keys if entry]
 
 
@@ -1451,10 +1451,7 @@ def test_every_key_that_acts_is_listed_in_the_help(tab: int) -> None:
                 unlisted.add(key)
                 shell = _fed(tab, before)
 
-    # The lists of Torrents, Trackers and History can be paged.
-    assert unlisted - _UNLISTED == set()
-    if tab in (2, 3, 5):
-        assert unlisted == _UNLISTED
+    assert unlisted == set()
 
 
 def _as_opened(tab: int, now: float) -> list[tuple[object, ...]]:

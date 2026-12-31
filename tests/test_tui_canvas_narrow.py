@@ -20,7 +20,7 @@ from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
 from qbit_ops.tui.canvas.windows.change import Rank, Ranked, by_rank
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
-from qbit_ops.tui.canvas.windows.help import EVERYWHERE
+from qbit_ops.tui.canvas.windows.help import EVERYWHERE, keys_of
 from qbit_ops.tui.canvas.windows.star import REPOSITORY
 from qbit_ops.tui.formatting import visible
 from tests.canvas_library import (
@@ -403,8 +403,8 @@ def test_the_help_lists_every_key_at_the_smallest_size(tab: int) -> None:
 
     said = screen(shell, 80, 24)
 
-    shown = shell.pages[window._shown].keys  # type: ignore[attr-defined]
-    for key in (*shown, *EVERYWHERE):
+    page = shell.pages[window._shown]  # type: ignore[attr-defined]
+    for key in (*keys_of(page), *EVERYWHERE):
         if key:
             assert key[0] in said and key[1] in said, key
 

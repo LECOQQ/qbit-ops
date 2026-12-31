@@ -4,7 +4,7 @@ description: "Les raccourcis clavier de qbit-ops tui : onglets, recherche, inst
 lang: fr
 translation: tui/keyboard/
 ---
-<!-- translates: docs/tui/keyboard.md 33f1b8b810e2 -->
+<!-- translates: docs/tui/keyboard.md d2fe0bcc1f2f -->
 
 # Clavier
 
@@ -34,5 +34,14 @@ Les touches de l'onglet où vous êtes, et celles qui marchent partout. `←` `�
 | `!` | Signaler un bug |
 | `?` | Aide |
 | `q` | Quitter |
+
+## 📜 Dans une liste
+
+Dans Torrents, Trackers et History, ces touches vont plus vite que `↑` `↓` :
+
+| Touche | Ce qu'elle fait |
+|---|---|
+| `pgup` `pgdn` | Un écran plus haut ou plus bas (Page Haut, Page Bas) |
+| `home` `end` | Première ou dernière ligne (Début, Fin) |
 
 La souris marche aussi : cliquez sur un onglet, une ligne ou un bouton.
