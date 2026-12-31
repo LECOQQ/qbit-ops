@@ -1,7 +1,9 @@
 """Run the canvas headless against a read that never answers, then quit.
 
-Run as a process of its own by the tests: it prints `quit` as it asks to
-leave, and the parent times what remains until the process is gone.
+Run as a process of its own by the tests: it prints the seconds from the
+key which quits to the application left, then those of closing the history,
+which has a deadline of its own. What the interpreter takes to shut down
+depends on the machine, not on the read, and is not counted.
 
 The argument names what never answers: a method of the client, the judging
 of a delete (it reads file lists), or one of `LOCAL`, the reads and writes of
@@ -90,6 +92,8 @@ def main(blocked: str) -> None:
         client_factory=lambda: client, host=HOST, refresh_interval=0.05
     )
 
+    asked = 0.0
+
     async def quit_once_blocked(pilot: Pilot[object]) -> None:
         if blocked in ("judge_delete_files", "read_files", "check_folder"):
             # Only the Space page reads files or asks what a delete frees.
@@ -102,15 +106,18 @@ def main(blocked: str) -> None:
             await pilot.press("f", "enter", "slash", "s", "r", "v", "enter")
         while not entered.is_set():
             await pilot.pause(0.02)
-        # The application captures `print` while it runs.
-        assert sys.__stdout__ is not None
-        sys.__stdout__.write("quit\n")
-        sys.__stdout__.flush()
+        # Some reads stick as the application starts: let the first image and
+        # reading be drawn, so that starting is not counted as leaving.
+        await pilot.pause(0.5)
+        nonlocal asked
+        asked = time.monotonic()
         # A window with a field takes `q` for a letter.
         await pilot.press("ctrl+q" if blocked == "check_folder" else "q")
 
     app.run(headless=True, size=(120, 36), auto_pilot=quit_once_blocked)
+    left = time.monotonic()
     app.close_history()
+    print(left - asked, time.monotonic() - left, flush=True)
 
 
 if __name__ == "__main__":

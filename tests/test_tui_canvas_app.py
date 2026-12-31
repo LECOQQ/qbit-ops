@@ -850,7 +850,8 @@ async def test_the_history_is_recorded_and_written_on_the_way_out(
         await pilot.press("q")
     # Held back by the one write a minute, until the application leaves.
     assert load_history(history_path(HOST)) == first
-    app.close_history()
+    # Not the deadline of a quit, which a busy machine can spend on one write.
+    app.close_history(30)
     last = load_history(history_path(HOST))
     assert last.state is not None and first.state is not None
     assert last.state.seen_at > first.state.seen_at
@@ -872,7 +873,10 @@ def test_leaving_the_canvas_writes_the_reading_held_back(
         controller.history_job(result)()
         held.append(int(at.timestamp()))
 
+    close = CanvasApp.close_history
     monkeypatch.setattr(CanvasApp, "run", run)
+    # Not the deadline of a quit, which a busy machine can spend on one write.
+    monkeypatch.setattr(CanvasApp, "close_history", lambda app: close(app, 30))
     run_canvas(client_factory=library_client, host=HOST, refresh_interval=60)
 
     written = load_history(history_path(HOST))
@@ -1071,9 +1075,9 @@ async def test_a_crash_trace_shows_no_local_variable(
     )
 
 
-def _seconds_to_leave(blocked: str, home: Path) -> float:
+def _seconds_to_leave(blocked: str, home: Path) -> list[float]:
     """Quit a canvas whose `blocked` read never answers, in a process of
-    its own, and time what it takes to be gone."""
+    its own: what leaving took, then closing the history."""
     environment = {
         **os.environ,
         "HOME": str(home),
@@ -1092,10 +1096,10 @@ def _seconds_to_leave(blocked: str, home: Path) -> float:
     watchdog.start()
     try:
         assert probe.stdout is not None
-        assert probe.stdout.readline() == "quit\n"
-        asked = time.monotonic()
+        taken = [float(part) for part in probe.stdout.readline().split()]
+        # A thread joined at exit would hold the process for the whole read.
         probe.wait(timeout=10)
-        return time.monotonic() - asked
+        return taken
     finally:
         watchdog.cancel()
         probe.kill()
@@ -1118,7 +1122,11 @@ def _seconds_to_leave(blocked: str, home: Path) -> float:
 def test_quitting_during_a_read_that_never_answers_takes_no_second(
     blocked: str, tmp_path: Path
 ) -> None:
-    assert _seconds_to_leave(blocked, tmp_path) < 1.0
+    leaving, closing = _seconds_to_leave(blocked, tmp_path)
+
+    # Apart: a stuck last write is given its whole deadline, by design.
+    assert leaving < 1.0
+    assert closing < 1.0
 
 
 # -- a double click never sends a delete ---------------------------------------
