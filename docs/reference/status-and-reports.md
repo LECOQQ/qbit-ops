@@ -93,6 +93,8 @@ qbit-ops history unschedule --no-dry-run  # takes it out
 
 - `--every` takes 5, 6, 10, 12, 15 (default), 20, 30 or 60 minutes. What a
   torrent sends between the last reading and its removal is not counted.
+- There is one line, and scheduling again replaces it: name several instances at
+  once, with `--instance home,seedbox` or `all`.
 - The line is first run as cron runs it, and not added when it fails: cron has
   neither the variables of your shell nor an unlocked vault. Your password never
   goes in the crontab: it stays in the file `qbit-ops init` writes.
@@ -108,10 +110,11 @@ volume. The file holds `QBIT_HOST`, `QBIT_USER` and `QBIT_PASSWORD`, one
 `NAME=value` per line, without quotes:
 
 ```text
-*/15 * * * * docker run --rm --env-file /path/to/qbit-ops.env -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
+*/15 * * * * /usr/bin/docker run --rm --env-file /path/to/qbit-ops.env -e TZ=Europe/London -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
 ```
 
-`report` and `tui` read it with the same `-v` and `-e`.
+Cron needs the full path of `docker` (`command -v docker`), and days are those of
+UTC without `TZ`. `report` and `tui` read the history with the same `-v` and `-e`.
 
 ## 👥 Peers
 
