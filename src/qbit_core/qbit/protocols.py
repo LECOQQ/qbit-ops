@@ -10,8 +10,10 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
+    "QbitBulkTorrentMutator",
     "QbitClient",
     "QbitTorrentContentReader",
+    "QbitTrackerMutator",
     "QbitTransferReader",
     "QbitTransferSettingsMutator",
     "QbitTransferSettingsReader",
