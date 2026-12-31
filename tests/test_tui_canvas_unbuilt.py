@@ -53,7 +53,7 @@ async def test_a_preview_that_cannot_be_built_leaves_the_app_open(
         await until(pilot, lambda: bool(window.change.unread))
 
         assert app.is_running
-        assert not window.change.ready
+        assert window.change.shown is None
         assert _MARKER not in screen_of(app)
 
         await pilot.press("enter")

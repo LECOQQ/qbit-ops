@@ -141,8 +141,9 @@ class _ListSheet(ChangeSheet):
         self._new = _New(self.naming)
         self._listed = False
         self._asking = False
-        #: Why there is no list.
+        #: Why there is no list, and the client which listed the page then.
         self._unlisted: Said | None = None
+        self._listing: object = None
         #: The first row shown, and whether the pointer chose the cursor.
         self._first = 0
         self._pointed = False
@@ -179,14 +180,36 @@ class _ListSheet(ChangeSheet):
         """The rows of the list."""
         raise NotImplementedError
 
+    @property
+    def action(self) -> str:
+        return "Try Again" if self._unlisted else super().action
+
+    def ready(self) -> bool:
+        if self._unlisted:
+            return not self.change.lost
+        return super().ready()
+
+    def confirm(self) -> None:
+        if self._unlisted:
+            self._unlisted = None
+        else:
+            super().confirm()
+
     def advance(self) -> None:
         if self._listed:
             super().advance()
-        elif not (self._asking or self._unlisted):
+            return
+        listing = self.change.listed()
+        if self._unlisted and listing != self._listing:
+            self._unlisted = None
+        if not (self._asking or self._unlisted):
             if self.change.lost:
                 self.change.advance()
                 return
-            self._asking = self.stage.run(self._read_lists(), self._take_lists)
+            self._listing, self.field.label = listing, self.reading
+            self._asking = True
+            if not self.stage.run(self._read_lists(), self._take_lists):
+                self._asking = False
 
     def _read_lists(self) -> Callable[[], _Lists | Said]:
         """What reads the lists of the instances of the torrents: the

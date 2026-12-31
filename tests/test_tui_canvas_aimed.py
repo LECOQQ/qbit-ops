@@ -190,8 +190,7 @@ def test_a_login_refused_reading_the_settings_is_not_tried_again() -> None:
 
     sheet = shell.stage.window
     assert isinstance(sheet, ChangeSheet)
-    assert sheet.change.unread
-    assert not sheet.ready()
+    assert sheet.change.again
     _keys(shell, "enter")
     assert "torrents_set_category" not in {name for name, _, _ in client.calls}
 

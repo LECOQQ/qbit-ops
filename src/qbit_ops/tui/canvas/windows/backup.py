@@ -257,8 +257,10 @@ class RestoreWindow(_WarnedSheet):
         self.field = self._from
         self.heading = f"Restore {spelled(name)}"
         self._controller, self._name = controller, name
-        #: The path the last read was asked for.
+        #: The path the last read was asked for, and the client which listed
+        #: the instance then.
         self._asked: str | None = None
+        self._listing = 0
         #: A preview, and the path it was read from.
         self._shown: tuple[str, RestorePreview] | None = None
         #: A refusal, and the path it was said of.
@@ -277,13 +279,15 @@ class RestoreWindow(_WarnedSheet):
         return self._shown[1]
 
     def advance(self) -> None:
-        typed = self._typed()
-        if self._sending or not typed or typed == self._asked:
+        typed, listing = self._typed(), self._controller.listed_client_identity
+        if self._sending or not typed:
+            return
+        if typed == self._asked and listing == self._listing:
             return
         path = Path(os.path.expanduser(typed))
         if not os.path.isfile(path):
             return
-        self._asked = typed
+        self._asked, self._listing, self._shown = typed, listing, None
         read = partial(
             self._controller.read_restore_preview,
             path,
