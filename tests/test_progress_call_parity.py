@@ -346,23 +346,6 @@ def test_bulk_pause_exact_call_count_and_argument_shape(
     assert set(args[0]) == {TORRENT_HASH, "b" * 40}
 
 
-def test_quiet_status_makes_the_same_calls_as_ordinary_status(
-    runner: CliRunner,
-    configure_qbit_backend,
-) -> None:
-    """`--quiet` suppresses rendering, not API calls."""
-    client_quiet = _make_client()
-    client_ordinary = _make_client()
-
-    configure_qbit_backend(client=client_quiet)
-    runner.invoke(app, ["status", "--quiet"])
-
-    configure_qbit_backend(client=client_ordinary)
-    runner.invoke(app, ["status"])
-
-    assert client_quiet.calls == client_ordinary.calls
-
-
 @pytest.mark.parametrize("output_format", ["table", "json", "jsonl", "csv"])
 def test_status_format_choice_makes_the_same_calls_as_table(
     runner: CliRunner,

@@ -16,12 +16,14 @@ from qbit_core.features.status import (
     StatusGlance,
     StatusSnapshot,
     UnreadableStatusError,
+    build_status_snapshot_from_data,
     build_unavailable_snapshot,
     collect_watched_status,
     read_status_glance,
     status_exit_code,
     watch_status,
 )
+from qbit_core.features.torrents import read_torrent_items
 from qbit_core.qbit.client import is_qbit_error
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
@@ -49,8 +51,10 @@ def _classify_recoverable_qbit_failure(error: Exception):
     return classify_recoverable_qbit_failure(error)
 
 
-def _collect_status_snapshot_safely() -> StatusSnapshot:
+def _collect_status_snapshot_safely(quiet: bool) -> StatusSnapshot:
     """Collect a status snapshot, degrading to `unavailable` on failure.
+
+    `quiet` reads the torrents alone: the health comes from nothing else.
 
     Only degrades for *recoverable* failures (`QbitAuthenticationError`,
     `QbitConnectionError`, `OSError`); any other exception is an
@@ -73,6 +77,14 @@ def _collect_status_snapshot_safely() -> StatusSnapshot:
 
     try:
         client = error_boundary.create_qbit_client(config=config)
+        if quiet:
+            return build_status_snapshot_from_data(
+                qbittorrent_version=None,
+                api_version=None,
+                transfer_info_data={},
+                torrents=read_torrent_items(client),
+                host=host,
+            )
         # The synced library alone carries the session's wasted total.
         snapshot, _ = collect_watched_status(client, host=host)
         return snapshot
@@ -377,7 +389,7 @@ def register(app: typer.Typer) -> None:
             with rendering.transient_spinner(
                 "Loading status...", enabled=enabled
             ):
-                return _collect_status_snapshot_safely()
+                return _collect_status_snapshot_safely(quiet)
 
         def _show(snapshot: StatusSnapshot) -> None:
             if not quiet:

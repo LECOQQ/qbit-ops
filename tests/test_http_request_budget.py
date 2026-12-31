@@ -45,6 +45,7 @@ _TUI_CYCLE = ["transfer/info", "sync/maindata"]
 
 _REQUESTS: dict[str, list[str]] = {
     "status": [*_WATCH_CYCLE, _API_VERSION, *_DISKS],
+    "status --quiet": ["torrents/info"],
     "status --format bar": ["sync/maindata"],
     "doctor": [_VERSION, _API_VERSION, "transfer/info", "sync/maindata"],
     f"torrents inspect --hash {_ONE}": ["torrents/info", "torrents/trackers"],
