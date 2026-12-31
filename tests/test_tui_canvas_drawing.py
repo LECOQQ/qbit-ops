@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from math import hypot
 
 import pytest
+from textual.geometry import Size
 
 from qbit_ops.tui.canvas import figures
 from qbit_ops.tui.canvas import frame as canvas_frame
@@ -17,7 +18,9 @@ from qbit_ops.tui.canvas.frame import (
     width_of,
 )
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
+from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import MOVING
 from qbit_ops.tui.canvas.strokes import bar, wave
 from qbit_ops.tui.canvas.window import Window
 from tests.canvas_library import library_client, shell_on, torrent, wait
@@ -444,3 +447,53 @@ def test_the_detail_panel_is_framed_like_a_window() -> None:
     corner = next(c for c in reversed(frame.rows[3]) if c.glyph == "╭")
 
     assert corner.ink == frame.palette.border
+
+
+# -- when an image is drawn ----------------------------------------------------
+
+
+def test_what_moves_is_drawn_at_each_turn_of_the_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+    shell = shell_on(library_client())
+    canvas = CanvasScreen(shell, lambda: now)
+    drawn: list[float] = []
+
+    def draw(width: int, height: int) -> Frame:
+        drawn.append(now)
+        return _frame(width, height)
+
+    monkeypatch.setattr(CanvasScreen, "size", Size(20, 3))
+    monkeypatch.setattr(canvas, "refresh", lambda *regions: None)
+    monkeypatch.setattr(shell, "draw", draw)
+    monkeypatch.setattr(shell, "pace", lambda: MOVING)
+    for turn in range(20):
+        # A timer is never exact: one turn in two comes a little late.
+        now = turn * MOVING + turn % 2 * 0.004
+        canvas.tick()
+
+    assert len(drawn) == 20
+
+
+def test_what_rests_is_not_drawn_at_each_turn_of_the_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 0.0
+    shell = shell_on(library_client())
+    canvas = CanvasScreen(shell, lambda: now)
+    drawn: list[float] = []
+
+    def draw(width: int, height: int) -> Frame:
+        drawn.append(now)
+        return _frame(width, height)
+
+    monkeypatch.setattr(CanvasScreen, "size", Size(20, 3))
+    monkeypatch.setattr(canvas, "refresh", lambda *regions: None)
+    monkeypatch.setattr(shell, "draw", draw)
+    monkeypatch.setattr(shell, "pace", lambda: 1.0)
+    for turn in range(41):
+        now = turn * MOVING
+        canvas.tick()
+
+    assert drawn == pytest.approx([0.0, 1.0, 2.0])

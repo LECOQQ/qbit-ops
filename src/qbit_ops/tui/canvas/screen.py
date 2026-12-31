@@ -17,6 +17,12 @@ from textual.widget import Widget
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.frame import Cell, Frame, changes
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import MOVING
+
+#: The timer comes a little before or after its time. An image due at that
+#: very moment is drawn then: waiting for the next turn of the timer would
+#: halve the speed of what moves.
+_EARLY = MOVING / 4
 
 
 @lru_cache(8192)
@@ -64,7 +70,7 @@ class CanvasScreen(Widget, can_focus=True):
 
     def tick(self) -> None:
         """Draw again if something may have moved since the last image."""
-        if self._clock() >= self._due:
+        if self._clock() >= self._due - _EARLY:
             self.paint()
 
     def paint(self) -> None:
