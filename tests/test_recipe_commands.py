@@ -49,7 +49,7 @@ def _blocks(text: str, languages: str) -> str:
 def _commands(page: Path) -> list[list[str]]:
     text = page.read_text(encoding="utf-8")
     calls = re.findall(
-        r"(?:^|[ |])qbit-ops ([a-z].*)$",
+        r"(?:^|[ |/])qbit-ops ([a-z].*)$",
         _blocks(text, "bash|text"),
         re.MULTILINE,
     )
