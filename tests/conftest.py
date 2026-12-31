@@ -168,6 +168,16 @@ def _keep_the_command_tree() -> Any:
         yield
 
 
+@pytest.fixture(autouse=True)
+def _a_terminal_for_the_tui() -> Any:
+    """The suite has no terminal, and its TUI draws on none."""
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            "qbit_ops.cli.commands.tui.has_terminal", lambda: True
+        )
+        yield
+
+
 @pytest.fixture
 def runner() -> CliRunner:
     return CliRunner()

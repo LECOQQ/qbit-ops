@@ -51,6 +51,7 @@ state.
 | An empty or blank text filter, such as `--category ''` | `4` |
 | An `--instance` that names no instance, or several for a command that reads one | `4` |
 | `connection rename`, `default` or `remove` refused | `4` |
+| `tui` without a terminal: a pipe, a cron job, `docker run` without `-it` | `4` |
 | A configuration error | `4` |
 | `qbit-ops-mcp` with any argument but `--allow-changes` | `4` |
 | A value the command checks itself: `--state zzz`, `--sort zzz`, a format it does not offer | `1` |

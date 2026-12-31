@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md b94acc5ae92b -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md a9f8cd826923 -->
 
 # Erreurs et codes de sortie
 
@@ -54,6 +54,7 @@ le code de son état.
 | Un filtre de texte vide ou fait d'espaces, comme `--category ''` | `4` |
 | Un `--instance` qui ne nomme aucune instance, ou qui en nomme plusieurs pour une commande qui n'en lit qu'une | `4` |
 | `connection rename`, `default` ou `remove` refusé | `4` |
+| `tui` sans terminal : un tube, une tâche cron, `docker run` sans `-it` | `4` |
 | Une erreur de configuration | `4` |
 | `qbit-ops-mcp` avec un autre argument que `--allow-changes` | `4` |
 | Une valeur que la commande vérifie elle-même : `--state zzz`, `--sort zzz`, un format qu'elle ne propose pas | `1` |
