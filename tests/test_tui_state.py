@@ -176,7 +176,7 @@ def test_second_refresh_reuses_cached_version_and_a_sync_maindata_delta() -> (
 
 def test_second_refresh_still_reports_every_instance_stats_field() -> None:
     """A `sync_maindata` delta only carries changed keys -- the merge in
-    `collect_instance_stats_delta` must still leave every field correct
+    `collect_library_delta` must still leave every field correct
     on the second cycle, including one that never changes."""
     client = FakeQbitClient(
         torrents=[make_torrent()],
