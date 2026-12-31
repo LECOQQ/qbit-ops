@@ -26,7 +26,7 @@ COPIER ?= uvx --from copier==$(COPIER_VERSION) copier
 .PHONY: test-newest-python
 .PHONY: format-check typecheck arch-check deps-outdated deps-outdated-all deps-update deps-audit image-multiarch test-docker
 .PHONY: demo-record-cli
-.PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync test-qbit-matrix test-qbit-version capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-down demo-doctor
+.PHONY: sast secrets check-agents check-ai doctor env-attest info help install hooks-install run format lint check-shell test check-version check check-fast test-tui ci ci-entrypoint sync capture-qbit-fixtures docker-matrix-doctor check-docs check-translation check-dist check-image check-install-script build worktree-new worktree-clean clean demo-up demo-tui demo-transfer demo-reset demo-down demo-doctor
 
 DEMO_COMPOSE := docker compose -f demo/compose.yml --project-name qbit-ops-demo
 DEMO_ENV_FILE := $(CURDIR)/demo/qbit-ops.env
@@ -521,18 +521,6 @@ test-docker: docker-matrix-doctor ## qa: Run the tests marked `docker` against d
 		exit 1; \
 	fi; \
 	exit $$status
-
-# Older names of `test-docker`, kept as aliases.
-test-qbit-matrix: test-docker ## qa: Alias of test-docker (the full matrix)
-
-test-qbit-version: ## qa: Alias of test-docker for one entry: make test-qbit-version QBIT_MATRIX_ID=<id>
-	@if [ -z "$(QBIT_MATRIX_ID)" ]; then \
-		printf 'Usage: make test-qbit-version QBIT_MATRIX_ID=<id>\n' >&2; \
-		printf 'Known ids:\n' >&2; \
-		grep '^id = ' src/qbit_core/data/qbittorrent-matrix.toml >&2 || true; \
-		exit 1; \
-	fi
-	@$(MAKE) --no-print-directory test-docker
 
 capture-qbit-fixtures: docker-matrix-doctor ## qa: Capture authentic payload fixtures for one matrix entry: make capture-qbit-fixtures QBIT_MATRIX_ID=<id> (the only target that writes committed fixtures)
 	@if [ -z "$(QBIT_MATRIX_ID)" ]; then \
