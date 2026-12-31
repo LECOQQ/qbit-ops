@@ -1,5 +1,5 @@
 """The one Textual widget of the canvas: it shows a `Frame`, and sends only
-the cells that changed."""
+what changed of each line."""
 
 from __future__ import annotations
 
@@ -77,15 +77,15 @@ class CanvasScreen(Widget, can_focus=True):
         spans = changes(self._frame, frame)
         self._frame = frame
         self._due = now + self.shell.pace()
-        for span in spans:
-            self._strips.pop(span.row, None)
-        if spans:
-            self.refresh(
-                *(
-                    Region(start, row, end - start, 1)
-                    for row, start, end in spans
-                )
-            )
+        # Textual sends a line from its first column for each region of it:
+        # the runs of a line go as one.
+        lines: dict[int, Region] = {}
+        for row, start, end in spans:
+            start = lines[row].x if row in lines else start
+            lines[row] = Region(start, row, end - start, 1)
+            self._strips.pop(row, None)
+        if lines:
+            self.refresh(*lines.values())
         if self.shell.finished:
             self.app.exit()
 
