@@ -583,6 +583,24 @@ def test_a_command_reads_the_instance_named_then_the_default_one(
     assert clients == [_BOX, _MAIN]
 
 
+def test_the_connection_check_names_where_the_settings_come_from(
+    runner: CliRunner, user_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        app_services, "_create_qbit_client", lambda config, **_: object()
+    )
+    user_file.write_text(_TWO)
+    from_file = runner.invoke(app, ["connection", "check"])
+    user_file.unlink()
+    monkeypatch.setenv("QBIT_HOST", "http://qbit.example:8080")
+    monkeypatch.setenv("QBIT_USER", "user")
+    monkeypatch.setenv("QBIT_PASSWORD", "pass")
+    from_shell = runner.invoke(app, ["connection", "check"])
+
+    assert f"the settings of {user_file}." in from_file.stdout
+    assert "the settings of the environment." in from_shell.stdout
+
+
 def test_the_tui_reads_the_instance_named_for_as_long_as_it_runs(
     runner: CliRunner,
     user_file: Path,

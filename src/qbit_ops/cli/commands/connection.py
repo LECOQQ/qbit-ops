@@ -20,6 +20,7 @@ from qbit_ops.cli.selector_options import DryRunOption
 from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.config import (
     InstanceEdit,
+    describe_connection_config_source,
     describe_ignored_lines,
     describe_instances,
     plan_default_instance,
@@ -61,12 +62,14 @@ def check(
             "Checking connection...", enabled=enabled
         ):
             error_boundary.create_qbit_client()
+        source = describe_connection_config_source() or "the environment"
 
     report = {
         "status": "ok",
         "connection": "ok",
         "message": (
-            "Connection OK: qBittorrent is reachable with .env settings."
+            "Connection OK: qBittorrent is reachable with the settings of "
+            f"{source}."
         ),
     }
 
