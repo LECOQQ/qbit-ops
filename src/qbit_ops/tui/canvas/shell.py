@@ -54,7 +54,12 @@ from qbit_ops.tui.canvas.windows.undo import undo_latest
 from qbit_ops.tui.state import ConnectionState, TuiController
 from qbit_ops.tui_preferences import load_tui_preferences
 
-ALWAYS = (Hint("i", "Stats"), Hint("*", "Star"), Hint("t", "Theme"))
+ALWAYS = (
+    Hint("*", "Star"),
+    Hint("i", "Stats"),
+    Hint("t", "Theme"),
+    Hint("q", "Quit"),
+)
 
 #: The digits of an AZERTY keyboard, without shift.
 _AZERTY_DIGITS = {
@@ -231,8 +236,13 @@ class Shell:
                 f"qbit-ops needs {narrow.MIN_WIDTH} x {narrow.MIN_HEIGHT}, "
                 f"this window is {width} x {height}"
             )
-            said = clipped(said, width)
-            frame.write_centred(0, height // 2, width, said)
+            row = (height - 1) // 2
+            frame.write_centred(0, row, width, clipped(said, width))
+            ways = "q Quit"
+            if self._closes() and width >= 20:
+                ways = f"esc Close   {ways}"
+            faint = frame.palette.faint
+            frame.write_centred(0, row + 1, width, ways, faint)
             return frame
         self._zones += self.page.draw(frame)
         if self.welcome is None:
@@ -284,6 +294,11 @@ class Shell:
             ]
         frame.close()
         return frame
+
+    def _closes(self) -> bool:
+        """Whether a window is open above a page: leaving the first sheet
+        leaves the TUI."""
+        return self.stage.window is not None and self.welcome is None
 
     def _corner(self) -> Corner:
         if together.shown(self.stage):
@@ -381,13 +396,11 @@ class Shell:
         window = self.stage.window
         front = window or self.page
         if not self._fits:
-            if self.welcome is not None and window is not None:
-                # Nothing is behind the first sheet: both keys leave.
-                if key in ("q", "escape"):
-                    window.press_key("escape")
-                return
-            idle = window is None and not front.typing
-            self.finished = self.finished or (idle and key == "q")
+            # No field is on screen to type in.
+            if key == "q" and self.welcome is None:
+                self.finished = True
+            elif key in ("q", "escape") and window is not None:
+                window.press_key("escape")
             return
         self._heard()
         # Before the field of a search: it is not a character.

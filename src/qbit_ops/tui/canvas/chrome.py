@@ -15,7 +15,7 @@ BOTH_TABS = "tab/shift tab"
 #: What gives way first in a footer too narrow, each group at once: everyone
 #: knows the arrows and esc, and the help keeps every key.
 _GIVE_WAY = (
-    ("↑↓", "↑↓←→", "q"),
+    ("↑↓", "↑↓←→"),
     (BOTH_TABS,),
     ("+",),
     ("←→",),
@@ -130,7 +130,11 @@ def draw_footer(
     row = frame.height - 1
     for column in range(frame.width):
         frame.put(column, row - 1, "─", frame.palette.rule)
-    end = frame.width + 1 - sum(_width(hint) + 3 for hint in always)
+    end = frame.width + 1 - _footer_width(always, 3) + 2
+    if _footer_width(hints, 3) > end:
+        # The star gives way before any key of the page.
+        always = [hint for hint in always if hint.key != "*"]
+        end = frame.width + 1 - _footer_width(always, 3) + 2
     shown = _fitting(hints, end)
     gap = 3 if _footer_width(shown, 3) <= end else 2
     spare = end - _footer_width(shown, gap)

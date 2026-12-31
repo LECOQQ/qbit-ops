@@ -25,7 +25,9 @@ pytestmark = pytest.mark.tui
 
 SIZES = [(120, 36), (160, 45)]
 
-_ALWAYS = ["i Stats", "* Star", "t Theme"]
+_ALWAYS = ["i Stats", "t Theme", "q Quit"]
+#: The star shows where all the keys of the page fit beside it.
+_STARRED = ["* Star", *_ALWAYS]
 _VIEW = "tab/shift tab View"
 _SELECTION = [_VIEW, "esc Deselect", "space Select", "a Actions"]
 _DETAIL = [_VIEW, "esc Close", "r Read Again"]
@@ -49,7 +51,7 @@ _NARROWED = [
 ]
 _LIMITS = "space Alternative Limits"
 _FOLDER = ["↑↓←→ Move", "tab/shift tab Folder"]
-_TAKEN = ["space Select", "a Actions", "? Help", *_ALWAYS]
+_TAKEN = ["space Select", "a Actions", "? Help"]
 
 
 def _same(*said: str) -> tuple[list[str], list[str]]:
@@ -57,48 +59,39 @@ def _same(*said: str) -> tuple[list[str], list[str]]:
     return list(said), list(said)
 
 
+def _whole(*said: str) -> tuple[list[str], list[str]]:
+    """The keys of a page both widths hold, the star at the larger one."""
+    return [*said, *_ALWAYS], [*said, *_STARRED]
+
+
 #: The keys that lead there, and the line at 120 then 160 columns.
 _FOOTERS: dict[str, tuple[str, tuple[list[str], list[str]]]] = {
     "torrents": (
         "2 down",
-        ([*_REST, *_ALWAYS], ["↑↓ Move", *_REST, *_ALWAYS]),
+        ([*_REST, *_ALWAYS], ["↑↓ Move", *_REST, *_STARRED]),
     ),
     "torrents, a view": (
         "2 tab",
-        ([*_NARROWED, *_ALWAYS], ["↑↓ Move", *_NARROWED, *_ALWAYS]),
+        ([*_NARROWED, *_ALWAYS], ["↑↓ Move", *_NARROWED, *_STARRED]),
     ),
     "torrents, one selected": (
         "2 space",
-        _same("↑↓ Move", *_SELECTION, "h Copy Hash", "? Help", *_ALWAYS),
+        _whole("↑↓ Move", *_SELECTION, "h Copy Hash", "? Help"),
     ),
     "torrents, two selected": (
         "2 space down space",
         (
             [*_SELECTION, "h Copy Hashes", "? Help", *_ALWAYS],
-            ["↑↓ Move", *_SELECTION, "h Copy Hashes", "? Help", *_ALWAYS],
+            ["↑↓ Move", *_SELECTION, "h Copy Hashes", "? Help", *_STARRED],
         ),
     ),
     "torrents, detail": (
         "2 enter",
-        _same(
-            "↑↓ Move",
-            *_DETAIL,
-            "h Copy Hash",
-            "a Actions",
-            "? Help",
-            *_ALWAYS,
-        ),
+        _whole("↑↓ Move", *_DETAIL, "h Copy Hash", "a Actions", "? Help"),
     ),
     "torrents, detail of a selection": (
         "2 space down space enter",
-        _same(
-            "↑↓ Move",
-            *_DETAIL,
-            "h Copy Hashes",
-            "a Actions",
-            "? Help",
-            *_ALWAYS,
-        ),
+        _whole("↑↓ Move", *_DETAIL, "h Copy Hashes", "a Actions", "? Help"),
     ),
     "torrents, typing": (
         "2 / c",
@@ -112,46 +105,32 @@ _FOOTERS: dict[str, tuple[str, tuple[list[str], list[str]]]] = {
             "tab/shift tab Section",
             "+ Add",
             "? Help",
-            "q Quit",
-            *_ALWAYS,
+            *_STARRED,
         ),
     ),
     "overview, a country": (
         "down",
-        (
-            [
-                "←→ Turn",
-                "tab/shift tab Section",
-                "enter Its Peers",
-                "esc Back",
-                "+ Add",
-                "? Help",
-                *_ALWAYS,
-            ],
-            [
-                "↑↓ Country",
-                "←→ Turn",
-                "tab/shift tab Section",
-                "enter Its Peers",
-                "esc Back",
-                "+ Add",
-                "? Help",
-                "q Quit",
-                *_ALWAYS,
-            ],
+        _whole(
+            "↑↓ Country",
+            "←→ Turn",
+            "tab/shift tab Section",
+            "enter Its Peers",
+            "esc Back",
+            "+ Add",
+            "? Help",
         ),
     ),
-    "space": ("4", _same(*_FOLDER, "enter Open films", *_TAKEN)),
+    "space": ("4", _whole(*_FOLDER, "enter Open films", *_TAKEN)),
     "space, a folder open": (
         "4 enter",
         (
-            [_FOLDER[1], "enter Torrents", "esc Back", *_TAKEN],
-            [*_FOLDER, "enter Torrents", "esc Back", *_TAKEN],
+            [_FOLDER[1], "enter Torrents", "esc Back", *_TAKEN, *_ALWAYS],
+            [*_FOLDER, "enter Torrents", "esc Back", *_TAKEN, *_STARRED],
         ),
     ),
     "history": (
         "",
-        _same("↑↓ Move", "←→ Day", _VIEW, "? Help", *_ALWAYS),
+        _same("↑↓ Move", "←→ Day", _VIEW, "? Help", *_STARRED),
     ),
     "instances": (
         "o",
@@ -217,6 +196,21 @@ def test_a_footer_is_its_keys_and_no_other(page: str) -> None:
     for size, said in zip(SIZES, expected, strict=True):
         line = screen(shell, *size).split("\n")[-1]
         assert re.split(r" {2,}", line.strip()) == said, size
+
+
+@pytest.mark.parametrize("keys", ["1", "2", "2 space", "3", "4", "5"])
+def test_every_page_says_how_to_quit_and_the_star_leaves_first(
+    keys: str,
+) -> None:
+    shell = _reached("space", keys)
+
+    for width in range(80, 201, 4):
+        line = screen(shell, width, 24).split("\n")[-1].rstrip()
+        assert line.endswith("q Quit"), width
+        said = [f"{h.key} {h.label}" for h in shell.page.hints() if h]
+        assert "* Star" not in line or all(one in line for one in said)
+
+    assert "* Star" in line
 
 
 @pytest.mark.parametrize("size", SIZES)

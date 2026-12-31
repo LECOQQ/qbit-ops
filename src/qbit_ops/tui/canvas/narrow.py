@@ -34,8 +34,9 @@ def tight(width: int) -> bool:
 
 
 def everywhere[T](keys: tuple[T, ...], width: int) -> tuple[T, ...]:
-    """The keys of everywhere the footer says: the last one gives way."""
-    return keys if width >= _WIDE_FOOT else keys[:-1]
+    """The keys of everywhere the footer says: the one before the last gives
+    way."""
+    return keys if width >= _WIDE_FOOT else (*keys[:-2], keys[-1])
 
 
 def tab_gap(width: int) -> int:

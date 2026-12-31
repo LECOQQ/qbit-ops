@@ -150,6 +150,8 @@ def test_a_ready_page_is_drawn_below_the_full_size(
         if hint and hint.key in ("esc", "u"):
             assert f"{hint.key} {hint.label}" in said.split("\n")[-1]
     for hint in narrow.everywhere(ALWAYS, size[0]):
+        if hint.key == "*":
+            continue
         assert f"{hint.key} {hint.label}" in said.split("\n")[-1]
 
 
@@ -695,84 +697,84 @@ FEET: list[tuple[str, Callable[[], Shell], tuple[int, int], str]] = [
         _long_folder,
         (80, 24),
         "  tab Folder   enter Open Public Doma…   a Actions   ? Help   "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "space-long-marked",
         lambda: _long_folder("space"),
         (80, 24),
         "  enter Open Public Doma…   esc Back    a Actions    ? Help   "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "space-long",
         _long_folder,
         (100, 30),
         "  tab Folder  enter Open Public Doma…  space Select  a Actions  "
-        "? Help  i Stats   * Star   t Theme",
+        "? Help  i Stats   t Theme   q Quit",
     ),
     (
         "history",
         _history,
         (80, 24),
-        "  ↑↓ Move   ←→ Day   tab/shift tab View         ? Help        "
-        "i Stats   * Star",
+        "  ↑↓ Move   ←→ Day   tab/shift tab View     ? Help   * Star   "
+        "i Stats   q Quit",
     ),
     (
         "history-moved",
         lambda: _history("down", "down"),
         (80, 24),
         "  ←→ Day   tab View   enter Trackers   esc Back     ? Help    "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "trackers-silent",
         _trackers,
         (80, 24),
         "  tab View  enter Torrents    r Replace  a Actions    ? Help  "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "trackers-working",
         lambda: _trackers("down"),
         (80, 24),
         "  enter Torrents     r Unregistered   a Actions     ? Help    "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "trackers-needs",
         lambda: _trackers("shift+tab"),
         (80, 24),
         "  enter Torrents  esc Back    r Replace  a Actions    ? Help  "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
     (
         "trackers-empty",
         _one_tracker,
         (80, 24),
-        "  tab/shift tab View   esc Back      ? Help                   "
-        "i Stats   * Star",
+        "  tab/shift tab View   esc Back      ? Help          * Star   "
+        "i Stats   q Quit",
     ),
     (
         "trackers-silent",
         _trackers,
         (100, 30),
         "  ←→ Sort  tab View  enter Torrents    r Replace  a Actions    "
-        "? Help   i Stats   * Star   t Theme",
+        "? Help   i Stats   t Theme   q Quit",
     ),
     (
         "trackers-needs",
         lambda: _trackers("shift+tab"),
         (100, 30),
         "  tab View  enter Torrents  esc Back    r Replace  a Actions    "
-        "? Help  i Stats   * Star   t Theme",
+        "? Help  i Stats   t Theme   q Quit",
     ),
     (
         "overview",
         lambda: _overview((80, 24)),
         (80, 24),
         "  ←→ Turn  tab/shift tab Section  o Instances  + Add  ? Help  "
-        "i Stats   * Star",
+        "i Stats   q Quit",
     ),
 ]
 
