@@ -1827,21 +1827,45 @@ def test_the_suite_is_recorded_only_by_the_run_that_plays_every_version() -> (
     assert "queue/current" not in _read("ci.yml")
 
 
-def test_only_a_push_to_main_may_skip_the_suite() -> None:
+def test_any_run_but_the_one_that_records_may_skip_the_suite() -> None:
     jobs = _jobs(_read("ci.yml"))
     skip = (
         "if: ${{ !cancelled() && needs.verified.outputs.verified != 'true' }}"
     )
 
-    on_main = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-
-    assert f"if: ${{{{ {on_main} }}}}\n" in jobs["verified"]
+    assert re.search(
+        r"^    if: \$\{\{ github\.event_name != 'workflow_dispatch' \}\}$",
+        jobs["verified"],
+        re.MULTILINE,
+    )
     found = "verified: ${{ steps.lookup.outputs.verified }}\n"
     assert found in jobs["verified"]
     assert [job for job, text in jobs.items() if skip in text] == [
         "check",
         "windows",
     ]
+
+
+def test_the_tree_looked_up_is_the_one_the_suite_would_play() -> None:
+    """By default a checkout takes the commit of the run: on a pull request,
+    its merge into main. A `ref` in one job would part it from the others."""
+    jobs = _jobs(_read("ci.yml"))
+
+    for name in ("verified", "check", "windows"):
+        assert jobs[name].count("uses: actions/checkout@") == 1
+        assert not re.search(r"^ +(ref|repository):", jobs[name], re.M), name
+
+
+def test_only_the_recording_job_may_write_to_the_repository() -> None:
+    """It never runs on a pull request, which could be of a fork."""
+    text = _read("ci.yml")
+
+    assert "\npermissions:\n  contents: read\n" in text
+    assert [
+        job
+        for job, body in _jobs(text).items()
+        if re.search(r": write(-all)?$", body, re.MULTILINE)
+    ] == ["record"]
 
 
 @pytest.mark.parametrize("job", ["check", "windows"])
