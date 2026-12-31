@@ -9,6 +9,7 @@ per-torrent call.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -26,8 +27,10 @@ from qbit_core.config import (
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
+    certificate_check_off_by,
     credential_names,
 )
+from qbit_core.errors import InvalidInputError
 from qbit_core.features.status import read_engine_load, shown_host
 from qbit_core.qbit.client import failure_text, send_once
 from qbit_core.qbit.compatibility import (
@@ -163,6 +166,8 @@ def collect_doctor_report(
         _authentication_check(config, ignored_credentials, password_source)
     )
     config_ok = config is not None
+    if config is not None:
+        checks.extend(_certificate_checks(config))
 
     checks.extend(
         _connectivity_checks(
@@ -315,6 +320,29 @@ def _authentication_check(
         status=CheckStatus.PASS,
         message=message,
     )
+
+
+def _certificate_checks(config: QbitConfig) -> list[DoctorCheck]:
+    """One warning when certificates are not checked, else nothing."""
+    settings = os.environ if config.network is None else config.network
+    try:
+        name = certificate_check_off_by(settings)
+    except InvalidInputError:
+        return []  # CONN001 already says what is wrong
+    if name is None:
+        return []
+    return [
+        DoctorCheck(
+            code="CFG006",
+            section="configuration",
+            status=CheckStatus.WARNING,
+            message=f"The certificate check is turned off ({name}).",
+            remediation=(
+                f"Remove {name}, or set it to 0. For a certificate authority "
+                "of your own, set REQUESTS_CA_BUNDLE to its file."
+            ),
+        )
+    ]
 
 
 def _configuration_checks(

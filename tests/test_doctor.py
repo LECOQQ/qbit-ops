@@ -1,5 +1,6 @@
 """Test the `doctor` domain model: collection, checks, and serialization."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,10 @@ EXPECTED_CHECK_ORDER = (
     "RUNTIME002",
     "RUNTIME003",
 )
+
+
+_SWITCH = "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE"
+_BUNDLES = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 
 
 def _healthy_client() -> FakeQbitClient:
@@ -768,6 +773,47 @@ def test_cfg004_says_the_other_method_is_ignored_when_both_are_set() -> None:
 
     assert "QBIT_USER and QBIT_PASSWORD are set and ignored" in message
     assert "ignored" not in _checks_by_code(_key_report())["CFG004"].message
+
+
+@pytest.mark.parametrize("from_environment", [False, True])
+@pytest.mark.parametrize(
+    ("settings", "warns"),
+    [
+        ({}, False),
+        ({_SWITCH: "0"}, False),
+        ({_SWITCH: "yes"}, True),
+        ({f"PYTHON_{_SWITCH}": "1"}, True),
+        # `requests` checks against the bundle all the same.
+        ({_SWITCH: "1", "REQUESTS_CA_BUNDLE": "/ca.pem"}, False),
+    ],
+)
+def test_cfg006_warns_when_the_certificate_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: dict[str, str],
+    warns: bool,
+    from_environment: bool,
+) -> None:
+    for name in (_SWITCH, f"PYTHON_{_SWITCH}", *_BUNDLES):
+        monkeypatch.delenv(name, raising=False)
+    config = replace(CLEAN_CONFIG, network=settings)
+    if from_environment:
+        config = CLEAN_CONFIG
+        for name, value in settings.items():
+            monkeypatch.setenv(name, value)
+
+    report = collect_doctor_report(
+        config=config,
+        config_error=None,
+        connection_outcome=ConnectionOutcome.OK,
+        connection_error=None,
+        client=_healthy_client(),
+    )
+
+    check = _checks_by_code(report).get("CFG006")
+    assert (check is not None) is warns
+    if check is not None:
+        assert check.status == report.overall_status == CheckStatus.WARNING
+        assert f"({next(iter(settings))})" in check.message
 
 
 def test_the_api_key_appears_in_no_doctor_output_even_inside_an_error() -> None:

@@ -49,6 +49,7 @@ from qbit_core.config import (
     PASSWORD_VARIABLE,
     USER_VARIABLE,
     QbitConfig,
+    certificate_check_off_by,
     credential_names,
     validate_api_key,
 )
@@ -92,11 +93,6 @@ _GATEWAY_STATUSES = (502, 503, 504)
 _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
-# Whichever is set, even empty, the library checks no certificate.
-_UNCHECKED = (
-    "QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
-    "PYTHON_QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE",
-)
 _LOGIN_PATH = "/auth/login"
 _PROBED_PATH = "/api/v2/"
 # What answered the login of the current thread: whether one is running,
@@ -253,7 +249,9 @@ def create_qbit_client(
         # HTTP on that port. Other hosts keep the library's detection,
         # which can only move them from HTTP to HTTPS.
         extra["FORCE_SCHEME_FROM_HOST"] = True
-    if config.network and not _checks_certificates(config.network):
+    settings = os.environ if config.network is None else config.network
+    verify = certificate_check_off_by(settings) is None
+    if not verify:
         # Said here too, or `urllib3` would warn at every request.
         extra["VERIFY_WEBUI_CERTIFICATE"] = False
     if config.api_key:
@@ -289,7 +287,7 @@ def create_qbit_client(
                 "install the version qbit-ops requires."
             )
     client._api_key = config.api_key
-    _watch_what_is_sent(client, guard, config.network)
+    _watch_what_is_sent(client, guard, config.network, verify)
     if send_while is not None:
         _hear_writes()
         client._request = _checked_at_each_write(client._request, gate.check)
@@ -334,10 +332,6 @@ def _goes_direct(url: str, network: Mapping[str, str | None]) -> bool:
     return proxy_bypass_environment(host, {"no": listed})
 
 
-def _checks_certificates(network: Mapping[str, str | None]) -> bool:
-    return all(network.get(name) is None for name in _UNCHECKED)
-
-
 def _own_route(
     url: str, network: Mapping[str, str | None] | None
 ) -> dict[str, Any]:
@@ -360,7 +354,7 @@ def _own_route(
     bundle = network.get("REQUESTS_CA_BUNDLE") or network.get("CURL_CA_BUNDLE")
     return {
         "proxies": {} if direct else {"all": proxy},
-        "verify": bundle or _checks_certificates(network),
+        "verify": bundle or certificate_check_off_by(network) is None,
     }
 
 
@@ -368,11 +362,12 @@ def _watch_what_is_sent(
     client: Any,
     guard: _RedirectGuard,
     network: Mapping[str, str | None] | None,
+    verify: bool,
 ) -> None:
     """Send the library's `HEAD`, which tells HTTP from HTTPS, with no
     `Authorization` header and no cookie, at every hop; every request to the
     HTTPS address `guard` saw the server announce, once it did; and everything
-    through the proxy of `network`, its certificates checked as that says.
+    through the proxy of `network`, certificates checked as `verify` says.
 
     Set on each session: this one, and those the library builds again.
     """
@@ -398,6 +393,8 @@ def _watch_what_is_sent(
 
         address.build_base_url = base_url
         session = client._session
+        # The library knows that the variable is set, not what it says.
+        session.verify = verify
         send = session.send
 
         # `requests` sends every hop through here, with its headers set.
