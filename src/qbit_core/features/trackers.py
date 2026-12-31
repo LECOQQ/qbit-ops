@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import cache
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 from urllib.parse import (
     parse_qsl,
     quote_plus,
@@ -41,6 +41,7 @@ from qbit_core.qbit.fields import (
     pseudo_tracker_label,
 )
 from qbit_core.qbit.protocols import QbitTrackerMutator
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import (
     InspectedTorrent,
     Inspection,
@@ -679,6 +680,8 @@ class TrackerAdditionPlan:
     here as on every other tracker plan and change.
     """
 
+    operation: ClassVar = MutationOperation.TRACKERS_ADD_IF_PRESENT
+
     source_tracker: str = field(repr=False)
     target_tracker: str = field(repr=False)
     match: TrackerMatchMode
@@ -706,6 +709,8 @@ class TrackerRemovalPlan:
     '{passkey}' shape (see `_resolve_source_matcher`), never by a
     literal-URL comparison mode.
     """
+
+    operation: ClassVar = MutationOperation.TRACKERS_REMOVE
 
     tracker: str = field(repr=False)
     scanned: int
@@ -742,6 +747,8 @@ class TrackerReplacementPlan:
     is always matched by host or by '{passkey}' shape (see
     `_resolve_source_matcher`), never by `match`.
     """
+
+    operation: ClassVar = MutationOperation.TRACKERS_REPLACE
 
     source_tracker: str = field(repr=False)
     target_tracker: str = field(repr=False)
@@ -804,6 +811,8 @@ class PasskeyReplacementPlan:
     change's URLs, all kept out of `repr`. A template plan has no `forms`;
     a rotation has no `tracker_template`, and its `not_covered` is `None`.
     """
+
+    operation: ClassVar = MutationOperation.TRACKERS_REPLACE_PASSKEY
 
     tracker_template: str = field(repr=False)
     scanned: int

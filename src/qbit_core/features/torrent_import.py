@@ -15,7 +15,7 @@ import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import parse_qsl, urlsplit
 
 from qbit_core.features.category_moves import category_destinations
@@ -39,6 +39,7 @@ from qbit_core.shared.bencode import (
     DecodedTorrent,
     decode_torrent,
 )
+from qbit_core.shared.execution import MutationOperation
 
 __all__ = [
     "AddOutcome",
@@ -108,6 +109,8 @@ class TorrentImportPlan:
     sending (new, and first occurrence of its infohash). `existing_hashes`
     and `duplicate_hashes` are informational only -- neither is ever sent.
     """
+
+    operation: ClassVar = MutationOperation.TORRENTS_IMPORT
 
     discovered: int
     candidates: tuple[TorrentImportCandidate, ...]
@@ -711,6 +714,8 @@ class TorrentAddPlan:
     is never counted as present. `save_path` is where the torrents would
     land, `None` when it cannot be told.
     """
+
+    operation: ClassVar = MutationOperation.TORRENTS_ADD
 
     sources: tuple[AddSource, ...]
     present: frozenset[int]

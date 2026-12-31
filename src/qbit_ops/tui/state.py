@@ -142,7 +142,6 @@ from qbit_core.qbit.client import (
 )
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitClient
-from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.query import Query
 from qbit_core.shared.search import search_snapshots
@@ -1023,7 +1022,6 @@ class TuiController:
     def _record_and_apply(
         self,
         client: QbitClient,
-        operation: MutationOperation,
         plan: Any,
         apply_fn: Callable[[], object],
         *,
@@ -1039,7 +1037,6 @@ class TuiController:
         what was sent."""
         sent = record_and_apply(
             client,
-            operation,
             plan,
             apply_fn,
             warn=warn or self._keep_journal_failure,
@@ -1376,11 +1373,7 @@ class TuiController:
                 raise _AbandonedReadError
 
         plan = plan_backup_restore(client, dict(export), on_progress=keep_on)
-        notes = (
-            foretold(MutationOperation.BACKUP_RESTORE, plan)
-            if plan.has_changes
-            else ()
-        )
+        notes = foretold(plan) if plan.has_changes else ()
         return RestorePreview(
             plan,
             export,
@@ -1431,7 +1424,6 @@ class TuiController:
 
                 self._record_and_apply(
                     client,
-                    MutationOperation.BACKUP_RESTORE,
                     fresh.plan,
                     restore,
                     incomplete=lambda: any(
@@ -2152,7 +2144,6 @@ class TuiController:
             self.state.journal_failure = None
             return self._record_and_apply(
                 client,
-                MutationOperation(f"torrents_{plan.action}"),
                 plan,
                 lambda: apply_bulk_torrent_action(client, plan),
                 still_wanted=should_proceed or (lambda: True),
@@ -2348,7 +2339,6 @@ class TuiController:
                 self.state.journal_failure = None
                 if not self._record_and_apply(
                     client,
-                    MutationOperation.TORRENTS_DELETE,
                     plan,
                     send,
                     still_wanted=proceed,
@@ -2429,7 +2419,6 @@ class TuiController:
                 self.state.journal_failure = None
                 self._record_and_apply(
                     client,
-                    MutationOperation.TORRENTS_ADD,
                     fresh.plan,
                     apply,
                     incomplete=lambda: (
@@ -2514,7 +2503,6 @@ class TuiController:
                 self.state.journal_failure = None
                 self._record_and_apply(
                     client,
-                    MutationOperation.TORRENTS_IMPORT,
                     fresh.plan,
                     apply,
                     incomplete=lambda: (
@@ -2589,7 +2577,7 @@ class TuiController:
             )
         notes: tuple[str, ...] = ()
         if plan.changes:
-            notes = foretold(_TRACKER_OPERATIONS[type(plan)], plan)
+            notes = foretold(plan)
         return FreshTrackerPlan(
             plan, self._client_identity, bare, elsewhere, notes
         )
@@ -2629,7 +2617,6 @@ class TuiController:
                 self.state.journal_failure = None
                 sent = self._record_and_apply(
                     client,
-                    _TRACKER_OPERATIONS[type(fresh.plan)],
                     fresh.plan,
                     _tracker_apply(client, fresh.plan),
                     still_wanted=still_wanted,
@@ -2698,7 +2685,6 @@ class TuiController:
                 # Asked again there: the reading took time.
                 if not self._record_and_apply(
                     client,
-                    MutationOperation.UNDO,
                     fresh.plan,
                     partial(apply_undo, client, fresh.plan),
                     warn=warnings.append,
@@ -2825,15 +2811,6 @@ def _plan_tracker_change(
     return plan_tracker_replacement(
         inspection, change.tracker, target, target_templated=templated
     )
-
-
-#: The operation the journal and the commands know a tracker plan by.
-_TRACKER_OPERATIONS: dict[type[TrackerPlan], MutationOperation] = {
-    TrackerReplacementPlan: MutationOperation.TRACKERS_REPLACE,
-    TrackerAdditionPlan: MutationOperation.TRACKERS_ADD_IF_PRESENT,
-    TrackerRemovalPlan: MutationOperation.TRACKERS_REMOVE,
-    PasskeyReplacementPlan: MutationOperation.TRACKERS_REPLACE_PASSKEY,
-}
 
 
 def _tracker_apply(client: QbitClient, plan: TrackerPlan) -> Callable[[], None]:

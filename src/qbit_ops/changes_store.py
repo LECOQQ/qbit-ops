@@ -154,7 +154,6 @@ def _digest(named: str) -> str:
 
 def record_and_apply(
     client: Any,
-    operation: MutationOperation,
     plan: Any,
     apply_fn: Callable[[], object],
     *,
@@ -186,7 +185,7 @@ def record_and_apply(
     Every change `apply_fn` sends goes out once (`send_once`): sent again,
     one that was carried out could be refused, and read as not made.
     """
-    entry = _open_entry(client, operation, plan, warn, name)
+    entry = _open_entry(client, plan, warn, name)
     if not still_wanted():
         if entry is not None:
             _drop_entry(entry, warn)
@@ -234,22 +233,22 @@ def record_and_apply(
     return True
 
 
-def foretold(operation: MutationOperation, plan: Any) -> tuple[str, ...]:
+def foretold(plan: Any) -> tuple[str, ...]:
     """What a preview says of the record of `plan`, before the change is
     confirmed: what undo will not restore."""
-    notes = foretold_notes(operation, plan)
-    if foretold_too_large(operation, plan):
+    notes = foretold_notes(plan)
+    if foretold_too_large(plan):
         return (*notes, MAY_BE_TOO_LARGE)
     return notes
 
 
-def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:
+def foretold_too_large(plan: Any) -> bool:
     """Whether the record of `plan` would be too large to keep, sized from
     the plan alone, before the change is confirmed."""
-    if irreversible_reason(operation) is not None:
+    if irreversible_reason(plan.operation) is not None:
         return False
     try:
-        record = describe_change(None, operation, plan)
+        record = describe_change(None, plan)
         if record is None:
             return False
         entry = JournalEntry(
@@ -267,13 +266,12 @@ def foretold_too_large(operation: MutationOperation, plan: Any) -> bool:
 
 def _open_entry(
     client: Any,
-    operation: MutationOperation,
     plan: Any,
     warn: Callable[[str], None],
     name: str | None,
 ) -> JournalEntry | None:
     try:
-        record = describe_change(client, operation, plan)
+        record = describe_change(client, plan)
         if record is None:
             return None
         listed = named_instance()
@@ -293,7 +291,7 @@ def _open_entry(
         # The error can quote an address: only the fact is said.
         warn(NOT_RECORDED)
         return None
-    if too_large and irreversible_reason(operation) is None:
+    if too_large and irreversible_reason(plan.operation) is None:
         warn(TOO_LARGE)
     try:
         _prune(keep=entry.path)

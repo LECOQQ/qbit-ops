@@ -59,6 +59,7 @@ from qbit_core.qbit.fields import (
     pseudo_tracker_label,
 )
 from qbit_core.qbit.protocols import QbitBulkTorrentMutator
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import (
     has_seed_report,
     read_trackers_with_discovery,
@@ -833,6 +834,10 @@ class BulkTorrentActionPlan:
     # and these left the selection when the links were read again.
     links_counted: bool = False
     left_out_by_links: tuple[BulkTorrentChange, ...] = ()
+
+    @property
+    def operation(self) -> MutationOperation:
+        return MutationOperation(f"torrents_{self.action}")
 
 
 class _ListingRecorder:

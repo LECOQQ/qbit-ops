@@ -1207,7 +1207,6 @@ def _changed(client: LiveClient, *, every: bool = False) -> None:
     )
     record_and_apply(
         client,
-        MutationOperation.TORRENTS_CATEGORY_SET,
         plan,
         partial(apply_bulk_torrent_action, client, plan),
         warn=pytest.fail,
@@ -1474,7 +1473,6 @@ def _changed_by(action: TorrentBulkAction, **asked: Any) -> LiveClient:
     plan = plan_bulk_torrent_action(client, action, torrent_hash=_HASH, **asked)
     record_and_apply(
         client,
-        MutationOperation(f"torrents_{action}"),
         plan,
         partial(apply_bulk_torrent_action, client, plan),
         warn=pytest.fail,
@@ -1490,7 +1488,6 @@ def _removed_a_tracker() -> LiveClient:
     )
     record_and_apply(
         client,
-        MutationOperation.TRACKERS_REMOVE,
         plan,
         partial(apply_tracker_removal, client, plan),
         warn=pytest.fail,
@@ -1804,7 +1801,6 @@ def _removed_a_keyed_tracker() -> LiveClient:
     )
     record_and_apply(
         client,
-        MutationOperation.TRACKERS_REMOVE,
         plan,
         partial(apply_tracker_removal, client, plan),
         warn=pytest.fail,
@@ -1820,7 +1816,6 @@ def _added_a_tag(*tags: str) -> LiveClient:
     )
     record_and_apply(
         client,
-        MutationOperation.TORRENTS_TAG_ADD,
         plan,
         partial(apply_bulk_torrent_action, client, plan),
         warn=pytest.fail,
@@ -1849,7 +1844,6 @@ def test_a_change_that_recorded_no_value_does_not_offer_u(
         )
         record_and_apply(
             client,
-            MutationOperation.TORRENTS_CATEGORY_SET,
             plan,
             partial(apply_bulk_torrent_action, client, plan),
             warn=lambda _: None,
@@ -2160,7 +2154,6 @@ def _sent(client: _Removing, plan: Any) -> tuple[Fact, JournalEntry]:
     try:
         record_and_apply(
             client,
-            MutationOperation.TORRENTS_DELETE,
             plan,
             partial(apply_bulk_torrent_action, client, plan),
             warn=pytest.fail,
@@ -2215,7 +2208,6 @@ def test_what_a_removal_frees_is_not_said_when_it_is_a_minimum() -> None:
 
     record_and_apply(
         client,
-        MutationOperation.TORRENTS_DELETE,
         plan,
         lambda: plan,
         warn=pytest.fail,
@@ -2625,7 +2617,6 @@ def _import(
     plan = plan_torrent_import(client, source)
     record_and_apply(
         client,
-        MutationOperation.TORRENTS_IMPORT,
         plan,
         partial(apply_torrent_import, client, plan, paused=paused),
         warn=pytest.fail,

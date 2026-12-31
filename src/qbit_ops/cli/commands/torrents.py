@@ -39,7 +39,7 @@ from qbit_core.features.torrents import (
     search_torrents,
     select_torrents,
 )
-from qbit_core.shared.execution import MutationOperation, MutationStatus
+from qbit_core.shared.execution import MutationStatus
 from qbit_core.shared.search import SearchMode, SearchResults
 from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
@@ -370,7 +370,6 @@ def _fill_completion_cache_from_torrents(
 
 def _run_bulk_torrent_action(
     *,
-    operation: MutationOperation,
     action: TorrentBulkAction,
     request: SelectionRequest,
     dry_run: bool,
@@ -484,7 +483,6 @@ def _run_bulk_torrent_action(
 
     def _mutate() -> None:
         run_mutation(
-            operation=operation,
             dry_run=dry_run,
             assume_yes=assume_yes,
             matched=plan.matched,
@@ -1558,7 +1556,6 @@ def pause(
 ) -> None:
     """Pause torrents matching a hash, one or more filters, or all."""
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_PAUSE,
         action="pause",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -1679,7 +1676,6 @@ def resume(
 ) -> None:
     """Resume stopped or errored torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_RESUME,
         action="resume",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -1800,7 +1796,6 @@ def start(
 ) -> None:
     """Start stopped or errored torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_START,
         action="start",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -1921,7 +1916,6 @@ def reannounce(
 ) -> None:
     """Reannounce torrents matching a hash, one or more filters, or all."""
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_REANNOUNCE,
         action="reannounce",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2067,7 +2061,6 @@ def delete(
     `--with-data`.
     """
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_DELETE,
         action="delete",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2207,7 +2200,6 @@ def category_set(
     """
     validated_category = validate_category_name(category_name)
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_CATEGORY_SET,
         action="category_set",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2331,7 +2323,6 @@ def category_clear(
 ) -> None:
     """Clear the category of torrents matching a hash, filters, or all."""
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_CATEGORY_CLEAR,
         action="category_clear",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2461,7 +2452,6 @@ def tag_add(
     """
     validated_tags = validate_new_tag_names(tag_names)
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_TAG_ADD,
         action="tag_add",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2592,7 +2582,6 @@ def tag_remove(
     """
     validated_tags = validate_tag_names(tag_names)
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_TAG_REMOVE,
         action="tag_remove",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2721,7 +2710,6 @@ def throttle(
     """
     download_limit, upload_limit = validate_rate_limits(down, up)
     _run_bulk_torrent_action(
-        operation=MutationOperation.TORRENTS_THROTTLE,
         action="throttle",
         request=_build_selection_request(
             torrent_hash=torrent_hash,
@@ -2883,7 +2871,6 @@ def import_torrents(
             rendering.print_existing_notice(len(plan.existing_hashes))
 
     applied = run_mutation(
-        operation=MutationOperation.TORRENTS_IMPORT,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=len(plan.ready),

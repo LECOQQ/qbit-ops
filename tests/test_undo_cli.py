@@ -7,6 +7,7 @@ import shlex
 import threading
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -690,11 +691,15 @@ def test_a_change_applied_from_the_tui_is_journaled_too(
         assert controller.journal_failure == NOT_RECORDED
 
 
+_ONE_ADDED = SimpleNamespace(
+    operation=MutationOperation.TORRENTS_ADD, sources=("one",)
+)
+
+
 def pause_one(client: LiveClient) -> None:
     record_and_apply(
         client,
-        MutationOperation.TORRENTS_ADD,
-        type("Plan", (), {"sources": ("one",)})(),
+        _ONE_ADDED,
         lambda: None,
         warn=pytest.fail,
     )
@@ -753,8 +758,7 @@ def test_the_trim_keeps_the_entry_just_written(
     # A process killed during the change leaves what is on disk then.
     record_and_apply(
         live(),
-        MutationOperation.TORRENTS_ADD,
-        type("Plan", (), {"sources": ("one",)})(),
+        _ONE_ADDED,
         lambda: while_applying.extend(read_journal()),
         warn=pytest.fail,
     )

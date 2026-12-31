@@ -164,7 +164,8 @@ def change(
     **options: Any,
 ) -> ChangeRecord:
     plan = plan_bulk_torrent_action(client, action, select_all=True, **options)
-    record = describe_change(client, operation, plan)
+    assert plan.operation is operation
+    record = describe_change(client, plan)
     apply_bulk_torrent_action(client, plan)
     assert record is not None
     return record
@@ -449,7 +450,8 @@ def tracker_change(
     else:
         plan = plan_tracker_addition(inspection, SOURCE_TRACKER, TARGET_TRACKER)
         apply = apply_tracker_addition
-    record = describe_change(client, operation, plan)
+    assert plan.operation is operation
+    record = describe_change(client, plan)
     apply(client, plan)
     assert record is not None
     return record, plan
@@ -543,13 +545,13 @@ def test_a_keyed_tracker_is_not_recorded_and_it_is_said(
         else plan_tracker_replacement(inspection, KEYED_TRACKER, TARGET_TRACKER)
     )
 
-    record = describe_change(client, operation, plan)
+    record = describe_change(client, plan)
 
     assert record is not None
     assert "UNMISTAKABLE" not in repr(record)
     assert [t.changes for t in record.torrents] == [()]
-    assert len(foretold_notes(operation, plan)) == 1
-    assert record.kept == foretold_notes(operation, plan)
+    assert len(foretold_notes(plan)) == 1
+    assert record.kept == foretold_notes(plan)
 
 
 QUERY_KEYED = "https://target.example.com/announce?passkey=UNMISTAKABLE-KEY"
@@ -574,7 +576,7 @@ def test_a_replacement_with_an_unwritten_url_is_not_recorded_by_half(
     inspection = select_and_inspect(client, SelectionRequest())
     plan = plan_tracker_replacement(inspection, source, target)
 
-    record = describe_change(client, MutationOperation.TRACKERS_REPLACE, plan)
+    record = describe_change(client, plan)
     apply_tracker_replacement(client, plan)
     after = urls(client)
     assert record is not None
@@ -583,7 +585,7 @@ def test_a_replacement_with_an_unwritten_url_is_not_recorded_by_half(
     assert [t.changes for t in record.torrents] == [()]
     assert undone.changes == ()
     assert urls(client) == after
-    notes = foretold_notes(MutationOperation.TRACKERS_REPLACE, plan)
+    notes = foretold_notes(plan)
     assert record.kept == notes
     assert len(notes) == 1
     assert "UNMISTAKABLE" not in repr(record)
@@ -601,7 +603,7 @@ def test_a_batch_records_only_the_replacements_it_can_write_whole() -> None:
     inspection = select_and_inspect(client, SelectionRequest())
     plan = plan_tracker_replacement(inspection, SOURCE_TRACKER, QUERY_KEYED)
 
-    record = describe_change(client, MutationOperation.TRACKERS_REPLACE, plan)
+    record = describe_change(client, plan)
     apply_tracker_replacement(client, plan)
     assert record is not None
     undo(client, record)
@@ -612,9 +614,7 @@ def test_a_batch_records_only_the_replacements_it_can_write_whole() -> None:
     ]
     assert [e["url"] for e in client.trackers_by_hash["b"]] == [QUERY_KEYED]
     assert [bool(t.changes) for t in record.torrents] == [True, False]
-    assert record.kept == foretold_notes(
-        MutationOperation.TRACKERS_REPLACE, plan
-    )
+    assert record.kept == foretold_notes(plan)
     assert record.kept[0].startswith("1 torrent(s)")
 
 
@@ -643,9 +643,7 @@ def test_a_category_created_by_the_change_is_said_to_stay() -> None:
         category_needs_creation=True,
     )
 
-    record = describe_change(
-        client, MutationOperation.TORRENTS_CATEGORY_SET, plan
-    )
+    record = describe_change(client, plan)
 
     assert plan.category_needs_creation
     assert record is not None
@@ -669,7 +667,7 @@ def test_a_restore_is_undone_category_tags_and_trackers() -> None:
     }
     plan = plan_backup_restore(client, export)
 
-    record = describe_change(client, MutationOperation.BACKUP_RESTORE, plan)
+    record = describe_change(client, plan)
     apply_backup_restore(client, plan)
     assert record is not None
     assert snapshot(client) != before[0]
@@ -698,6 +696,7 @@ def test_every_operation_has_a_record_but_a_reannounce(
     )
     # Holds what the plan of any operation does.
     plan = SimpleNamespace(
+        operation=operation,
         changes=(one,),
         category_changes=(one,),
         tag_changes=(one,),
@@ -714,7 +713,7 @@ def test_every_operation_has_a_record_but_a_reannounce(
         upload_limit=1,
     )
 
-    record = describe_change(None, operation, plan)
+    record = describe_change(None, plan)
 
     if operation is MutationOperation.TORRENTS_REANNOUNCE:
         assert record is None
@@ -727,7 +726,7 @@ def test_a_delete_record_says_it_cannot_be_undone() -> None:
     client = LiveClient([torrent("a")])
     plan = plan_bulk_torrent_action(client, "delete", select_all=True)
 
-    record = describe_change(client, MutationOperation.TORRENTS_DELETE, plan)
+    record = describe_change(client, plan)
 
     assert record is not None
     assert record.kept == ("A deletion can't be undone.",)
