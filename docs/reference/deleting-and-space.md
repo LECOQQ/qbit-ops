@@ -52,9 +52,10 @@ What qbit-ops cannot be sure about, it keeps:
 Paths are compared ignoring case and the way they are written, and one inside
 another counts. The library is read again before deleting and can only keep
 more. Torrents that keep their files are removed first: if the delete then
-fails, the error says what was removed and what is unconfirmed (in `json`:
-`status` `incomplete`, `removed_hashes`, `unconfirmed_hashes`). List your
-torrents again before you retry.
+fails, the error says what was removed, and whether the rest was refused or is
+unconfirmed for want of an answer (in `json`: `status` `incomplete`,
+`removed_hashes`, `unconfirmed_hashes`; a torrent of `hashes` in neither was
+refused). List your torrents again before you retry.
 
 **Symlinks and two mount points of one folder are not detected.** Hardlinks are
 read only by [`--not-hardlinked`](#-with---not-hardlinked) and by

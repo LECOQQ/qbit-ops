@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 import pytest
+from qbittorrentapi import Forbidden403Error
 from typer.testing import CliRunner
 
 from qbit_core.features.torrents import plan_bulk_torrent_action
@@ -931,15 +932,26 @@ def test_delete_confirmation_says_which_data_is_kept(
 
 
 @pytest.mark.parametrize("output", ["table", "json"])
+@pytest.mark.parametrize(
+    ("failure", "said_left", "unconfirmed"),
+    [
+        (ConnectionError("cut"), "Not confirmed", [TORRENT_B_HASH]),
+        (Forbidden403Error("no"), "Not removed", []),
+    ],
+    ids=["no answer", "refused"],
+)
 def test_delete_failing_between_its_calls_says_what_is_left_to_check(
     runner: CliRunner,
     configure_qbit_backend,
     output: str,
+    failure: Exception,
+    said_left: str,
+    unconfirmed: list[str],
 ) -> None:
     class SecondCallFails(FakeQbitClient):
         def torrents_delete(self, *args: Any, **kwargs: Any) -> None:
             if self.deleted_hashes:
-                raise ConnectionError("Read timed out")
+                raise failure
             super().torrents_delete(*args, **kwargs)
 
     client = SecondCallFails(torrents=_cross_seed("B").torrents)
@@ -963,12 +975,13 @@ def test_delete_failing_between_its_calls_says_what_is_left_to_check(
     assert result.exit_code == ExitCode.ERROR
     said = _one_line(result.stderr)
     assert "Removed with their files kept (1): A." in said
-    assert "Not confirmed (1): Alone." in said
+    assert f"{said_left} (1): Alone." in said
     if output == "json":
         payload = json.loads(result.stdout)
         assert payload["status"] == "incomplete"
         assert payload["removed_hashes"] == [TORRENT_A_HASH]
-        assert payload["unconfirmed_hashes"] == [TORRENT_B_HASH]
+        assert payload["unconfirmed_hashes"] == unconfirmed
+        assert payload["hashes"] == [TORRENT_A_HASH, TORRENT_B_HASH]
         assert payload["modified"] == 1
         assert payload["freed_bytes"] is None
         assert payload["freed_bytes_is_minimum"] is False

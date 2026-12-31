@@ -41,7 +41,11 @@ from qbit_core.features.trackers import (
     tracker_message_sanitizer,
 )
 from qbit_core.features.unregistered import are_unregistered
-from qbit_core.qbit.client import failed_change_text, failure_text
+from qbit_core.qbit.client import (
+    failed_change_text,
+    failure_text,
+    went_unanswered,
+)
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
     get_field_as_float,
@@ -1379,11 +1383,14 @@ def _delete_with_data(
             # The failing call is the one that deletes files: nothing says
             # what was freed.
             freed = replace(report, freed_bytes=None, freed_is_minimum=False)
+            left = tuple(changes[value] for value in group)
+            unanswered = went_unanswered(error)
             raise PartialDeleteError(
                 failure_text(error),
                 replace(plan, files=freed),
                 removed=tuple(changes[value] for value in removed),
-                unconfirmed=tuple(changes[value] for value in group),
+                unconfirmed=left if unanswered else (),
+                refused=() if unanswered else left,
             ) from error
         removed.extend(group)
         if links is not None and delete_files:
@@ -1402,8 +1409,8 @@ def _named(changes: Sequence[BulkTorrentChange]) -> str:
 
 class PartialDeleteError(RuntimeError):
     """A delete with data failed once part of it ran: `removed` left with
-    their files kept, `unconfirmed` may or may not have left. `plan` is the
-    plan as applied."""
+    their files kept, `refused` are still there, `unconfirmed` may or may
+    not have left. `plan` is the plan as applied."""
 
     def __init__(
         self,
@@ -1412,16 +1419,23 @@ class PartialDeleteError(RuntimeError):
         *,
         removed: tuple[BulkTorrentChange, ...],
         unconfirmed: tuple[BulkTorrentChange, ...],
+        refused: tuple[BulkTorrentChange, ...],
     ) -> None:
+        rest, said = (
+            (refused, "Not removed")
+            if refused
+            else (unconfirmed, "Not confirmed")
+        )
         super().__init__(
             f"Failed to delete selected torrents: {cause.rstrip('.')}. "
             f"Removed with their files kept ({len(removed)}): "
-            f"{_named(removed)}. Not confirmed ({len(unconfirmed)}): "
-            f"{_named(unconfirmed)}. List the library again before retrying."
+            f"{_named(removed)}. {said} ({len(rest)}): {_named(rest)}. "
+            "List the library again before retrying."
         )
         self.plan = plan
         self.removed = removed
         self.unconfirmed = unconfirmed
+        self.refused = refused
 
 
 class LinksChangedError(RuntimeError):

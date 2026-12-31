@@ -4,7 +4,7 @@ description: "Supprimez des torrents avec ou sans leurs fichiers, gardez les fic
 lang: fr
 translation: reference/deleting-and-space/
 ---
-<!-- translates: docs/reference/deleting-and-space.md 66771a41ffb4 -->
+<!-- translates: docs/reference/deleting-and-space.md 447aca750e5d -->
 
 # Suppression et espace
 
@@ -58,9 +58,11 @@ Les chemins sont comparés sans tenir compte de la casse ni de la façon dont il
 sont écrits, et deux chemins dont l'un contient l'autre comptent aussi. La
 bibliothèque est relue avant la suppression, et cette relecture ne peut que
 garder davantage. Les torrents qui gardent leurs fichiers sont retirés en
-premier : si la suppression échoue ensuite, l'erreur dit ce qui a été retiré et
-ce qui n'est pas confirmé (en `json` : `status` `incomplete`, `removed_hashes`,
-`unconfirmed_hashes`). Listez de nouveau vos torrents avant de réessayer.
+premier : si la suppression échoue ensuite, l'erreur dit ce qui a été retiré, et
+si le reste a été refusé ou n'est pas confirmé faute de réponse (en `json` :
+`status` `incomplete`, `removed_hashes`, `unconfirmed_hashes` ; un torrent de
+`hashes` qui n'est dans aucune des deux a été refusé). Listez de nouveau vos
+torrents avant de réessayer.
 
 **Les liens symboliques et deux points de montage d'un même dossier ne sont pas
 détectés.** Les liens durs ne sont lus que par
