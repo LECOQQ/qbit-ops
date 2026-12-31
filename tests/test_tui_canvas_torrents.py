@@ -1676,7 +1676,7 @@ def test_the_detail_says_what_a_tracker_answers(size: tuple[int, int]) -> None:
             "“Account disabled…”",
         ),
         ("<br>" * 9, "“<br><br><br><br>"),
-        ("Unregisteredtorrentof" * 3, "“UnregisteredtorrentofUnreg"),
+        ("Unregistered_torrent_of_" * 3, "“Unregistered_torrent_of_Un"),
     ],
     ids=[
         "timed out",
