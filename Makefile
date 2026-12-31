@@ -338,7 +338,7 @@ image-multiarch: lock ## qa: Build the image for amd64 and arm64 without pushing
 # vulnerabilities of the built image. Both: the local binary when installed,
 # else the official image, pinned like the other tool images.
 # renovate: datasource=docker depName=hadolint/hadolint
-HADOLINT_VERSION := v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
+HADOLINT_VERSION := v2.18.0@sha256:e4093683fae651e75680fc691340cc9c1b800f207c9f7a87e60d25658bd8ae57
 HADOLINT_IMAGE := hadolint/hadolint:$(HADOLINT_VERSION)
 # renovate: datasource=docker depName=aquasec/trivy
 TRIVY_VERSION := 0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
