@@ -11,9 +11,10 @@ translation: fr/filtres/
 - `--exclude-` has the last word: an excluded torrent stays out.
 
 The first rule is for the filters that take a name, a path, a state or a
-verdict. `--tag-all` asks for every tag you repeat. `--name-regex`, the `-min`
-and `-max` filters and the durations take one value, and `--private` and
-`--public` are one switch: given twice, the last one wins.
+verdict. `--tag-all` asks for every tag you repeat. A comma separates tags too:
+`--tag iso,keep`. `--name-regex`, the `-min` and `-max` filters and the durations
+take one value, and `--private` and `--public` are one switch: given twice, the
+last one wins.
 
 ## 🪜 One filter at a time
 

@@ -101,6 +101,29 @@ def test_an_applied_change_is_written_for_its_owner_alone(
     assert [path.name for path in journal.iterdir()] == [entry.path.name]
 
 
+def test_tags_given_with_commas_are_removed_and_undone(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+) -> None:
+    client = live(torrent("a", tags="old"))
+    configure_qbit_backend(client=client)
+
+    def tags_after(*command: str) -> str:
+        result = runner.invoke(app, [*command, "--no-dry-run"])
+        assert result.exit_code == 0, result.output
+        return client.torrents[0]["tags"]
+
+    add = ("torrents", "tag", "add", " keep , linux,", "--all")
+    remove = ("torrents", "tag", "remove", "keep,linux", "--all")
+    assert tags_after(*add) == "keep, linux, old"
+    assert tags_after("undo", "--yes") == "old"
+    assert tags_after(*add) == "keep, linux, old"
+    assert "NO_CHANGES" in runner.invoke(app, add).output
+    assert tags_after(*remove) == "old"
+    assert tags_after("undo", "--yes") == "keep, linux, old"
+
+
 def test_a_preview_writes_nothing(
     runner: CliRunner,
     configure_qbit_backend: ConfigureQbitBackend,

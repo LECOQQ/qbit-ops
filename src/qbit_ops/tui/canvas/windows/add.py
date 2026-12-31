@@ -20,7 +20,7 @@ from qbit_core.features.torrent_import import (
 from qbit_core.features.trackers import sanitize_tracker_text
 from qbit_core.qbit.client import failure_text
 from qbit_core.shared.parsers import format_bytes
-from qbit_core.shared.selection import normalize_tokens
+from qbit_core.shared.selection import normalize_tags
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.frame import (
     Frame,
@@ -326,7 +326,7 @@ class AddWindow(SheetWindow):
         return ""
 
     def _tag_names(self) -> tuple[str, ...]:
-        return normalize_tokens(self._tags.value.split(","))
+        return normalize_tags((self._tags.value,))
 
     def _ask_lists(self) -> bool:
         controller = self._controller

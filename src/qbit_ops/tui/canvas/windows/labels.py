@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from qbit_core.qbit.client import failure_motif
-from qbit_core.shared.selection import normalize_tokens
+from qbit_core.shared.selection import normalize_tags
 from qbit_ops.tui.canvas import together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
@@ -404,7 +404,7 @@ class TagsWindow(_ListSheet):
         return [_Tag(tag, carried.get(tag, 0), len(torrents)) for tag in tags]
 
     def _typed(self) -> tuple[str, ...]:
-        return normalize_tokens(self._new.value.split(","))
+        return normalize_tags((self._new.value,))
 
     def _unlisted_tags(self) -> list[str]:
         """The tags typed which qBittorrent does not have yet."""

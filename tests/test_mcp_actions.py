@@ -555,7 +555,7 @@ _UNBOUNDED_OR_FOREIGN: dict[str, dict[str, Any]] = {
     "no tags": {"action": "tag_add", "category": "movies"},
     "an empty list": {"action": "tag_remove", "name_contains": "a", "tags": []},
     "blank tags": {"action": "tag_remove", "name_contains": "a", "tags": [" "]},
-    "a comma": {"action": "tag_add", "category": "movies", "tags": ["a,b"]},
+    "a comma alone": {"action": "tag_add", "category": "movies", "tags": [","]},
     "a line break": {
         "action": "tag_add",
         "category": "movies",
@@ -895,6 +895,24 @@ def test_a_tag_is_shown_in_full(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert _run(use, user=user) == [tag]
     assert f'Tags: "{tag}"' in user.asked[0].split("\n")
+
+
+def test_a_comma_separates_the_tags_of_a_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _serve(monkeypatch)
+    user = _User()
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(
+            client, action="tag_add", category="movies", tags=["keep, linux"]
+        )
+        await _apply(client, previewed["plan_id"])
+        return previewed["tags"]
+
+    assert _run(use, user=user) == ["keep", "linux"]
+    assert 'Tags: "keep", "linux"' in user.asked[0].split("\n")
+    assert [tags for _, tags in fake.added_tags] == [["keep", "linux"]]
 
 
 def test_the_question_says_the_tags_and_the_limits(

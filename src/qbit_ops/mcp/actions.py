@@ -26,7 +26,7 @@ from qbit_core.features.trackers import (
 from qbit_core.qbit.client import send_once
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, parse_rate
-from qbit_core.shared.selection import TorrentFilter, normalize_tokens
+from qbit_core.shared.selection import TorrentFilter, normalize_tags
 from qbit_ops.changes_store import record_and_apply
 from qbit_ops.command_lines import instance_words
 from qbit_ops.config import named_instance
@@ -190,21 +190,19 @@ def check_request(
 
     names: tuple[str, ...] = ()
     if action in _TAG_ACTIONS:
-        names = normalize_tokens(tags or ())
+        names = normalize_tags(tags or ())
         # qBittorrent reads an empty list of tags to remove as all of them.
         if not names:
             raise ValueError(f"{action} takes at least one tag name.")
         # A tag is written as given, so the question shows it as given.
         if len(names) > MAX_TAGS or any(
-            len(name) > MAX_TAG_LENGTH
-            or "," in name
-            or shown(name, MAX_TAG_LENGTH) != name
+            len(name) > MAX_TAG_LENGTH or shown(name, MAX_TAG_LENGTH) != name
             for name in names
         ):
             raise ValueError(
                 f"Give at most {MAX_TAGS} tags of {MAX_TAG_LENGTH} characters "
-                "each, without commas, that the confirmation can show as "
-                "written: no hidden character, address or key."
+                "each, that the confirmation can show as written: no hidden "
+                "character, address or key."
             )
     elif tags is not None:
         raise ValueError(f"{action} takes no tags.")

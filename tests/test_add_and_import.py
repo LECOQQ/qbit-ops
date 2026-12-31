@@ -159,6 +159,22 @@ def test_values_qbittorrent_takes_are_sent_alike(
     )
 
 
+@both_commands
+def test_a_comma_separates_the_tags_sent(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path, command: str
+) -> None:
+    client = FakeQbitClient()
+    configure_qbit_backend(client=client)
+    tags = ("--tag", "keep, linux", "--tag", "linux,iso")
+
+    result = _run(runner, tmp_path, command, *tags, *APPLY)
+
+    assert result.exit_code == 0, result.output
+    assert [sent["tags"] for sent in _adds(client)] == [
+        ["keep", "linux", "iso"]
+    ]
+
+
 def _listed(version: str, form: str) -> dict[str, str]:
     """How qBittorrent lists the torrent: `hash` is its v2 hash cut to
     forty characters, or its v1 hash when it knows no other."""

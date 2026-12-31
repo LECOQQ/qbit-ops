@@ -26,6 +26,8 @@ already has the value.
 | `torrents tag add NAME...` | Adds tags, creating a new one if needed: a typo makes a new tag |
 | `torrents tag remove NAME...` | Removes tags |
 
+A comma separates tags, as in qBittorrent: `keep,linux` is two of them.
+
 ## 📁 A category change can move files
 
 With Automatic Torrent Management, a torrent follows its category's folder.

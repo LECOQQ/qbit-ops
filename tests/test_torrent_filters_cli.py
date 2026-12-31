@@ -63,6 +63,48 @@ def test_a_blank_text_filter_is_a_usage_error_before_any_call(
     assert client.calls == []
 
 
+@pytest.mark.parametrize("option", ["--tag", "--tag-all", "--exclude-tag"])
+def test_a_tag_filter_of_commas_alone_is_an_empty_text(
+    runner: CliRunner, configure_qbit_backend, option: str
+) -> None:
+    client = _client_with_categories_and_states()
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(app, ["torrents", "pause", option, " , "])
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert f"{option} was given an empty text" in result.stderr
+    assert client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("option", "kept"),
+    [
+        ("--tag", [TORRENT_A, TORRENT_B]),
+        ("--tag-all", [TORRENT_A]),
+        ("--exclude-tag", [TORRENT_C]),
+    ],
+)
+def test_a_comma_separates_the_tags_of_a_filter(
+    runner: CliRunner, configure_qbit_backend, option: str, kept: list[str]
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            make_torrent(hash=TORRENT_A, tags="keep, linux"),
+            make_torrent(hash=TORRENT_B, tags="linux"),
+            make_torrent(hash=TORRENT_C, tags="old"),
+        ]
+    )
+    configure_qbit_backend(client=client)
+    filtered = ["torrents", "list", option, "keep, linux", "--format", "json"]
+
+    result = runner.invoke(app, filtered)
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    listed = json.loads(result.stdout)["torrents"]
+    assert sorted(each["hash"] for each in listed) == kept
+
+
 def _client_with_categories_and_states() -> FakeQbitClient:
     return FakeQbitClient(
         torrents=[

@@ -4,7 +4,7 @@ description: "Changez d'un coup la catégorie, les tags ou les limites de vitess
 lang: fr
 translation: reference/categories-tags-limits/
 ---
-<!-- translates: docs/reference/categories-tags-limits.md 664dcf331e6d -->
+<!-- translates: docs/reference/categories-tags-limits.md 4e76c245554c -->
 
 # Catégories, tags et limites
 
@@ -28,6 +28,8 @@ déjà la valeur.
 | `torrents category clear` | Retire la catégorie |
 | `torrents tag add NAME...` | Ajoute des tags, et en crée un au besoin : une faute de frappe fait un nouveau tag |
 | `torrents tag remove NAME...` | Retire des tags |
+
+La virgule sépare les tags, comme dans qBittorrent : `keep,linux` en fait deux.
 
 ## 📁 Un changement de catégorie peut déplacer des fichiers
 

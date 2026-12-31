@@ -33,7 +33,7 @@ from qbit_core.shared.parsers import parse_rate
 from qbit_core.shared.selection import (
     HashListError,
     ListedHash,
-    normalize_tokens,
+    normalize_tags,
     parse_hash_list,
 )
 from qbit_core.shared.sorting import SortDirection
@@ -323,10 +323,10 @@ def validate_category_name(value: str) -> str:
 
 
 def validate_tag_names(values: list[str]) -> tuple[str, ...]:
-    """Apply the shared token normalization to one or more `tag add`/
+    """Apply the shared tag normalization to one or more `tag add`/
     `tag remove` names, rejecting an empty result before any API call.
     """
-    normalized = normalize_tokens(values)
+    normalized = normalize_tags(values)
     if not normalized:
         fail(NO_TAG_NAME_MESSAGE, ErrorCategory.INVALID_INPUT)
     return normalized
@@ -340,8 +340,7 @@ def _refuse_links(
     values = {
         "--save-path": [save_path or ""],
         "--category": [category or ""],
-        # A comma separates tags for qBittorrent.
-        "--tag": [part for tag in tags for part in tag.split(",")],
+        "--tag": normalize_tags(tags),
     }
     for option, given in values.items():
         for value in given:
