@@ -17,7 +17,10 @@ BODY_MARKER = "UNMISTAKABLE-BODY-OF-A-PROXY-PAGE"
 
 class FakeWebApi:
     """A path in `broken`, or every path once `down`, answers 200 with a page,
-    as a proxy or a captive portal does."""
+    as a proxy or a captive portal does.
+
+    `failing` gives what the next requests to a path get, one after the
+    other: an HTTP status, or 0 for a connection closed with no answer."""
 
     # A function is given the parameters of the request, whichever way sent.
     ANSWERS: dict[str, object] = {
@@ -39,6 +42,7 @@ class FakeWebApi:
     def __init__(self) -> None:
         self.answers = dict(self.ANSWERS)
         self.broken: set[str] = set()
+        self.failing: dict[str, list[int]] = {}
         self.down = False
         self.asked: list[str] = []
         web = self
@@ -56,8 +60,14 @@ class FakeWebApi:
                 if web.down or path in web.broken:
                     text = f"<html>{BODY_MARKER}</html>"
                 web.asked.append(path)
-                data = text.encode()
-                self.send_response(200)
+                status = (
+                    web.failing[path].pop(0) if web.failing.get(path) else 200
+                )
+                if not status:
+                    self.close_connection = True
+                    return
+                data = text.encode() if status == 200 else b""
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if self.command != "HEAD":

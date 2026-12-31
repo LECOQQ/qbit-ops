@@ -3808,7 +3808,7 @@ def print_existing_notice(count: int) -> None:
 MAX_DISPLAYED_IMPORT_FAILURES = 10
 
 
-# A POST is sent again after a cut connection or a 5xx answer.
+# A request that got no answer may have been carried out.
 _UNCONFIRMED_ADD = (
     "A failed or refused torrent may still have reached qBittorrent: "
     "check `torrents list`."

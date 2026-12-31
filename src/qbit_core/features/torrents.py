@@ -41,7 +41,7 @@ from qbit_core.features.trackers import (
     tracker_message_sanitizer,
 )
 from qbit_core.features.unregistered import are_unregistered
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import failed_change_text, failure_text
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
     get_field_as_float,
@@ -1365,11 +1365,7 @@ def _delete_with_data(
             )
         except Exception as error:
             if not removed:
-                # A request that timed out may still have been carried out.
-                raise RuntimeError(
-                    f"{failure_text(error).rstrip('.')}. Removal not "
-                    "confirmed: list the library again before retrying."
-                ) from error
+                raise
             changes = {change.hash: change for change in plan.changes}
             # The failing call is the one that deletes files: nothing says
             # what was freed.
@@ -1628,7 +1624,7 @@ _ACTION_WORDS: dict[str, str] = {
 def _failed_action(action: TorrentBulkAction, error: Exception) -> str:
     """The message of a bulk action the client refused."""
     words = _ACTION_WORDS.get(action, action)
-    return f"Failed to {words} selected torrents: {failure_text(error)}"
+    return f"Failed to {words} selected torrents: {failed_change_text(error)}"
 
 
 def _call_bulk_torrent_action(

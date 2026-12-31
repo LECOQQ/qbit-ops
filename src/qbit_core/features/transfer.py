@@ -18,6 +18,7 @@ from qbit_core.qbit.client import (
     failure_text,
     is_qbit_error,
     is_unreadable_answer,
+    send_once,
 )
 from qbit_core.qbit.fields import (
     get_field,
@@ -177,7 +178,8 @@ def set_alternative_mode(
         return False
     if still_wanted is not None and not still_wanted():
         return False
-    client.transfer_set_speed_limits_mode(intended_state=enabled)
+    with send_once(client, reads=False):
+        client.transfer_set_speed_limits_mode(intended_state=enabled)
     return True
 
 
@@ -190,7 +192,8 @@ def set_alternative_limits(
     multiple of 1024, and a non-zero value below 1024 becomes 1024.
     """
     _validate_limits(limits)
-    client.app_set_preferences(_preferences_for(_ALTERNATIVE_KEYS, limits))
+    with send_once(client, reads=False):
+        client.app_set_preferences(_preferences_for(_ALTERNATIVE_KEYS, limits))
 
 
 def set_global_limits(
@@ -198,7 +201,8 @@ def set_global_limits(
 ) -> None:
     """Set the normal limits, same rounding as `set_alternative_limits`."""
     _validate_limits(limits)
-    client.app_set_preferences(_preferences_for(_GLOBAL_KEYS, limits))
+    with send_once(client, reads=False):
+        client.app_set_preferences(_preferences_for(_GLOBAL_KEYS, limits))
 
 
 def restore_transfer_settings(
@@ -276,7 +280,8 @@ def _restore_mode(
     try:
         if _parse_mode(client.transfer_speed_limits_mode()) != new:
             return RestoreOutcome.CHANGED_SINCE
-        client.transfer_set_speed_limits_mode(intended_state=old)
+        with send_once(client, reads=False):
+            client.transfer_set_speed_limits_mode(intended_state=old)
     except Exception as error:
         errors.append(_request_failure(error))
         return RestoreOutcome.FAILED
@@ -315,7 +320,8 @@ def _restore_limits(
     if not due:
         return outcomes
     try:
-        client.app_set_preferences(values)
+        with send_once(client, reads=False):
+            client.app_set_preferences(values)
     except Exception as error:
         errors.append(_request_failure(error))
         outcomes.update(dict.fromkeys(due, RestoreOutcome.FAILED))

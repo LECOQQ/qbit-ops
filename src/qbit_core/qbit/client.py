@@ -25,6 +25,7 @@ from requests import RequestException, Session
 from requests.auth import AuthBase, HTTPBasicAuth
 from requests.exceptions import (
     ChunkedEncodingError,
+    ConnectTimeout,
     ContentDecodingError,
     HTTPError,
     ReadTimeout,
@@ -41,6 +42,7 @@ from requests.utils import (
     prepend_scheme_if_needed,
     select_proxy,
 )
+from urllib3.exceptions import NewConnectionError
 from urllib3.util import parse_url
 
 from qbit_core.config import (
@@ -139,26 +141,54 @@ UNENCODABLE_VALUE_MESSAGE = (
 # malformed address is a `ValueError`. Anything else is a defect.
 _LOGIN_ERRORS = (OSError, ValueError, qbittorrentapi.APIError)
 
+# The requests that change nothing, which may be sent again. Any other counts
+# as a change, one qbit-ops does not know included.
+_CHANGE_NOTHING = frozenset(
+    {
+        "app/defaultSavePath",
+        "app/getFreeSpaceAtPath",
+        "app/preferences",
+        "app/version",
+        "app/webapiVersion",
+        "auth/login",
+        "rss/rules",
+        "sync/maindata",
+        "sync/torrentPeers",
+        "torrents/categories",
+        "torrents/files",
+        "torrents/info",
+        "torrents/tags",
+        "torrents/trackers",
+        "transfer/info",
+        "transfer/speedLimitsMode",
+    }
+)
+# Whether the reads of the current thread are sent once too, `None` outside
+# `send_once`.
 _sending_once = threading.local()
 
 
 @contextmanager
-def send_once(client: Any) -> Iterator[None]:
-    """Within the block, this thread's requests to `client` are sent once.
+def send_once(client: Any, *, reads: bool = True) -> Iterator[None]:
+    """Within the block, this thread's requests to `client` are sent once,
+    or, without `reads`, those that change something.
 
     The library sends a request again after a cut connection or an HTTP
     5xx, which a mutation must not. A refused session is still renewed:
     that request did nothing.
+
+    The error says the same as outside the block: `APIConnectionError` for no
+    answer, an `HTTPError` with its status for a 5xx.
     """
     request = getattr(client, "_request", None)
     if request is not None and not getattr(request, "_sends_once", False):
         client._request = _never_resent(request)
-    outer = getattr(_sending_once, "active", False)
-    _sending_once.active = True
+    outer = getattr(_sending_once, "reads", None)
+    _sending_once.reads = reads
     try:
         yield
     finally:
-        _sending_once.active = outer
+        _sending_once.reads = outer
 
 
 def _never_resent(request: Callable[..., Any]) -> Callable[..., Any]:
@@ -166,15 +196,24 @@ def _never_resent(request: Callable[..., Any]) -> Callable[..., Any]:
         try:
             return request(*args, **kwargs)
         except Exception as error:
-            # Any other `APIError` is already one the library does not resend.
-            answered = isinstance(error, qbittorrentapi.APIError)
-            resent = not answered or isinstance(
-                error, qbittorrentapi.HTTP5XXError
-            )
-            if resent and getattr(_sending_once, "active", False):
-                raise qbittorrentapi.APIError(
-                    "The request failed, and is not sent again."
-                ) from error
+            asked = (kwargs["api_namespace"], kwargs["api_method"])
+            read = "/".join(asked) in _CHANGE_NOTHING
+            if read:
+                vars(error)["changed_nothing"] = True
+            reads = getattr(_sending_once, "reads", None)
+            if reads is None or (read and not reads):
+                raise
+            # The library sends again after an `HTTP5XXError`, and after what
+            # is none of its own errors.
+            said = "The request failed, and is not sent again."
+            if isinstance(error, qbittorrentapi.HTTP5XXError):
+                answered = qbittorrentapi.HTTPError(
+                    said, request=error.request, response=error.response
+                )
+                answered.http_status_code = error.http_status_code
+                raise answered from error
+            if not isinstance(error, qbittorrentapi.APIError):
+                raise qbittorrentapi.APIConnectionError(said) from error
             raise
 
     send._sends_once = True  # type: ignore[attr-defined]
@@ -865,15 +904,6 @@ def failure_text(error: BaseException) -> str:
     the host it tried. The exception is left as raised, its cause chained.
     Any other error keeps its text.
     """
-    # Under `send_once`, a 5xx or a cut connection comes wrapped.
-    if type(error) is qbittorrentapi.APIError:
-        cause = error.__cause__
-        if isinstance(cause, qbittorrentapi.HTTPError):
-            return _answered_text(cause)
-        if isinstance(cause, RequestException):
-            return _unreachable_text(
-                cause, cause, f"the address in {HOST_VARIABLE}"
-            )
     if isinstance(error, qbittorrentapi.HTTPError):
         return _answered_text(error)
     # Its text quotes the whole answer, such as a proxy's page.
@@ -1311,12 +1341,31 @@ def is_unreadable_answer(error: BaseException) -> bool:
     )
 
 
+def _changed_nothing(error: BaseException) -> bool:
+    """Whether what failed is no change, or one that was never made: a read,
+    a login, a value that cannot be sent, a redirect, no connection."""
+    if isinstance(error, _RedirectRefused):
+        return True
+    # The library raises its own error from the one a request failed with.
+    raised = error.__cause__ or error.__context__
+    if any(getattr(e, "changed_nothing", False) for e in (error, raised)):
+        return True
+    if isinstance(raised, UnicodeEncodeError | ConnectTimeout):
+        return True
+    gave_up = next(iter(getattr(raised, "args", ())), None)
+    return isinstance(getattr(gave_up, "reason", None), NewConnectionError)
+
+
 def went_unanswered(error: BaseException) -> bool:
-    """Return whether a failed call may still be carried out."""
+    """Return whether a failed change may still be carried out."""
     seen: set[int] = set()
     link: BaseException | None = error
     while link is not None and id(link) not in seen:
         seen.add(id(link))
+        if getattr(link, "may_be_made", False):
+            return True
+        if _changed_nothing(link):
+            return False
         if isinstance(link, HTTPError):
             # A proxy gave up waiting; any other status is an answer.
             status = getattr(link.response, "status_code", None)
@@ -1332,6 +1381,25 @@ def went_unanswered(error: BaseException) -> bool:
             return True
         link = link.__cause__ or link.__context__
     return False
+
+
+def failed_change_text(error: Exception) -> str:
+    """`failure_text` of a change, which says so when it may be made."""
+    said = failure_text(error)
+    if not went_unanswered(error):
+        return said
+    return (
+        f"{said.rstrip('.')}. The change may still have been made: check "
+        "before a retry."
+    )
+
+
+def failed_change(text: str, *, unanswered: bool) -> RuntimeError:
+    """What to raise of a change whose own error, which can quote a key, is
+    left out. `unanswered` is what `went_unanswered` says of that error."""
+    error = RuntimeError(text)
+    vars(error)["may_be_made"] = unanswered
+    return error
 
 
 @dataclass(frozen=True)

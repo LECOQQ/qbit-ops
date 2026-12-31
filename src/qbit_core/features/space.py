@@ -217,10 +217,12 @@ def _ask[Answer](
             return read(), True
     except Exception as error:
         # Sent once, a 5xx or a cut connection comes wrapped in an
-        # `APIError`: its cause is judged. A path that cannot be encoded was
-        # never sent, so it costs its own figure alone.
+        # `APIError`: its cause is judged.
         cause = error.__cause__
-        if not isinstance(cause, Exception) or isinstance(cause, UnicodeError):
+        if isinstance(cause, UnicodeError):
+            # Never sent: this path costs its own figure alone.
+            return None, True
+        if not isinstance(cause, Exception):
             cause = error
         failure = classify_recoverable_qbit_failure(cause)
         if failure is None or failure.code != "qbittorrent_unavailable":

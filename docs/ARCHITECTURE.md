@@ -130,6 +130,12 @@ Around this, `shared/execution.py` decides whether a plan previews,
 prompts, applies, or is refused (dry-run by default), and the TUI adds
 a refresh after APPLY.
 
+Each change goes out once: `send_once` turns off the client library's
+retry, but still lets it renew a refused session. `record_and_apply` sets
+it for every plan; adding a torrent and writing the speed settings set it
+themselves. All pass `reads=False`: what a change reads is still retried,
+once listed in `_CHANGE_NOTHING`.
+
 APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
 in the CLI, the controller's `apply_*` methods in the TUI and
 `mcp/actions.py` in the MCP server. It reads the values the plan alters
@@ -167,8 +173,7 @@ started with `--allow-changes`; the other tools change nothing. The preview
 keeps the frozen plan in the server process and `apply_action` takes its
 identifier alone: the plan leaves at its first use, the user is asked
 through MCP elicitation, and nothing is sent again after an unknown
-outcome: `send_once` turns off the client library's retry, but still lets
-it renew a refused session.
+outcome.
 
 ### 🌍 The TUI
 

@@ -18,7 +18,11 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
     shown_name,
 )
-from qbit_core.qbit.client import failure_text
+from qbit_core.qbit.client import (
+    failed_change,
+    failed_change_text,
+    went_unanswered,
+)
 from qbit_core.qbit.fields import get_active_tracker_urls, get_field
 from qbit_core.qbit.protocols import (
     QbitForceStartMutator,
@@ -842,20 +846,22 @@ def apply_undo(client: QbitUndoClient, plan: UndoPlan) -> None:
             if change.kind != "tracker":
                 group = (change.kind, change.key, change.after)
                 groups.setdefault(group, []).append(torrent.hash)
-    failure: str | None = None
+    failure: RuntimeError | None = None
     try:
         for (kind, key, value), hashes in groups.items():
             _restore_value(client, kind, key, value, hashes)
         for torrent in plan.changes:
             _restore_trackers(client, torrent)
     except Exception as error:
-        failure = sanitize_tracker_text(failure_text(error)).rstrip(".")
+        said = sanitize_tracker_text(failed_change_text(error)).rstrip(".")
+        failure = failed_change(
+            f"Failed to undo: {said}. Run the same undo again to restore "
+            "the rest.",
+            unanswered=went_unanswered(error),
+        )
     # Raised out of the handler: the library's own error can quote a URL.
     if failure is not None:
-        raise RuntimeError(
-            f"Failed to undo: {failure}. Run the same undo again to "
-            "restore the rest."
-        )
+        raise failure
 
 
 def _restore_value(

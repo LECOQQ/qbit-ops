@@ -1,0 +1,574 @@
+"""A change goes out once, whatever comes back from the server."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from requests.exceptions import ConnectTimeout, ReadTimeout
+from typer.testing import CliRunner
+
+from qbit_core.config import QbitConfig
+from qbit_core.features import torrent_import, transfer
+from qbit_core.features.torrents import (
+    BulkTorrentActionPlan,
+    apply_bulk_torrent_action,
+    plan_bulk_torrent_action,
+)
+from qbit_core.features.transfer import (
+    SpeedLimits,
+    TransferChanges,
+    TransferSettings,
+)
+from qbit_core.qbit.client import (
+    create_qbit_client,
+    is_error_answer,
+    send_once,
+    went_unanswered,
+)
+from qbit_core.shared.execution import MutationOperation
+from qbit_ops.changes_store import read_journal, record_and_apply
+from qbit_ops.cli.app import app
+from tests.conftest import ConfigureQbitBackend
+from tests.fake_web_api import FakeWebApi, fake_web_api
+from tests.integration._bencode import bencode
+from tests.support import make_torrent
+
+_FIRST, _SECOND = "a" * 40, "b" * 40
+_OLD = "https://old.example/announce"
+_NEW = "https://new.example/announce"
+_OLD_KEY, _NEW_KEY = "0a1b2c3d" * 2, "7b6a5f4e" * 2
+_KEYED = f"https://keyed.example/{_OLD_KEY}/announce"
+_ONE = ["--hash", _FIRST]
+_APPLY = ["--no-dry-run", "--yes"]
+_MAY_BE_MADE = "may still have been made"
+
+# What is typed -> the request that makes the change.
+_WRITES: dict[str, tuple[list[str], str]] = {
+    "pause": (["torrents", "pause", *_ONE], "torrents/stop"),
+    "start": (["torrents", "start", "--hash", _SECOND], "torrents/start"),
+    "reannounce": (["torrents", "reannounce", *_ONE], "torrents/reannounce"),
+    "delete": (["torrents", "delete", *_ONE], "torrents/delete"),
+    "delete with data": (
+        ["torrents", "delete", *_ONE, "--with-data"],
+        "torrents/delete",
+    ),
+    "category": (
+        ["torrents", "category", "set", "films", *_ONE],
+        "torrents/setCategory",
+    ),
+    "category created": (
+        ["torrents", "category", "set", "new", "--create", *_ONE],
+        "torrents/createCategory",
+    ),
+    "tag": (["torrents", "tag", "add", "iso", *_ONE], "torrents/addTags"),
+    "tag removed": (
+        ["torrents", "tag", "remove", "seen", *_ONE],
+        "torrents/removeTags",
+    ),
+    "limit": (
+        ["torrents", "throttle", "--up", "1MB", *_ONE],
+        "torrents/setUploadLimit",
+    ),
+    "tracker added": (
+        ["trackers", "add-if-present", "--source", _OLD, "--target", _NEW],
+        "torrents/addTrackers",
+    ),
+    "tracker replaced": (
+        ["trackers", "replace", "--source", _OLD, "--target", _NEW],
+        "torrents/editTracker",
+    ),
+    "tracker removed": (
+        ["trackers", "remove", "--tracker", _OLD],
+        "torrents/removeTrackers",
+    ),
+    "passkey": (
+        ["trackers", "replace-passkey", "--passkey-stdin"],
+        "torrents/editTracker",
+    ),
+    "magnet": (
+        ["torrents", "add", f"magnet:?xt=urn:btih:{'c' * 40}"],
+        "torrents/add",
+    ),
+}
+
+
+@pytest.fixture
+def web(
+    configure_qbit_backend: ConfigureQbitBackend,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> Iterator[FakeWebApi]:
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    with fake_web_api() as served:
+        served.answers |= {
+            "app/preferences": {"save_path": "/data"},
+            "rss/rules": {},
+            "torrents/categories": {"films": {"name": "films"}},
+            "torrents/files": [{"index": 0, "name": "One", "size": 1_000_000}],
+            "torrents/info": [
+                make_torrent(
+                    hash=torrent_hash,
+                    name=name,
+                    state=state,
+                    tags="seen",
+                    save_path="/data",
+                    content_path=f"/data/{name}",
+                )
+                for torrent_hash, name, state in (
+                    (_FIRST, "One", "uploading"),
+                    (_SECOND, "Two", "stoppedUP"),
+                )
+            ],
+            "torrents/trackers": [
+                {"url": url, "status": 2, "tier": 0, "msg": ""}
+                for url in (_OLD, _KEYED)
+            ],
+        }
+        configure_qbit_backend(client=_client(served))
+        yield served
+
+
+def _client(web: FakeWebApi) -> Any:
+    return create_qbit_client(
+        QbitConfig(host=web.host, username="o", password="p")
+    )
+
+
+def _sent(web: FakeWebApi) -> list[str]:
+    """The requests that change something, in the order received."""
+    reads = {"", "/", "app/preferences", "app/defaultSavePath"}
+    reads |= {"rss/rules", "torrents/files", "transfer/speedLimitsMode"}
+    reads |= FakeWebApi.ANSWERS.keys()
+    return [path for path in web.asked if path not in reads]
+
+
+def _apply(runner: CliRunner, typed: list[str]) -> Any:
+    keys = f"{_OLD_KEY}\n{_NEW_KEY}\n" if "--passkey-stdin" in typed else None
+    return runner.invoke(app, [*typed, *_APPLY], input=keys)
+
+
+@pytest.mark.parametrize("status", [0, 500, 503])
+@pytest.mark.parametrize("write", _WRITES)
+def test_a_change_that_gets_no_good_answer_is_sent_once(
+    runner: CliRunner, web: FakeWebApi, write: str, status: int
+) -> None:
+    typed, path = _WRITES[write]
+    web.failing[path] = [status]
+
+    result = _apply(runner, typed)
+
+    assert result.exit_code == 1, result.output
+    assert _sent(web) == [path], result.output
+    if write != "magnet":  # An addition has words of its own.
+        said = " ".join(result.stderr.split())
+        assert said.count(_MAY_BE_MADE) == (status != 500), said
+        assert "not confirmed" not in said
+
+
+# How a change is refused before it is made: what the server answers.
+_REFUSALS: dict[str, dict[str, list[int]]] = {
+    "no session, sign-in lost": {
+        "torrents/addTags": [403],
+        "auth/login": [0, 0],
+    },
+    "no session, sign-in unavailable": {
+        "torrents/addTags": [403],
+        "auth/login": [503, 503],
+    },
+    "redirect with no address": {"torrents/addTags": [302]},
+    "refused": {"torrents/addTags": [409]},
+}
+
+
+@pytest.mark.parametrize("refusal", _REFUSALS)
+def test_a_change_the_server_did_not_make_is_not_said_made(
+    runner: CliRunner, web: FakeWebApi, refusal: str
+) -> None:
+    web.failing = dict(_REFUSALS[refusal])
+
+    result = _apply(runner, _WRITES["tag"][0])
+
+    assert result.exit_code == 1, result.output
+    assert _sent(web) == ["torrents/addTags"]
+    assert not any(web.failing.values())
+    assert _MAY_BE_MADE not in " ".join(result.stderr.split())
+    assert not read_journal()
+
+
+def test_a_value_that_cannot_be_sent_is_not_said_made(
+    runner: CliRunner, web: FakeWebApi
+) -> None:
+    result = _apply(runner, ["torrents", "tag", "add", "\udcff", *_ONE])
+
+    assert result.exit_code == 1, result.output
+    said = " ".join(result.stderr.split())
+    assert "was not sent" in said and _MAY_BE_MADE not in said
+    assert _sent(web) == [] and not read_journal()
+
+
+def test_a_change_with_nobody_to_take_it_is_not_said_made(
+    web: FakeWebApi,
+) -> None:
+    client = _client(web)
+    web.server.shutdown()
+    web.server.server_close()
+
+    # Sent with no read of the version before it.
+    with pytest.raises(Exception) as raised, send_once(client):
+        client.torrents_delete(torrent_hashes=_FIRST)
+
+    assert not went_unanswered(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("slow", "sent"), [(ConnectTimeout, False), (ReadTimeout, True)]
+)
+def test_a_slow_connection_is_told_from_a_slow_answer(
+    web: FakeWebApi,
+    monkeypatch: pytest.MonkeyPatch,
+    slow: type[Exception],
+    sent: bool,
+) -> None:
+    client = _client(web)
+
+    def wait_too_long(*_: Any, **__: Any) -> Any:
+        raise slow("too slow")
+
+    monkeypatch.setattr(client._session, "send", wait_too_long)
+    with pytest.raises(Exception) as raised, send_once(client):
+        client.torrents_delete(torrent_hashes=_FIRST)
+
+    assert went_unanswered(raised.value) is sent
+
+
+@pytest.mark.parametrize("lost", [1, 2])
+def test_a_version_read_before_a_change_is_not_the_change(
+    web: FakeWebApi, lost: int
+) -> None:
+    client = _client(web)
+    web.failing["app/webapiVersion"] = [503] * lost
+    raised: list[Exception] = []
+
+    def change() -> None:
+        try:
+            client.torrents_pause(torrent_hashes=_FIRST)
+        except Exception as error:
+            raised.append(error)
+
+    record_and_apply(
+        client, MutationOperation.TORRENTS_REANNOUNCE, None, change, warn=print
+    )
+
+    # Asked twice, as outside a change; the pause leaves only after it.
+    assert _sent(web) == (["torrents/stop"] if lost == 1 else [])
+    assert [went_unanswered(error) for error in raised] == [False] * (lost - 1)
+
+
+@pytest.mark.parametrize("read", ["torrents/info", "torrents/files"])
+def test_a_read_lost_during_a_delete_with_data_is_sent_again(
+    web: FakeWebApi, read: str
+) -> None:
+    # With no folder of its own, its file list says what it shares.
+    first, *_ = web.answers["torrents/info"]  # type: ignore[misc]
+    first["content_path"] = "/data"
+    client = _client(web)
+    plan = plan_bulk_torrent_action(
+        client, "delete", torrent_hash=_FIRST, delete_files=True
+    )
+    applied: list[BulkTorrentActionPlan] = []
+
+    def change() -> BulkTorrentActionPlan:
+        web.asked.clear()
+        web.failing[read] = [0]
+        applied.append(apply_bulk_torrent_action(client, plan))
+        return applied[0]
+
+    assert record_and_apply(
+        client, MutationOperation.TORRENTS_DELETE, plan, change, warn=print
+    )
+
+    assert web.asked.count(read) == 2
+    assert _sent(web) == ["torrents/delete"]
+    files = applied[0].files
+    assert files is not None and files.shared == ()
+
+
+@pytest.mark.parametrize("status", [0, 500, 503])
+def test_an_undo_that_gets_no_good_answer_is_sent_once(
+    runner: CliRunner, web: FakeWebApi, status: int
+) -> None:
+    assert _apply(runner, _WRITES["tag"][0]).exit_code == 0
+    first, *_ = web.answers["torrents/info"]  # type: ignore[misc]
+    first["tags"] = "seen, iso"
+    web.asked.clear()
+    web.failing["torrents/removeTags"] = [status]
+
+    result = _apply(runner, ["undo"])
+
+    assert result.exit_code == 1, result.output
+    assert _sent(web) == ["torrents/removeTags"]
+    said = " ".join(result.stderr.split())
+    assert said.count(_MAY_BE_MADE) == (status != 500), said
+    # The undo has an entry too, the latest.
+    if status != 500:
+        assert read_journal()[0].state == "unconfirmed"
+
+
+@pytest.mark.parametrize("status", [0, 409])
+@pytest.mark.parametrize("output", ["table", "json"])
+def test_a_restore_sends_each_change_once_and_goes_on(
+    runner: CliRunner,
+    web: FakeWebApi,
+    tmp_path: Path,
+    output: str,
+    status: int,
+) -> None:
+    export = tmp_path / "export.json"
+    recorded = {
+        "hash": _FIRST,
+        "name": "One",
+        "category": "new",
+        "tags": ["iso"],
+        "trackers": [{"url": _NEW, "status": "2", "disabled": False}],
+    }
+    rule = {"enabled": True, "mustContain": "iso", "affectedFeeds": []}
+    export.write_text(
+        json.dumps({"torrents": [recorded], "rss_rules": {"weekly": rule}}),
+        encoding="utf-8",
+    )
+    paths = [
+        "torrents/createCategory",
+        "torrents/setCategory",
+        "torrents/addTags",
+        "torrents/addTrackers",
+        "rss/setRule",
+    ]
+    web.failing = {path: [status] for path in paths}
+
+    result = _apply(
+        runner, ["backup", "restore", str(export), "--format", output]
+    )
+
+    assert result.exit_code == 1, result.output
+    assert _sent(web) == paths
+    said = [" ".join(result.stderr.split())]
+    if output == "json":
+        failures = json.loads(result.stdout)["result"]["failures"]
+        said = [failure["message"] for failure in failures]
+        assert len(said) == len(paths)
+    assert all((_MAY_BE_MADE in one) is (status == 0) for one in said), said
+    if status == 0:
+        (entry,) = read_journal()
+        assert entry.state == "unconfirmed"
+
+
+def test_an_import_sends_each_batch_once_and_goes_on(
+    runner: CliRunner,
+    web: FakeWebApi,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(torrent_import, "IMPORT_BATCH_SIZE", 1)
+    folder = tmp_path / "import"
+    folder.mkdir()
+    for name in ("one", "two"):
+        info = {"length": 3, "name": name, "piece length": 16384, "pieces": ""}
+        (folder / f"{name}.torrent").write_bytes(bencode({"info": info}))
+    web.answers["torrents/add"] = "Ok."
+    web.failing["torrents/add"] = [0]
+
+    result = _apply(
+        runner, ["torrents", "import", str(folder), "--format", "json"]
+    )
+
+    assert _sent(web) == ["torrents/add", "torrents/add"], result.output
+    results = json.loads(result.stdout)["results"]
+    assert [one["status"] for one in results] == ["imported", "failed"]
+
+
+@pytest.mark.parametrize("write", ["tracker replaced", "passkey"])
+def test_a_tracker_edit_whose_answer_is_lost_is_not_said_refused(
+    runner: CliRunner, web: FakeWebApi, write: str
+) -> None:
+    # Once carried out, the same edit is refused: it names an address gone.
+    web.failing["torrents/editTracker"] = [0, 409]
+
+    result = _apply(runner, _WRITES[write][0])
+
+    assert result.exit_code == 1
+    said = " ".join(result.stderr.split())
+    assert "409" not in said and _MAY_BE_MADE in said
+    # The second torrent of the plan is left alone.
+    assert _sent(web) == ["torrents/editTracker"]
+
+
+@pytest.mark.parametrize("write", ["tracker replaced", "passkey"])
+def test_a_tracker_edit_whose_answer_is_lost_stays_in_the_journal(
+    runner: CliRunner, web: FakeWebApi, write: str
+) -> None:
+    web.failing["torrents/editTracker"] = [0, 409]
+
+    _apply(runner, _WRITES[write][0])
+
+    (entry,) = read_journal()
+    assert entry.state == "unconfirmed" and entry.record is not None
+    assert [one.hash for one in entry.record.torrents] == [_FIRST, _SECOND]
+
+
+@pytest.mark.parametrize(
+    ("status", "answered"), [(0, False), (503, False), (500, True), (409, True)]
+)
+def test_a_refusal_is_told_from_a_lost_answer(
+    runner: CliRunner, web: FakeWebApi, status: int, answered: bool
+) -> None:
+    web.failing["torrents/addTags"] = [status]
+    client = _client(web)
+
+    with pytest.raises(Exception) as sent_once, send_once(client):
+        client.torrents_add_tags(tags=["iso"], torrent_hashes=_FIRST)
+
+    assert went_unanswered(sent_once.value) is not answered
+    assert is_error_answer(sent_once.value) is answered
+
+    web.failing["torrents/addTags"] = [status]
+    result = _apply(runner, _WRITES["tag"][0])
+
+    assert (_MAY_BE_MADE in result.stderr) is not answered
+    # A refused change that altered nothing leaves no record.
+    assert [entry.state for entry in read_journal()] == (
+        [] if answered else ["unconfirmed"]
+    )
+
+
+_LIMITS = SpeedLimits(1024, 2048)
+_NO_LIMITS = SpeedLimits(0, 0)
+_BEFORE = TransferSettings(
+    alternative_mode=False,
+    global_limits=_NO_LIMITS,
+    alternative_limits=_NO_LIMITS,
+)
+_TRANSFER_WRITES: dict[str, tuple[Callable[[Any], object], str]] = {
+    "mode": (
+        lambda client: transfer.set_alternative_mode(client, True),
+        "transfer/setSpeedLimitsMode",
+    ),
+    "global limits": (
+        lambda client: transfer.set_global_limits(client, _LIMITS),
+        "app/setPreferences",
+    ),
+    "alternative limits": (
+        lambda client: transfer.set_alternative_limits(client, _LIMITS),
+        "app/setPreferences",
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _TRANSFER_WRITES)
+def test_a_transfer_setting_is_sent_once(web: FakeWebApi, write: str) -> None:
+    change, path = _TRANSFER_WRITES[write]
+    web.answers["transfer/speedLimitsMode"] = "0"
+    web.failing[path] = [0]
+
+    with pytest.raises(Exception, match="not sent again"):
+        change(_client(web))
+
+    assert _sent(web) == [path]
+
+
+def test_a_version_read_before_a_mode_is_sent_again(web: FakeWebApi) -> None:
+    web.answers["transfer/speedLimitsMode"] = "0"
+    client = _client(web)
+    web.failing["app/webapiVersion"] = [503]
+
+    assert transfer.set_alternative_mode(client, True)
+
+    assert _sent(web) == ["transfer/setSpeedLimitsMode"]
+
+
+def test_a_mode_an_old_server_can_only_toggle_is_toggled_once(
+    web: FakeWebApi,
+) -> None:
+    web.answers |= {
+        "app/webapiVersion": "2.8.10",
+        "transfer/speedLimitsMode": "0",
+    }
+    web.failing["transfer/toggleSpeedLimitsMode"] = [0]
+
+    with pytest.raises(Exception, match="not sent again"):
+        transfer.set_alternative_mode(_client(web), True)
+
+    assert _sent(web) == ["transfer/toggleSpeedLimitsMode"]
+
+
+def test_transfer_settings_are_given_back_by_one_request_each(
+    web: FakeWebApi,
+) -> None:
+    web.answers |= {
+        "transfer/speedLimitsMode": "1",
+        "app/preferences": {"dl_limit": 1024, "up_limit": 2048},
+    }
+    paths = ["transfer/setSpeedLimitsMode", "app/setPreferences"]
+    web.failing = {path: [0] for path in paths}
+
+    given_back = transfer.restore_transfer_settings(
+        _client(web),
+        before=_BEFORE,
+        written=TransferChanges(alternative_mode=True, global_limits=_LIMITS),
+    )
+
+    assert len(given_back.errors) == 2
+    assert _sent(web) == paths
+
+
+def test_a_torrent_added_without_the_journal_is_sent_once(
+    web: FakeWebApi,
+) -> None:
+    client = _client(web)
+    source = torrent_import.parse_add_source("https://dl.example/one.torrent")
+    plan = torrent_import.plan_torrent_add(client, (source,))
+    web.failing["torrents/add"] = [0]
+
+    (outcome,) = torrent_import.apply_torrent_add(client, plan)
+
+    assert outcome.status == "failed"
+    assert "may or may not have been added" in outcome.message
+    assert _sent(web) == ["torrents/add"]
+
+    # What it reads first is still sent again.
+    web.asked.clear()
+    web.answers["torrents/add"] = "Ok."
+    web.failing["app/webapiVersion"] = [503]
+
+    (outcome,) = torrent_import.apply_torrent_add(client, plan)
+
+    assert outcome.status == "sent"
+    assert not web.failing["app/webapiVersion"]
+
+
+def test_a_read_meant_to_be_sent_once_is_so_during_a_change(
+    web: FakeWebApi,
+) -> None:
+    client = _client(web)
+
+    def change() -> None:
+        web.failing["torrents/info"] = [0]
+        with (
+            pytest.raises(Exception, match="not sent again"),
+            send_once(client),
+        ):
+            client.torrents_info()
+        # The block around it is as it was.
+        web.failing["torrents/info"] = [0]
+        assert len(client.torrents_info()) == 2
+
+    assert record_and_apply(
+        client, MutationOperation.TORRENTS_REANNOUNCE, None, change, warn=print
+    )
+    web.failing["torrents/info"] = [0]
+    assert len(client.torrents_info()) == 2
