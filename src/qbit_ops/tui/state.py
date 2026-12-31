@@ -335,6 +335,8 @@ class ConnectionState(StrEnum):
     CONNECTING = "connecting"
     CONNECTED = "connected"
     RECONNECTING = "reconnecting"
+    SESSION_ENDED = "session_ended"
+    """A session was refused, and one login more decides."""
     AUTH_FAILED = "auth_failed"
     CONFIG_FAILED = "config_failed"
     HALTED = "halted"
@@ -356,13 +358,12 @@ def connection_policy(connection: ConnectionState) -> ConnectionPolicy:
             ConnectionState.CONNECTING
             | ConnectionState.CONNECTED
             | ConnectionState.RECONNECTING
+            | ConnectionState.SESSION_ENDED
+            # The settings may be put right: they are read again.
+            | ConnectionState.CONFIG_FAILED
         ):
             return ConnectionPolicy(logs_in=True)
-        case (
-            ConnectionState.AUTH_FAILED
-            | ConnectionState.CONFIG_FAILED
-            | ConnectionState.HALTED
-        ):
+        case ConnectionState.AUTH_FAILED | ConnectionState.HALTED:
             return ConnectionPolicy(logs_in=False)
         case _:
             assert_never(connection)
@@ -855,8 +856,7 @@ class TuiController:
         self._client: Any | None = None
         self._client_lock = threading.Lock()
         self._login_refusal: QbitAuthenticationError | None = None
-        self._login_owed = False
-        # Set once an ended session is owed its login, until a success.
+        # Set once a session ended, until a success.
         self._login_spent = False
         self._connection_generation = 0
         # The generation `_client` and `_login_refusal` come from: what
@@ -926,7 +926,6 @@ class TuiController:
         self._host = host
         self._client = None
         self._login_refusal = None
-        self._login_owed = False
         self._login_spent = False
         self._connection_generation += 1
         self._refresh_cache = TuiRefreshCache()
@@ -963,12 +962,6 @@ class TuiController:
         if self._refusal_generation != self._connection_generation:
             return None
         return self._login_refusal
-
-    @property
-    def login_owed(self) -> bool:
-        """A session ended and its login was not tried again: the
-        periodic refresh still has that one login to send."""
-        return self._login_owed
 
     @property
     def name(self) -> str | None:
@@ -1201,7 +1194,6 @@ class TuiController:
         """Apply a successful periodic refresh. UI-thread only."""
         if self.state.connection is ConnectionState.HALTED:
             return
-        self._login_owed = False
         self._login_spent = False
         self._raw_torrents = result.raw_torrents
         self._snapshots = result.snapshots
@@ -1863,20 +1855,19 @@ class TuiController:
         self._client = None
         self._refresh_cache = TuiRefreshCache()
         # A request refused on an open session has not had its login
-        # refused yet: one more login decides (see `login_owed`). Refused
-        # again after it, without a success between, it counts as a
-        # refused login.
+        # refused yet: one more login decides. Refused again after it,
+        # without a success between, it counts as a refused login.
         refused = failure.code == "authentication_failed"
         if refused and self._login_spent:
             self._login_refusal = QbitAuthenticationError(failure.message)
             self._refusal_generation = self._connection_generation
-        self._login_owed = refused and self._current_refusal is None
-        self._login_spent = self._login_spent or self._login_owed
-        self.state.connection = (
-            ConnectionState.AUTH_FAILED
-            if failure.code == "authentication_failed"
-            else ConnectionState.RECONNECTING
-        )
+        if not refused:
+            self.state.connection = ConnectionState.RECONNECTING
+        elif self._current_refusal is None:
+            self.state.connection = ConnectionState.SESSION_ENDED
+            self._login_spent = True
+        else:
+            self.state.connection = ConnectionState.AUTH_FAILED
         self.state.stale = self.state.status is not None
         self.state.last_error = AppError(
             category=(
@@ -1910,11 +1901,10 @@ class TuiController:
         self.apply_refresh_success(result)
 
     def mark_config_failed(self, error: AppError) -> None:
-        """Enter the blocking configuration-failure state.
+        """Enter the configuration-failure state.
 
-        Called once, before the refresh loop ever starts (mirrors
-        `status`/`doctor`'s pre-loop configuration check) -- never
-        retried, since invalid local configuration cannot self-heal.
+        Nothing is sent from it. Each refresh reads the settings again,
+        whatever ended the connection, until they can be used.
         """
         self.state.connection = ConnectionState.CONFIG_FAILED
         self.state.last_error = error

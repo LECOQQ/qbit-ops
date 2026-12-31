@@ -10,6 +10,7 @@ import pytest
 from qbit_core.errors import QbitAuthenticationError
 from qbit_ops.tui.canvas.windows.change import ChangeSheet
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
+from qbit_ops.tui.state import ConnectionState
 from tests.canvas_app import SIZE, app_on, settled, until
 from tests.canvas_library import library_client, screen, shell_on, torrent, wait
 from tests.held import PATIENCE, Held, watched_turns
@@ -201,4 +202,5 @@ def test_a_login_refused_reading_the_settings_is_not_tried_again() -> None:
     shell.stage.controller.refresh()
 
     # A session that ends is owed one login, unless one was refused.
-    assert not shell.stage.controller.login_owed
+    connection = shell.stage.controller.state.connection
+    assert connection is ConnectionState.AUTH_FAILED

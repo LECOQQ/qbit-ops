@@ -12,6 +12,7 @@ import qbittorrentapi
 from textual.pilot import Pilot
 
 from qbit_core.errors import QbitAuthenticationError, QbitBannedError
+from qbit_ops.config import ConfigError
 from qbit_ops.connecting import current_connection
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
@@ -66,8 +67,9 @@ class _Server:
         self.logins = 0
         self.reads = 0
         self.refusal = refusal
-        #: Sessions of a login up to this one are refused.
+        #: Sessions of a login up to this one are refused, or `lost`.
         self.ended = 0
+        self.lost: Exception | None = None
 
     def __call__(self) -> FakeQbitClient:
         self.logins += 1
@@ -84,7 +86,7 @@ class _Server:
     ) -> Callable[..., Any]:
         def answer(*args: Any, **kwargs: Any) -> Any:
             if number <= self.ended:
-                raise qbittorrentapi.Forbidden403Error()
+                raise self.lost or qbittorrentapi.Forbidden403Error()
             self.reads += 1
             return read(*args, **kwargs)
 
@@ -209,6 +211,32 @@ async def test_a_session_refused_again_after_its_login_is_left_alone() -> None:
 
         assert server.logins == 2
         assert _connection(app) is ConnectionState.AUTH_FAILED
+
+
+@pytest.mark.parametrize(
+    "lost",
+    [None, qbittorrentapi.APIConnectionError("gone")],
+    ids=["session ended", "no answer"],
+)
+async def test_a_settings_file_put_right_is_connected_with(
+    lost: Exception | None,
+) -> None:
+    server = _Server()
+    app, ticks = _app(server)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _connected(pilot, app, server)
+        server.refusal = ConfigError("QBIT_HOST is empty.")
+        server.lost, server.ended = lost, server.logins
+        await until(
+            pilot, lambda: _connection(app) is ConnectionState.CONFIG_FAILED
+        )
+        await _after_ticks(pilot, app, ticks)
+        assert "Not configured" in screen_of(app)
+
+        server.refusal = None
+
+        await _connected(pilot, app, server)
 
 
 async def test_a_connection_corrected_after_a_refusal_signs_in_once(
