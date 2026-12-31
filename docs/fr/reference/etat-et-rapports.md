@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md 6187329f157c -->
+<!-- translates: docs/reference/status-and-reports.md 42aa72b1bf7c -->
 
 # État et rapports
 
@@ -74,8 +74,9 @@ tracker, de catégorie et de tag restreignent le rapport.
 
 - `qbit-ops tui` enregistre l'historique tant qu'il est ouvert ; cron peut le
   faire [quand la TUI est fermée](#quand-la-tui-est-fermée).
-- Un jour sans relevé est `unknown`, jamais zéro. Le détail jour par jour de
-  chaque torrent est gardé 31 jours, puis mois par mois.
+- Un jour sans relevé est `unknown`, jamais zéro ; un jour relevé en partie
+  s'affiche `at least`. Le détail jour par jour de chaque torrent est gardé
+  31 jours, puis mois par mois.
 - Un torrent présent sur deux trackers ou portant deux tags compte dans chacun :
   la somme des lignes peut donc dépasser le total.
 - Le fichier est dans `$XDG_STATE_HOME/qbit-ops/history/` (`~/.local/state` par

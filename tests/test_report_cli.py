@@ -163,6 +163,30 @@ def test_a_day_with_nothing_recorded_is_unknown_never_zero() -> None:
     assert cells == ["sent_bytes", "7", "", "0"]
 
 
+def test_a_day_read_for_a_minute_does_not_pass_for_a_whole_one() -> None:
+    _record(*_session(_days_before(2), {1: 0}, {1: 7}))
+
+    days = _json("--calendar")["days"]
+    table = _run("--calendar")
+
+    assert [day["partial"] for day in days] == [True, False, False]
+    assert "at least 7 B" in table.stdout
+
+
+@pytest.mark.parametrize(("ago", "partial"), [(1, True), (0, False)])
+def test_the_day_the_readings_stop_is_partial_once_it_is_over(
+    ago: int, partial: bool
+) -> None:
+    _record(
+        *_session(_days_before(ago + 1), {1: 0}, {1: 1}),
+        *_session(_days_before(ago), {1: 1}, {1: 2}),
+    )
+
+    days = _json("--calendar")["days"]
+
+    assert [day["partial"] for day in days[:2]] == [True, partial]
+
+
 def test_what_was_sent_while_nothing_was_read_is_shown_apart() -> None:
     _record(
         *_session(_days_before(4), {1: 0}, {1: 10}),

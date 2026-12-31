@@ -13,7 +13,7 @@ Press `5` in `qbit-ops tui`.
 ## 👀 What you see
 
 - A year, one mark per day: the fuller the mark, the more you sent. A day
-  nobody measured reads as unknown.
+  nobody measured reads as unknown, and one measured in part says so.
 - The totals: sent, received, best day.
 - The events, latest first: torrents that arrived or left, trackers that
   stopped answering, changes you made.
