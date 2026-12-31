@@ -4,7 +4,7 @@ description: "Vérifiez la santé de qBittorrent, mesurez ce que pèse votre bib
 lang: fr
 translation: reference/status-and-reports/
 ---
-<!-- translates: docs/reference/status-and-reports.md 85ba38cd1005 -->
+<!-- translates: docs/reference/status-and-reports.md f595c08d1a5b -->
 
 # État et rapports
 
@@ -72,8 +72,8 @@ Un long total s'écrit avec `1y` (365 jours) et `1mo` (30 jours).
 `--calendar` donne à la place une ligne par jour, sans `--by`. Les filtres de
 tracker, de catégorie et de tag restreignent le rapport.
 
-- `qbit-ops tui` enregistre l'historique tant qu'il est ouvert, et
-  `qbit-ops history record` ajoute un seul relevé, puis s'arrête.
+- `qbit-ops tui` enregistre l'historique tant qu'il est ouvert ; cron peut le
+  faire [quand la TUI est fermée](#quand-la-tui-est-fermée).
 - Un jour sans relevé est `unknown`, jamais zéro. Le détail jour par jour de
   chaque torrent est gardé 31 jours, puis mois par mois.
 - Un torrent présent sur deux trackers ou portant deux tags compte dans chacun :
@@ -82,6 +82,41 @@ tracker, de catégorie et de tag restreignent le rapport.
   défaut), avec un fichier `.journal` : copiez-les ou supprimez-les ensemble.
 - `keep_history` (`off`, `3months`, `1year`, `3years`) et
   `history_max_megabytes` (20) se trouvent dans `tui.json`.
+
+### Quand la TUI est fermée
+
+`qbit-ops history record` ajoute un relevé et s'arrête ; il en faut deux pour une
+quantité. Pour que cron la lance, sous Linux ou macOS :
+
+```bash
+qbit-ops history schedule                 # montre la ligne pour votre crontab
+qbit-ops history schedule --no-dry-run    # l'ajoute, une fois confirmée
+qbit-ops history unschedule --no-dry-run  # la retire
+```
+
+- `--every` accepte 5, 6, 10, 12, 15 (par défaut), 20, 30 ou 60 minutes. Ce
+  qu'un torrent envoie entre le dernier relevé et sa suppression n'est pas compté.
+- La ligne est d'abord lancée comme cron la lance, et n'est pas ajoutée si elle
+  échoue : cron n'a ni les variables de votre shell ni un coffre déverrouillé. Votre
+  mot de passe ne va jamais dans la crontab : il reste dans le fichier qu'écrit
+  `qbit-ops init`.
+- La ligne n'affiche rien, et cron n'envoie donc aucun mail. Quand des jours
+  restent inconnus, relancez la même commande `history schedule --no-dry-run` :
+  elle dit pourquoi la ligne échoue.
+- L'historique reste sur la machine qui fait les relevés : planifiez-les là où
+  vous le lisez. La TUI peut être ouverte en même temps, rien ne compte deux fois.
+- Sans cron, `history schedule` affiche la commande à donner à un autre
+  planificateur (un timer systemd, le Planificateur de tâches de Windows).
+
+Avec Docker, la ligne va dans la crontab de l'hôte, et l'historique dans un
+volume. Le fichier contient `QBIT_HOST`, `QBIT_USER` et `QBIT_PASSWORD`, une
+ligne `NOM=valeur` chacun, sans guillemets :
+
+```text
+*/15 * * * * docker run --rm --env-file /path/to/qbit-ops.env -v qbit-ops:/data -e XDG_STATE_HOME=/data ghcr.io/lecoqq/qbit-ops:latest history record >/dev/null 2>&1
+```
+
+`report` et `tui` le lisent avec les mêmes `-v` et `-e`.
 
 ## 👥 Les pairs
 

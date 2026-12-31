@@ -24,7 +24,9 @@ qbit-ops
 ├── version
 ├── report
 ├── history
-│   └── record
+│   ├── record
+│   ├── schedule
+│   └── unschedule
 ├── tui
 ├── undo
 ├── connection
@@ -77,7 +79,7 @@ qbit-ops
 | `init`, `connection` | set up and check the connection | [Connect](reference/connect.md) |
 | `status`, `doctor`, `version` | say whether all is well | [Status](reference/status-and-reports.md) |
 | `torrents stats`, `report`, `peers` | count what you hold, sent and exchange | [Status and reports](reference/status-and-reports.md#-library-statistics) |
-| `history record` | adds a reading to what `report` shows | [Status and reports](reference/status-and-reports.md#-what-was-sent-and-received) |
+| `history record`, `schedule`, `unschedule` | fill what `report` shows, once or with cron | [Status and reports](reference/status-and-reports.md#with-the-tui-closed) |
 | `torrents list`, `inspect`, `search`, `categories` | find torrents | [Lists and search](reference/lists-and-search.md) |
 | `torrents pause`, `resume`, `start`, `reannounce` | change what they do | [Filters](FILTERS.md) |
 | `torrents delete` | remove torrents and free space | [Deleting](reference/deleting-and-space.md) |
@@ -141,6 +143,8 @@ reads the files again, and sends nothing if the answer changed.
 
 `--yes` answers the question, which a script needs, and never applies anything
 by itself. `init` is different: it writes qbit-ops' own settings file.
+`history schedule` and `unschedule` preview, then ask, before they touch
+your crontab.
 
 ## 📤 Output
 

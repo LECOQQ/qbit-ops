@@ -277,7 +277,7 @@ def _nothing_yet(recording: bool, read_once: bool) -> str:
         return (
             "No history yet for this instance. "
             f"`qbit-ops tui{option}` records it while it is open, "
-            f"`qbit-ops history record{option}` once."
+            f"`qbit-ops history schedule{option}` with it closed too."
         )
     return (
         "Nothing measured yet: an amount takes two readings. Keep "

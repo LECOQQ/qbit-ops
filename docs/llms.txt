@@ -43,7 +43,7 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Adding and importing](https://lecoqq.github.io/qbit-ops/reference/adding-and-importing/): add magnets and URLs, or import .torrent files.
 - [Backup and restore](https://lecoqq.github.io/qbit-ops/reference/backup-and-restore/): export, compare and restore categories, tags, trackers and RSS rules.
 - [Undo](https://lecoqq.github.io/qbit-ops/reference/undo/): put back what a change altered, and what cannot come back.
-- [Status and reports](https://lecoqq.github.io/qbit-ops/reference/status-and-reports/): health, status bar line, statistics, history and peers.
+- [Status and reports](https://lecoqq.github.io/qbit-ops/reference/status-and-reports/): health, status bar line, statistics, history (with cron too) and peers.
 - [Errors and exit codes](https://lecoqq.github.io/qbit-ops/ERRORS_AND_EXIT_CODES/): what a script can rely on.
 - [qBittorrent compatibility](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/): the versions tested.
 - [MCP server](https://lecoqq.github.io/qbit-ops/MCP/): access for an AI agent, read-only by default, experimental.

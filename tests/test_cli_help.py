@@ -11,8 +11,10 @@ import typer
 from typer.testing import CliRunner
 
 from qbit_ops.cli.app import app
+from qbit_ops.cli.commands import history as history_commands
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import APP_ENV_FILE_VARIABLE
+from qbit_ops.history_schedule import cron_line
 from tests.support import (
     FakeQbitClient,
     make_config,
@@ -197,6 +199,11 @@ def test_shown_command_runs_as_written(
     )
     if path[0] == "connection":
         monkeypatch.setenv(APP_ENV_FILE_VARIABLE, str(instances))
+    # What `history` examples replace or take out, with no server for cron.
+    crontab = Path.home() / "crontab"
+    scheduled = cron_line("qbit-ops", 60) + "\n"
+    crontab.write_text(scheduled)
+    monkeypatch.setattr(history_commands, "_try", lambda line: None)
 
     for command in _shown_commands(path):
         words = shlex.split(command)[1:]
@@ -238,6 +245,11 @@ def test_shown_command_runs_as_written(
         written = mutating_client_methods() & {c[0] for c in client.calls}
         if words[:2] in _INSTANCE_CHANGES:
             changed = instances.read_text() != before
+            assert changed == ("--no-dry-run" in words), command
+            assert not written, command
+            continue
+        if words[0] == "history":
+            changed = crontab.read_text() != scheduled
             assert changed == ("--no-dry-run" in words), command
             assert not written, command
             continue

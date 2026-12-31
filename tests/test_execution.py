@@ -155,6 +155,8 @@ def test_only_classified_mutations_offer_the_dry_run_control() -> None:
         "connection default",
         "connection remove",
         "connection rename",
+        "history schedule",
+        "history unschedule",
     }
 
     assert offering, "expected at least one command offering --dry-run"

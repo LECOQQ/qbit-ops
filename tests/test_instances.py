@@ -453,18 +453,20 @@ _COMMANDS = dict(_commands(typer.main.get_command(app)))
 _ON_THE_LIST = {
     ("connection", verb) for verb in ("list", "rename", "remove", "default")
 }
+# It reads the crontab only.
+_ON_THE_CRONTAB = {("history", "unschedule")}
 # `init --instance` names the instance to set up, which may be a new one.
-_READING = sorted(set(_COMMANDS) - _ON_THE_LIST - {("init",)})
+_READING = sorted(set(_COMMANDS) - _ON_THE_LIST - _ON_THE_CRONTAB - {("init",)})
 
 
-def test_only_the_commands_on_the_list_of_instances_take_no_option() -> None:
+def test_only_the_commands_that_read_no_instance_take_no_option() -> None:
     without = {
         path
         for path, command in _COMMANDS.items()
         if not any(param.name == "instance" for param in command.params)
     }
 
-    assert without == _ON_THE_LIST
+    assert without == _ON_THE_LIST | _ON_THE_CRONTAB
 
 
 @pytest.fixture
@@ -511,6 +513,7 @@ _SEVERAL |= {
     ("report",),
     ("peers",),
     ("history", "record"),
+    ("history", "schedule"),
     ("torrents", "list"),
     ("torrents", "search"),
     ("torrents", "categories"),

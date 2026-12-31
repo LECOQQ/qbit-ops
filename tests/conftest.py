@@ -33,7 +33,7 @@ import qbit_ops.app_services
 import qbit_ops.cli.error_boundary
 from qbit_core.features import hardlinks
 from qbit_ops.config import APP_ENV_FILE_VARIABLE, QbitConfig
-from tests.support import make_config
+from tests.support import install_crontab, make_config
 
 ConfigureQbitBackend = Callable[..., list[dict[str, Any]]]
 
@@ -102,6 +102,9 @@ def _isolate_qbit_configuration() -> Any:
       `load_dotenv(override=False)` means a real `.env` can never
       overwrite them.
 
+    A `crontab` that keeps its lines in the home of the test comes first on
+    `PATH`: `history schedule` never reaches the one of who runs the suite.
+
     Enforced by `tests/test_config_isolation.py`, which exercises the
     real resolution rather than asserting on these variables.
 
@@ -117,6 +120,10 @@ def _isolate_qbit_configuration() -> Any:
     monkeypatch.setenv("QBIT_HOST", ISOLATED_QBIT_HOST)
     monkeypatch.setenv("QBIT_USER", "isolated-user")
     monkeypatch.setenv("QBIT_PASSWORD", "isolated-password")
+    programs = isolated_home / "bin"
+    programs.mkdir()
+    install_crontab(programs)
+    monkeypatch.setenv("PATH", str(programs), prepend=os.pathsep)
     yield isolated_home
     monkeypatch.undo()
     shutil.rmtree(isolated_home, ignore_errors=True)

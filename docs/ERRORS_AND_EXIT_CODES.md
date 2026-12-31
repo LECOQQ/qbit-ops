@@ -73,6 +73,8 @@ state.
 | `backup diff`, `backup restore` | `1`: the file is missing or not a valid export |
 | `report` | `0` with nothing recorded; `1`: the history is damaged, unreadable or from a later version |
 | `history record` | `1`: qBittorrent did not answer (the outage is recorded), **Keep History** is off, or the history cannot be used |
+| `history schedule` | `1`: there is no cron here, the line failed when run as cron runs it, or your crontab could not be read or written |
+| `history unschedule` | `0` with no line to take out |
 | `backup export --output` | `1`, before any request: the destination cannot be written |
 
 A command whose reader stops early (`| head`) exits `1` without a message.

@@ -752,6 +752,21 @@ def all_imported_modules(source: str) -> set[str]:
     return modules
 
 
+def install_crontab(folder: Path) -> None:
+    """Put in `folder` a `crontab` that keeps one in `~/crontab`."""
+    program = folder / "crontab"
+    program.write_text("""#!/bin/sh
+kept="${HOME:?}/crontab"
+case "$1" in
+-l) [ -f "$kept" ] && exec cat "$kept"
+    echo "no crontab for user" >&2; exit 1 ;;
+-) exec cat > "$kept" ;;
+esac
+exit 2
+""")
+    program.chmod(0o755)
+
+
 def make_interactive(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the CLI behave as if a person were at the terminal."""
     monkeypatch.setattr(
