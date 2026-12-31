@@ -236,7 +236,7 @@ def explain_torrent(
     Bounded to `torrents_info()` once, then at most one
     `torrents_trackers()` call for the resolved torrent, and at most one
     more read: the preferences of a queued torrent, or the connection
-    status of a stalled one. Returns `None`
+    status of one which moves nothing. Returns `None`
     when nothing matches; propagates `AmbiguousTorrentHashError`/
     `InvalidTorrentSelectorError` so the caller can present candidates
     instead of guessing. Resolves the hash, then delegates every
