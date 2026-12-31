@@ -29,7 +29,7 @@ from qbit_ops.tui.canvas.frame import Cell, width_of
 from qbit_ops.tui.canvas.menu import Entry, Menu
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
-from qbit_ops.tui.canvas.pages.trackers_data import silent_since
+from qbit_ops.tui.canvas.pages.trackers_data import answer_words, silent_since
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.tracker_change import RemoveWindow
 from qbit_ops.tui.data import Reading
@@ -562,6 +562,26 @@ def test_an_answer_quoted_keeps_no_key_nor_tag() -> None:
 
     assert "“Refused : <redacted-url> <key>”" in text
     assert "UNMISTAKABLE" not in text and "0a1b2c3d" not in text
+
+
+@pytest.mark.parametrize(
+    ("message", "said"),
+    [
+        ("passkey=<b>0a1b2c3d4e5f</b>", "passkey= <secret>"),
+        ("Your <b>passkey</b>: 0a1b2c3d4e5f", "Your passkey : <secret>"),
+        ("ratio <min required, seed>12h", "ratio <min required, seed>12h"),
+        ("seed <a day> or <b more>", "seed <a day> or <b more>"),
+        (
+            "<!DOCTYPE html><BR/>Gone, <a href='/why'>read why</a>",
+            "Gone, read why",
+        ),
+    ],
+    ids=["key in a tag", "name in a tag", "not a tag", "nearly tags", "page"],
+)
+def test_only_the_tags_of_a_web_page_leave_an_answer(
+    message: str, said: str
+) -> None:
+    assert answer_words(message) == said
 
 
 def test_ten_thousand_torrents_of_one_tracker_fit_its_frame() -> None:
