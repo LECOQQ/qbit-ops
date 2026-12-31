@@ -78,7 +78,7 @@ qbit-ops torrents pause --category linux --instance home,seedbox   # preview
 | Change | every `torrents` change but `add` and `import`, and the four `trackers` changes |
 
 Every other command refuses it, as do `status --watch`, the status bar formats,
-`--format lines` and `--hashes-from`.
+`--format lines`, `--hashes-from` and a repeated `--hash`.
 
 When you read:
 

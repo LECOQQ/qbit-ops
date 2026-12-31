@@ -4,7 +4,6 @@ from typing import Annotated
 
 import typer
 
-from qbit_core.errors import ErrorCategory, InvalidInputError, require_non_blank
 from qbit_core.features.explain import (
     explain_torrent,
     explain_tracker,
@@ -21,6 +20,7 @@ from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
 from qbit_ops.cli.validation import (
     check_tracker_host,
     format_metavar,
+    one_hash_option,
     validate_format_support,
 )
 from qbit_ops.cli.wording import with_cli_commands
@@ -41,7 +41,7 @@ explain_app = typer.Typer(
 @error_boundary.catch_internal_errors
 def explain_torrent_command(
     torrent_hash: Annotated[
-        str,
+        list[str],
         typer.Option(
             "--hash",
             help=(
@@ -69,10 +69,7 @@ def explain_torrent_command(
     stalled one.
     """
     validate_format_support("explain_torrent", output_format)
-    try:
-        torrent_hash = require_non_blank(torrent_hash, field_name="--hash")
-    except InvalidInputError as error:
-        error_boundary.fail(str(error), ErrorCategory.INVALID_INPUT)
+    wanted_hash = one_hash_option(torrent_hash) or ""
     enabled = rendering.progress_enabled(
         output_format=output_format,
         interactive=rendering.is_interactive_terminal(),
@@ -83,22 +80,22 @@ def explain_torrent_command(
             with rendering.transient_spinner(
                 "Loading torrent...", enabled=enabled
             ):
-                report = explain_torrent(client, torrent_hash)
+                report = explain_torrent(client, wanted_hash)
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
 
     if report is None:
         if output_format == OutputFormat.json:
             rendering.print_json_output(
-                {"explanation": None, "hash": torrent_hash}
+                {"explanation": None, "hash": wanted_hash}
             )
         elif output_format == OutputFormat.jsonl:
             rendering.print_jsonl_output(
-                {"explanation": None, "hash": torrent_hash}
+                {"explanation": None, "hash": wanted_hash}
             )
         else:
             rendering.print_line(
-                f"No torrent found for hash prefix: {torrent_hash}"
+                f"No torrent found for hash prefix: {wanted_hash}"
             )
         raise typer.Exit(code=ExplainExitCode.TARGET_UNAVAILABLE)
 

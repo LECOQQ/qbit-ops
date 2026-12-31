@@ -81,7 +81,7 @@ def _hash_help(verb: str) -> str:
     """Build the `--hash` help text for one action."""
     return (
         f"{verb} the torrent matching a full infohash or unique "
-        "leading prefix (case-insensitive)."
+        "leading prefix (case-insensitive, repeatable)."
     )
 
 
@@ -204,22 +204,22 @@ ListConfirmOption = Annotated[
 # --- per-action options -----------------------------------------------------
 
 PauseHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Pause"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Pause"))
 ]
 ResumeHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Resume"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Resume"))
 ]
 StartHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Start"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Start"))
 ]
 ReannounceHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Reannounce"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Reannounce"))
 ]
 DeleteHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Delete"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Delete"))
 ]
 StatsHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Report on"))
+    list[str] | None, typer.Option("--hash", help=_hash_help("Report on"))
 ]
 
 PauseAllOption = Annotated[
@@ -248,21 +248,23 @@ StatsAllOption = Annotated[
     ),
 ]
 CategorySetHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Set the category for"))
+    list[str] | None,
+    typer.Option("--hash", help=_hash_help("Set the category for")),
 ]
 CategoryClearHashOption = Annotated[
-    str | None,
+    list[str] | None,
     typer.Option("--hash", help=_hash_help("Clear the category for")),
 ]
 TagAddHashOption = Annotated[
-    str | None, typer.Option("--hash", help=_hash_help("Add the tag(s) to"))
+    list[str] | None,
+    typer.Option("--hash", help=_hash_help("Add the tag(s) to")),
 ]
 TagRemoveHashOption = Annotated[
-    str | None,
+    list[str] | None,
     typer.Option("--hash", help=_hash_help("Remove the tag(s) from")),
 ]
 ThrottleHashOption = Annotated[
-    str | None,
+    list[str] | None,
     typer.Option("--hash", help=_hash_help("Set the rate limit for")),
 ]
 

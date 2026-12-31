@@ -10,8 +10,9 @@ from qbit_core.features.peers import (
     collect_peer_breakdown,
 )
 from qbit_core.features.stats import validate_stats_request
-from qbit_core.shared.selection import AmbiguousTorrentHashError
+from qbit_core.shared.selection import AmbiguousTorrentHashError, HashListError
 from qbit_ops.cli import error_boundary, fleet, rendering
+from qbit_ops.cli.commands._shared import fail_selection
 from qbit_ops.cli.commands.torrents import _build_selection_request
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
@@ -212,6 +213,8 @@ def show_peers(
                     )
         except AmbiguousTorrentHashError as error:
             error_boundary.fail_ambiguous_hash(error)
+        except HashListError as error:
+            fail_selection(error)
 
     def _show(report: PeerBreakdown) -> None:
         rendering.render_peer_breakdown(report, output_format)

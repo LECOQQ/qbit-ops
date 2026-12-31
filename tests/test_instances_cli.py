@@ -381,6 +381,21 @@ def test_a_journal_name_that_is_no_name_is_not_shown(
     assert "UNMISTAKABLE" not in result.output
 
 
+@pytest.mark.parametrize(
+    "command", [["torrents", "pause"], ["torrents", "stats"], ["peers"]]
+)
+def test_several_hashes_are_refused_over_several_instances(
+    runner: CliRunner, servers: _Servers, command: list[str]
+) -> None:
+    result = runner.invoke(
+        app, [*command, "--hash", "aa", "--hash", "bb", "--instance", "all"]
+    )
+
+    assert result.exit_code == ExitCode.INVALID_USAGE, result.output
+    assert "give --instance NAME" in result.stderr
+    assert servers.asked == []
+
+
 def test_a_hash_list_is_refused_over_several_instances(
     runner: CliRunner, servers: _Servers, tmp_path: Path
 ) -> None:

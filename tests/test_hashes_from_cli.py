@@ -1,5 +1,6 @@
 """`torrents list --format lines` and `--hashes-from` at the CLI."""
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -238,6 +239,123 @@ def test_one_bad_line_stops_the_whole_run(
     assert message in result.stderr
     assert "UNMISTAKABLE" not in result.output
     assert _mutations(client) == "[]"
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+def test_every_hash_named_is_changed(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+
+    result = _run(
+        command, "--hash", "aaaa", "--hash", SECOND, "--no-dry-run", *needed
+    )
+
+    assert result.exit_code == 0, result.output
+    changed = _mutations(client)
+    assert FIRST in changed and SECOND in changed
+    assert THIRD not in changed
+
+
+@pytest.mark.parametrize(("command", "state", "needed"), TORRENT_MUTATIONS)
+def test_one_wrong_hash_changes_nothing_and_is_named(
+    command: list[str],
+    state: str,
+    needed: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client(state)
+    _use_client(monkeypatch, client)
+
+    result = _run(
+        command, "--hash", "aaaa", "--hash", "ffff", "--no-dry-run", *needed
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "Hash 'ffff' matches no torrent." in result.stderr
+    assert _mutations(client) == "[]"
+
+
+@pytest.mark.parametrize(
+    ("other", "message"),
+    [
+        (["--all"], "Use --hash alone"),
+        (["--category", "old"], "Use --hash alone"),
+        (["--hash", " "], "--hash must not be empty"),
+    ],
+    ids=["all", "filter", "blank"],
+)
+def test_several_hashes_stand_alone(
+    other: list[str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+
+    result = _run(["pause"], "--hash", "aaaa", "--hash", "bbbb", *other)
+
+    assert result.exit_code == 1, result.output
+    assert message in result.stderr
+    assert client.calls == []
+
+
+def test_an_unknown_hash_is_named_in_the_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_client(monkeypatch, _client())
+
+    result = _run(["pause"], "--hash", "ffff", "--format", "json")
+
+    assert result.exit_code == 2, result.output
+    summary = json.loads(result.stdout)
+    assert (summary["selector"], summary["value"]) == ("hash", "ffff")
+
+
+@pytest.mark.parametrize(
+    ("command", "section", "count"),
+    [
+        (["torrents", "stats"], "library", "torrents"),
+        (["peers"], "torrents", "exchanging"),
+    ],
+)
+def test_a_report_covers_every_hash_named(
+    command: list[str],
+    section: str,
+    count: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _client()
+    for torrent in client.torrents:
+        torrent["upspeed"] = 1
+    _use_client(monkeypatch, client)
+    named = ["--hash", "aaaa", "--hash", "bbbb"]
+
+    found = runner.invoke(app, [*command, *named, "--format", "json"])
+    refused = runner.invoke(app, [*command, *named, "--hash", "ffff"])
+
+    assert found.exit_code == 0, found.output
+    assert json.loads(found.stdout)[section][count] == 2
+    assert refused.exit_code == 2, refused.output
+    assert "Hash 'ffff' matches no torrent." in refused.stderr
+
+
+@pytest.mark.parametrize(
+    "command", [["torrents", "inspect"], ["explain", "torrent"]]
+)
+def test_a_command_about_one_torrent_refuses_a_second_hash(
+    command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = _client()
+    _use_client(monkeypatch, client)
+
+    result = runner.invoke(app, [*command, "--hash", "aaaa", "--hash", "bbbb"])
+
+    assert result.exit_code == 1, result.output
+    assert "give --hash once" in result.stderr
+    assert client.calls == []
 
 
 def test_an_ambiguous_line_stops_the_whole_run(

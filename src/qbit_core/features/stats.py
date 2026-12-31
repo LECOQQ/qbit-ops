@@ -265,11 +265,11 @@ def _resolve_selection(
 ) -> Selection:
     """Resolve a request through the one existing selection pipeline.
 
-    A hash selector needs no filter pass, so it reads the listing
+    A hash, or a list of them, needs no filter pass, so it reads the listing
     directly; every other selector, `--all` included, goes through
     `select_torrents`, tracker inspection included.
     """
-    if request.torrent_hash is not None:
+    if request.torrent_hash is not None or request.listed is not None:
         torrents = list(client.torrents_info())
         if on_progress is not None:
             on_progress(len(torrents), len(torrents))

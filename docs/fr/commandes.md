@@ -4,7 +4,7 @@ description: "Lister, chercher, taguer, brider, importer et supprimer des torren
 lang: fr
 translation: COMMANDS/
 ---
-<!-- translates: docs/COMMANDS.md 341472c1a6ab -->
+<!-- translates: docs/COMMANDS.md d2296b861b45 -->
 
 # Commandes
 
@@ -114,7 +114,7 @@ l'emporte.
 | Sélecteur | Prend |
 | --- | --- |
 | [Filtres](filtres.md) | les torrents qui correspondent |
-| `--hash HASH` | un torrent |
+| `--hash HASH` | un torrent ; répétez l'option pour en prendre plusieurs |
 | `--hashes-from FILE` | une liste de hashes |
 | `--all` | tous les torrents |
 

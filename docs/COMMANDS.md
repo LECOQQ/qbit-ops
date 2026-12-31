@@ -110,7 +110,7 @@ qbit-ops doctor    # checks what is set
 | Selector | Picks |
 | --- | --- |
 | [Filters](FILTERS.md) | the torrents that match |
-| `--hash HASH` | one torrent |
+| `--hash HASH` | one torrent; repeat it for several |
 | `--hashes-from FILE` | a list of hashes |
 | `--all` | every torrent |
 

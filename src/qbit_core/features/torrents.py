@@ -756,13 +756,13 @@ class BulkTorrentActionPlan:
     `changes`/`skipped` are always collected in full -- the CLI needs
     full detail for a confirmation preview, and whether to print it is a
     rendering decision, not a planning one. `torrent_hash` is the
-    resolved full hash when `--hash` selected the target, `None`
-    otherwise; `filters` is empty when `--hash` or `--all` was used.
-    `delete_files` only matters for `action == "delete"`; ignored by
-    every other action. `category` is the target category
-    (`action in ("category_set",)`; `None` for every other action,
-    including `"category_clear"`, which always clears to `""`). `tags`
-    is the target tag set (`action in ("tag_add", "tag_remove")`).
+    resolved full hash when `--hash` selected the target, or the text
+    asked for when no torrent has it, `None` otherwise; `filters` is empty
+    when `--hash` or `--all` was used. `delete_files` only matters for
+    `action == "delete"`; ignored by every other action. `category` is the
+    target category (`action in ("category_set",)`; `None` for every other
+    action, including `"category_clear"`, which always clears to `""`).
+    `tags` is the target tag set (`action in ("tag_add", "tag_remove")`).
     `category_needs_creation` is only ever `True` for `"category_set"`,
     and only once real changes exist -- creating a category with no
     torrent to attach it to is out of scope.
@@ -987,7 +987,7 @@ def plan_bulk_torrent_action(
 
     plan = BulkTorrentActionPlan(
         action=action,
-        torrent_hash=selection.resolved_hash,
+        torrent_hash=selection.resolved_hash or torrent_hash,
         select_all=select_all,
         filters=filters,
         from_list=listed is not None,

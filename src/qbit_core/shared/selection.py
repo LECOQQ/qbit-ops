@@ -174,10 +174,18 @@ def resolve_torrent_hash(
 
 @dataclass(frozen=True)
 class ListedHash:
-    """One entry of a hash list, with the line it was read from."""
+    """One entry of a hash list, with the line it was read from.
 
-    line: int
+    Without a line it was named on its own, and a message may quote it.
+    """
+
+    line: int | None
     value: str
+
+    def __str__(self) -> str:
+        if self.line is None:
+            return f"Hash '{self.value}'"
+        return f"Line {self.line} of the list"
 
 
 class HashListError(TorrentSelectorError, ValueError):
@@ -908,13 +916,9 @@ def _select_listed(
         # "g" sorts after every hexadecimal digit.
         end = bisect_left(known, value + "g", lo=start)
         if value == "" or end == start:
-            raise UnknownListedHashError(
-                f"Line {entry.line} of the list matches no torrent."
-            )
+            raise UnknownListedHashError(f"{entry} matches no torrent.")
         if end - start > 1:
-            raise HashListError(
-                f"Line {entry.line} of the list matches {end - start} torrents."
-            )
+            raise HashListError(f"{entry} matches {end - start} torrents.")
         wanted[known[start]] = None
 
     return Selection(

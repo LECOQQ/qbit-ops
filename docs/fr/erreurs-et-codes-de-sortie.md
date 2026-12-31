@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 6e31469232d0 -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md b94acc5ae92b -->
 
 # Erreurs et codes de sortie
 
@@ -62,8 +62,8 @@ le code de son état.
 | `trackers replace-passkey` avec un modèle `{passkey}` qu'il ne sait pas lire | `1` |
 | `init --instance` pour une instance déjà réglée, sans `--force` | `1` |
 
-`--hashes-from` arrête aussi la commande avant tout changement : voyez
-[ses codes](reference/listes-et-recherche.md#-une-liste-de-hashes-avec---hashes-from).
+`--hashes-from` et un `--hash` répété arrêtent aussi la commande avant tout
+changement : voyez [leurs codes](reference/listes-et-recherche.md#-une-liste-de-hashes-avec---hashes-from).
 
 ## 📌 Les autres commandes
 
