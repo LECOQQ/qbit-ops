@@ -21,6 +21,7 @@ from qbit_core.features.torrents import (
     _judged_tracker,
     build_torrent_filter,
     compute_torrent_tracker_health,
+    find_torrent,
     get_safe_tracker_details,
 )
 from qbit_core.features.tracker_status import (
@@ -32,11 +33,7 @@ from qbit_core.features.trackers import TrackerHealth
 from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.shared.parsers import format_byte_rate, format_bytes
-from qbit_core.shared.selection import (
-    ResolvedTorrent,
-    TorrentNotFoundError,
-    resolve_torrent_hash,
-)
+from qbit_core.shared.selection import ResolvedTorrent
 from qbit_core.shared.torrent_states import (
     TorrentSnapshot,
     build_torrent_snapshot,
@@ -229,7 +226,7 @@ def explain_torrent(
 ) -> ExplanationReport | None:
     """Explain one torrent's current state using deterministic evidence.
 
-    Bounded to `torrents_info()` once, then at most one
+    Bounded to the listing of `find_torrent`, then at most one
     `torrents_trackers()` call for the resolved torrent, and at most one
     more read: the preferences of a queued torrent, or the connection
     status of a stalled one. Returns `None`
@@ -239,20 +236,12 @@ def explain_torrent(
     rule-evaluation decision to `build_torrent_explanation` -- the pure
     builder is the single catalogue.
     """
-    all_torrents = list(client.torrents_info())
-
-    try:
-        resolved = resolve_torrent_hash(all_torrents, torrent_hash)
-    except TorrentNotFoundError:
+    torrent = find_torrent(client, torrent_hash)
+    if torrent is None:
         return None
-
-    torrent = next(
-        item
-        for item in all_torrents
-        if get_field_as_string(item, "hash").lower() == resolved.hash.lower()
+    return _explain_listed_torrent(
+        client, torrent, get_field_as_string(torrent, "hash")
     )
-
-    return _explain_listed_torrent(client, torrent, resolved.hash)
 
 
 def explain_torrent_by_hash(

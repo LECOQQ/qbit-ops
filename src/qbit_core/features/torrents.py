@@ -5,6 +5,7 @@ client-facing use cases: fetching torrents, resolving a
 `SelectionRequest` against them, and planning/applying bulk actions.
 """
 
+import re
 from collections.abc import (
     Callable,
     Collection,
@@ -111,6 +112,7 @@ __all__ = [
     "apply_bulk_torrent_action",
     "build_bulk_action_plan_from_snapshot",
     "build_torrent_filter",
+    "find_torrent",
     "get_peer_discovery_details",
     "get_safe_tracker_details",
     "inspect_filtered_torrents",
@@ -161,6 +163,8 @@ NO_RATE_LIMIT_MESSAGE = (
 )
 
 _CATEGORY_ACTIONS = ("category_set", "category_clear")
+
+_WHOLE_HASH = re.compile(r"[0-9a-f]{40}")
 
 # Shared unbounded defaults. `Range` is frozen, so one instance per type
 # is safe to share -- and it keeps a constructor call out of the
@@ -705,31 +709,43 @@ def list_torrents_with_trackers(
     return torrents
 
 
-def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
-    """Return detailed torrent information for a hash or unique prefix.
+def find_torrent(client: Any, torrent_hash: str) -> Any | None:
+    """Return the listed torrent a hash or unique prefix names, or `None`.
 
-    Returns `None` when nothing matches. Propagates
+    A whole hash asks qBittorrent for its torrent alone. The library is
+    listed for a prefix, or when nothing comes back. Propagates
     `AmbiguousTorrentHashError` (and `InvalidTorrentSelectorError` for an
     empty selector) so the caller can present candidates instead of
     silently picking one torrent.
     """
-    all_torrents = list(client.torrents_info())
+    wanted = torrent_hash.strip().lower()
+    listed: list[Any] = []
+    if _WHOLE_HASH.fullmatch(wanted):
+        listed = list(client.torrents_info(torrent_hashes=[wanted]))
+    if not listed:
+        listed = list(client.torrents_info())
 
     try:
-        resolved = resolve_torrent_hash(all_torrents, torrent_hash)
+        resolved = resolve_torrent_hash(listed, torrent_hash)
     except TorrentNotFoundError:
         return None
+    return next(
+        torrent
+        for torrent in listed
+        if get_field_as_string(torrent, "hash") == resolved.hash
+    )
 
-    for torrent in all_torrents:
-        current_hash = get_field_as_string(torrent, "hash")
-        if current_hash.lower() == resolved.hash.lower():
-            return _build_torrent_details(
-                client.torrents_trackers(resolved.hash),
-                torrent,
-                resolved.hash,
-            )
 
-    return None  # pragma: no cover - resolved hash always exists
+def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
+    """Return detailed torrent information for a hash or unique prefix, read
+    as `find_torrent` does."""
+    torrent = find_torrent(client, torrent_hash)
+    if torrent is None:
+        return None
+    found = get_field_as_string(torrent, "hash")
+    return _build_torrent_details(
+        client.torrents_trackers(found), torrent, found
+    )
 
 
 @dataclass(frozen=True)
