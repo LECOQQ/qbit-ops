@@ -18,10 +18,12 @@ import re
 import signal
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import Annotated, Any
 
+from anyio.from_thread import check_cancelled
 from mcp.server import MCPServer
 from mcp.server.mcpserver import (
     AcceptedElicitation,
@@ -139,11 +141,23 @@ _INFOHASH = re.compile(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
 
 _plans = actions.PlanStore()
 
+# The tools run in threads, and a client serves one of them at a time.
+_client_in_use = threading.Lock()
 _client_lock = threading.Lock()
 _cached_client: Any | None = None
 # A refused login is final for this process: every later call answers it
 # without sending anything, since qBittorrent bans an address that insists.
 _refused_login: QbitAuthenticationError | None = None
+
+
+@contextmanager
+def _client_to_itself() -> Iterator[None]:
+    """Give the client to one call, or give up a call cancelled meanwhile."""
+    with _client_in_use:
+        # Raised outside a thread of the SDK, where nothing is cancelled.
+        with suppress(RuntimeError):
+            check_cancelled()
+        yield
 
 
 def _client() -> Any:
@@ -247,7 +261,8 @@ def _answer(tool: Callable[..., Any], **kwargs: Any) -> Any:
     )
 
     try:
-        return _call(tool, **kwargs)
+        with _client_to_itself():
+            return _call(tool, **kwargs)
     except PasswordCommandError:
         # The command is not run again in this process. Its program and its
         # file are local paths too.
@@ -583,7 +598,8 @@ def apply_action(
                 "was sent: call preview_action again."
             ),
         }
-    result = actions.apply(client, kept.plan, _remember_refusal)
+    with _client_to_itself():
+        result = actions.apply(client, kept.plan, _remember_refusal)
     if gone := len(kept.plan.changes) - listed:
         result["gone"] = gone
     return result

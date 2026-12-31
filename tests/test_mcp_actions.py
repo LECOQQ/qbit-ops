@@ -249,6 +249,59 @@ def test_an_approved_change_goes_to_the_previewed_torrents(
     assert [sorted(_sent_hashes(call)) for _, call in made] == [hashes]
 
 
+@pytest.mark.parametrize("during", ["torrents_info", "torrents_pause"])
+def test_a_tool_call_waits_for_the_one_that_uses_the_client(
+    monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    fake = _serve(monkeypatch)
+    others: list[threading.Thread] = []
+    waited: list[bool] = []
+    answer = getattr(fake, during)
+
+    def asked_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        entered = threading.Event()
+        use = {"target": server._answer, "args": (lambda _: entered.set(),)}
+        others.append(threading.Thread(**use))
+        others[-1].start()
+        waited.append(not entered.wait(0.2))
+        return answer(*args, **kwargs)
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(client, **_PAUSE)
+        setattr(fake, during, asked_meanwhile)
+        return await _apply(client, previewed["plan_id"])
+
+    result = _run(use, user=_User())
+
+    for other in others:
+        other.join(5)
+    assert result.structured_content["status"] == "sent"
+    assert waited and all(waited)
+    assert not any(other.is_alive() for other in others)
+
+
+@pytest.mark.parametrize("tool", ["library_summary", "apply_action"])
+def test_a_call_cancelled_while_it_waits_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    fake = _serve(monkeypatch)
+
+    async def use(client: Client) -> None:
+        plan_id = (await _preview(client, **_PAUSE))["plan_id"]
+        fake.calls.clear()
+        with server._client_in_use:
+            given = {"plan_id": plan_id} if tool == "apply_action" else {}
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(client.call_tool(tool, given), 0.3)
+            # Answered once the cancellation, sent before, has been read.
+            await client.list_tools()
+
+    # As over stdio: the other mode calls the server with no message sent.
+    _run(use, user=_User(), mode="legacy")
+
+    assert fake.calls == []
+
+
 _REFUSING = {
     "declined": ElicitResult(action="decline"),
     "cancelled": ElicitResult(action="cancel"),
