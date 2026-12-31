@@ -383,6 +383,9 @@ def test_the_redacted_diff_keeps_an_entry_per_hidden_tracker() -> None:
         "RSS-Key: {k}",
         "rsskey%3D{k}",
         "rsskey%3d{k}",
+        "apikey={k}",
+        "API_KEY: {k}",
+        "api-key is {k}",
     ],
 )
 def test_hides_more_forms_of_a_tracker_key(written: str) -> None:
@@ -399,6 +402,9 @@ def test_hides_more_forms_of_a_tracker_key(written: str) -> None:
         "Missrsskey notes",
         "rss-key is invalid",
         "rsskey%3D1",
+        "The API key is invalid2",
+        "api_key is missing",
+        "apikey=1",
     ],
 )
 def test_ordinary_text_stays_readable(text: str) -> None:
