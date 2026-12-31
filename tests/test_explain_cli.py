@@ -8,8 +8,10 @@ real CLI wiring.
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
+from qbit_ops.cli import rendering
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExplainExitCode
 from tests.support import FakeQbitClient, make_torrent
@@ -158,6 +160,27 @@ def test_explain_torrent_table_leads_with_the_answer(
         "",
         f"  Next  qbit-ops torrents start --hash {TORRENT_A} --dry-run",
     ]
+
+
+def test_a_suggested_command_stays_on_one_line_in_80_columns(
+    runner: CliRunner,
+    configure_qbit_backend,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(rendering.console, "width", 80)
+    configure_qbit_backend(client=_client_with_stalled_upload())
+
+    torrent = runner.invoke(app, ["explain", "torrent", "--hash", TORRENT_A])
+    monkeypatch.setattr(rendering.console, "width", 40)
+    tracker = runner.invoke(
+        app, ["explain", "tracker", "--tracker", "tracker.example"]
+    )
+
+    command = f"qbit-ops torrents reannounce --hash {TORRENT_A} --dry-run"
+    assert f"  Next  {command}" in torrent.stdout.splitlines()
+    assert "    qbit-ops trackers inspect --tracker tracker.example" in (
+        tracker.stdout.splitlines()
+    ), tracker.stdout
 
 
 def test_explain_torrent_jsonl_matches_json(
