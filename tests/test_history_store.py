@@ -969,7 +969,8 @@ def test_recorders_of_one_reading_share_the_journal_of_the_day() -> None:
         if not _journal().exists():
             whole.append(hour)
             # As if written when it was read.
-            os.utime(path, (reading.at.timestamp(),) * 2)
+            written = reading.at.timestamp()
+            os.utime(path, (written, written))
         else:
             lines += 1
         assert load_history(path) == load_history(lasting.path)

@@ -230,7 +230,8 @@ def test_an_open_tui_and_the_command_never_count_an_amount_twice(
         assert _sent() == sent
         if journaled and not journal.exists():
             # Written whole: as if when the clock of the test says.
-            os.utime(_path(), (clock.now.timestamp(),) * 2)
+            written = clock.now.timestamp()
+            os.utime(_path(), (written, written))
         clock.forward(2)
     lines = journal.read_bytes().count(b"\n") if journal.exists() else 0
     tui.close()
