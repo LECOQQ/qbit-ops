@@ -236,16 +236,48 @@ def sanitize_tracker_text(text: str) -> str:
 # masking it would garble the message.
 _MASKED_MIN_LENGTH = 8
 _ANNOUNCE_PATHS = frozenset({"announce", "announce.php", "scrape.php"})
-# A word of a host or of a value is a key when it is long and mixes letters
-# and digits.
-_KEY_WORD_PATTERN = re.compile(r"[A-Za-z0-9]{16,}")
+# From how many characters a word can be a key. A shorter one is common in
+# free text, and rare in the name of a host.
+TEXT_KEY_LENGTH = 16
+HOST_KEY_LENGTH = 12
+
+
+def is_key_shaped(word: str, length: int) -> bool:
+    """Say whether a word can be a key: `length` characters that mix letters
+    and digits, or twice as many of one kind, `-` and `_` left out.
+
+    Words and short numbers that those join (`torrent-archive-2024`) are read
+    one by one.
+    """
+    parts = re.split(r"[-_]", word)
+    if not all(
+        part.isalpha() or (part.isdigit() and len(part) <= 4) for part in parts
+    ):
+        parts = ["".join(parts)]
+    return any(
+        len(part) >= (length if _mixes_digits(part) else 2 * length)
+        for part in parts
+    )
+
+
+def _mixes_digits(word: str) -> bool:
+    return any(map(str.isdigit, word)) and any(map(str.isalpha, word))
+
+
+def _joined(word: str) -> str:
+    """A word that sits where only a key would, so that no `-` or `_` makes
+    several words of it."""
+    return word.replace("-", "").replace("_", "")
+
+
+_KEY_WORD_PATTERN = re.compile(rf"[A-Za-z0-9]{{{TEXT_KEY_LENGTH},}}")
 
 
 def _key_words(part: str) -> list[str]:
     return [
         word
         for word in _KEY_WORD_PATTERN.findall(part)
-        if not word.isdigit() and not word.isalpha()
+        if is_key_shaped(word, TEXT_KEY_LENGTH)
     ]
 
 
@@ -259,7 +291,8 @@ _UUID_PATTERN = re.compile(
 # long word of an I2P or an onion address is the host itself.
 _KEY_SHAPE_PATTERN = re.compile(
     r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[a-z0-9]*"
-    r"|(?<![a-z0-9])[a-z0-9]{16,}+(?!\.(?:b32\.i2p|onion)(?![\w.-]))",
+    rf"|(?<![a-z0-9])[a-z0-9]{{{TEXT_KEY_LENGTH},}}+"
+    r"(?!\.(?:b32\.i2p|onion)(?![\w.-]))",
     re.IGNORECASE,
 )
 
@@ -270,7 +303,7 @@ def without_keys(text: str) -> str:
 
     def shown(found: re.Match[str]) -> str:
         word = found.group()
-        return word if word.isalpha() or word.isdigit() else "<key>"
+        return "<key>" if is_key_shaped(word, TEXT_KEY_LENGTH) else word
 
     return _KEY_SHAPE_PATTERN.sub(shown, text)
 
@@ -313,7 +346,10 @@ def _is_a_named_key(found: re.Match[str]) -> bool:
     return (
         not re.search(r"[ \t]", label)
         or without_keys(value) != value
-        or (bool(re.search(r"[:=]", label)) and _is_key_shaped(value))
+        or (
+            bool(re.search(r"[:=]", label))
+            and is_key_shaped(_joined(value), HOST_KEY_LENGTH)
+        )
     )
 
 
@@ -444,7 +480,7 @@ def describe_tracker_url(url: str) -> SafeTrackerIdentity:
     be one is left out.
     """
     read = _read_tracker_url(url)
-    if read.scheme and _is_key_shaped(read.scheme):
+    if read.scheme and is_key_shaped(_joined(read.scheme), HOST_KEY_LENGTH):
         read = replace(read, scheme=None)
     if _reads_as_a_host(url, read.identity):
         return read
@@ -1048,16 +1084,9 @@ def _reads_as_a_host(url: str, host: str) -> bool:
         character if _is_host_character(character) else "."
         for character in unquote(written)
     ).split(".")
-    return not any(map(_is_key_shaped, words))
-
-
-def _is_key_shaped(word: str) -> bool:
-    """Say whether a word is long enough, and mixed enough, to be a key:
-    24 characters, or 12 with both letters and digits, `-` and `_` apart.
-    """
-    bare = word.replace("-", "").replace("_", "")
-    mixed = any(map(str.isdigit, bare)) and any(map(str.isalpha, bare))
-    return len(bare) >= (12 if mixed else 24)
+    return not any(
+        is_key_shaped(_joined(word), HOST_KEY_LENGTH) for word in words
+    )
 
 
 def _is_host_character(character: str) -> bool:

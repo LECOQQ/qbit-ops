@@ -12,7 +12,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
-from qbit_core.features.trackers import sanitize_tracker_text, shown_name
+from qbit_core.features.trackers import (
+    HOST_KEY_LENGTH,
+    is_key_shaped,
+    sanitize_tracker_text,
+    shown_name,
+)
 from qbit_core.qbit.client import failure_text
 from qbit_core.qbit.fields import get_active_tracker_urls, get_field
 from qbit_core.qbit.protocols import (
@@ -185,12 +190,9 @@ def is_recordable_tracker(url: str) -> bool:
         except ValueError:
             return False
         return True
-    for label in host.split("."):
-        word = label.replace("-", "").replace("_", "")
-        mixed = any(map(str.isdigit, word)) and any(map(str.isalpha, word))
-        if len(word) >= 24 or (mixed and len(word) >= 12):
-            return False
-    return True
+    return not any(
+        is_key_shaped(label, HOST_KEY_LENGTH) for label in host.split(".")
+    )
 
 
 def is_recordable_text(text: str) -> bool:

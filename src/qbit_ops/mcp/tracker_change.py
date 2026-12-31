@@ -12,6 +12,7 @@ from qbit_core.features.trackers import (
     has_tracker_host,
     normalize_tracker_host,
     plan_tracker_passkey_replacement,
+    without_keys,
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
@@ -29,8 +30,6 @@ _HOST = re.compile(
 )
 # The `xn--` form of a name can hold long words of letters and digits.
 _PUNYCODE_LABEL = re.compile(r"(?<![^.])xn--[a-z0-9-]+", re.IGNORECASE)
-_LONG_WORD = re.compile(r"[A-Za-z0-9]{16,}")
-_KEY_SEGMENT = re.compile(r"(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{16,}")
 # A path word a command may repeat: anything else can be a secret.
 _PATH_WORDS = frozenset({"", "announce", "announce.php", "tracker"})
 _KEY_NAMES = frozenset({"passkey", "torrent_pass", "authkey"})
@@ -64,13 +63,11 @@ def check_host(value: str, parameter: str) -> str:
         "xn-- form. Do not paste an announce address or a passkey in this "
         "conversation: the command asks for the key at a hidden prompt."
     )
+    named = _PUNYCODE_LABEL.sub("", text)
     if (
         len(text) > 253
         or not _HOST.fullmatch(text)
-        or any(
-            not word.isalpha() and not word.isdigit()
-            for word in _LONG_WORD.findall(_PUNYCODE_LABEL.sub("", text))
-        )
+        or without_keys(named) != named
     ):
         raise refusal
     try:
@@ -222,7 +219,7 @@ def _passkey_form(url: str) -> str | None:
         return ""
     query = ""
     in_path = [
-        index for index in keys if _KEY_SEGMENT.fullmatch(segments[index])
+        index for index in keys if without_keys(segments[index]) == "<key>"
     ]
     if not keys and len(names) == 1:
         query = f"{names[0]}={PASSKEY_PLACEHOLDER}"

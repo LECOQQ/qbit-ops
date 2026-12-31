@@ -17,6 +17,7 @@ from qbit_core.features.backup import (
     redact_backup_diff,
 )
 from qbit_core.features.history import HistoryEvent
+from qbit_core.features.torrent_import import parse_add_source
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     BulkTorrentChange,
@@ -35,6 +36,7 @@ from qbit_core.features.trackers import (
     tracker_host_or_none,
     without_keys,
 )
+from qbit_core.features.undo import is_recordable_tracker
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest
 from qbit_ops.cli import rendering
@@ -443,6 +445,59 @@ NAMES = Path(__file__).parent / "fixtures" / "ordinary_torrent_names.txt"
 def test_a_host_without_a_key_stays_whole(host: str) -> None:
     assert without_keys(host) == host
     assert without_keys(f"{HEX_KEY}.{host}") == f"<key>.{host}"
+
+
+def _shown_by_each_reader(host: str) -> tuple[bool, bool, bool, bool]:
+    """Whether a page, `torrents add`, an MCP argument and the journal each
+    take `host` for the name of a host."""
+    source = parse_add_source(f"https://{host}/a.torrent")
+    try:
+        taken = tracker_change.check_host(host, "tracker") == host
+    except ValueError:
+        taken = False
+    return (
+        without_keys(host) == host,
+        source.host == host,
+        taken,
+        is_recordable_tracker(f"https://{host}/announce"),
+    )
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "torrent-archive-2024.example",
+        "open-tracker-01.example",
+        "the-old-tracker-of-free-software-images.example",
+        "tracker2.example",
+    ],
+)
+def test_every_reader_takes_an_ordinary_host_for_one(host: str) -> None:
+    assert _shown_by_each_reader(host) == (True, True, True, True)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        HEX_KEY,
+        "0a1b2c3d4e5f6a7b",
+        "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d",
+        "abcdefgh" * 4,
+    ],
+)
+def test_every_reader_takes_a_key_in_a_host_for_one(label: str) -> None:
+    host = f"{label}.tracker.example"
+
+    assert _shown_by_each_reader(host) == (False, False, False, False)
+
+
+@pytest.mark.parametrize("label", ["a1b2c3d4e5f6", "a1b2-c3d4-e5f6"])
+def test_an_address_hides_a_shorter_key_than_a_page_does(
+    label: str,
+) -> None:
+    host = f"{label}.tracker.example"
+
+    assert _shown_by_each_reader(host) == (True, False, True, False)
 
 
 @pytest.mark.parametrize(

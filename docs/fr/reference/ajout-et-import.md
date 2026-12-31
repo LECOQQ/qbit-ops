@@ -4,7 +4,7 @@ description: "Ajoutez des liens magnet, des URL et des fichiers .torrent, ou imp
 lang: fr
 translation: reference/adding-and-importing/
 ---
-<!-- translates: docs/reference/adding-and-importing.md 5282c6b0af9b -->
+<!-- translates: docs/reference/adding-and-importing.md 4f32dabad06c -->
 
 # Ajout et import
 
@@ -41,10 +41,10 @@ minuscules.
 - Le résultat dit `added`, `sent` (une URL pas encore téléchargée), `pending`
   ou `failed`.
 - L'aperçu désigne un magnet par son nom et son hash, et une URL par son hôte.
-  Un sous-domaine n'est masqué qu'à partir de 16 caractères dont au
-  moins un chiffre :
-  **une clé plus courte, ou faite uniquement de lettres, s'affiche.** Ce que
-  vous tapez reste dans l'historique de votre shell.
+  Un sous-domaine est masqué à partir de 12 caractères qui mêlent lettres et
+  chiffres, ou de 24 d'une seule sorte : **une clé plus courte s'affiche.** Des
+  mots et des nombres courts reliés par `-`, comme `torrent-archive-2024`,
+  s'affichent aussi. Ce que vous tapez reste dans l'historique de votre shell.
 
 ## 📥 Importer des fichiers `.torrent`
 
