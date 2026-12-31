@@ -238,6 +238,16 @@ def test_a_listed_hash_resolves_like_a_single_one() -> None:
     ]
 
 
+def test_a_listed_v2_torrent_answers_to_its_whole_hash() -> None:
+    whole = "ab" * 32
+    torrents = [*HEX_TORRENTS, {"hash": whole[:40], "infohash_v2": whole}]
+
+    for named in (whole, whole[:40], whole[:50]):
+        request = SelectionRequest(listed=parse_hash_list(named))
+        matched = select_from_items(torrents, request).matched
+        assert [one.hash for one in matched] == [whole[:40]]
+
+
 def test_an_unknown_listed_hash_refuses_the_whole_list() -> None:
     with pytest.raises(UnknownListedHashError) as raised:
         _select_listed("ff00\n\nabc0")

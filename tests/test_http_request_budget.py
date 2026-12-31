@@ -32,6 +32,7 @@ from tests.support import make_torrent
 
 _FOLDERS = 8
 _ONE = "0a" + "0" * 38
+_TWO_V2 = "02" + "0" * 62
 
 _VERSION = "app/version"
 _API_VERSION = "app/webapiVersion"
@@ -74,6 +75,7 @@ class _Library:
 
     def info(self, asked: dict[str, str]) -> list[dict[str, Any]]:
         wanted = asked.get("hashes")
+        # A whole v2 hash finds nothing, as on qBittorrent.
         found = [
             torrent
             for torrent in self.torrents
@@ -261,15 +263,26 @@ def test_the_api_version_of_an_updated_server_is_asked_again(
         (_ONE, [1], True),
         (_ONE.upper(), [1], True),
         (_ONE[:2], [60], True),
+        (_TWO_V2, [1], True),
+        (_TWO_V2[:50], [60], True),
         ("f" * 40, [0, 60], False),
-        (_ONE + "0" * 24, [60], False),
+        (_ONE + "0" * 24, [1, 60], False),
     ],
-    ids=["whole", "upper case", "prefix", "unknown", "v2"],
+    ids=[
+        "whole",
+        "upper case",
+        "prefix",
+        "v2",
+        "v2 prefix",
+        "unknown",
+        "v1 and more",
+    ],
 )
 def test_a_whole_hash_reads_its_torrent_alone(
     web: FakeWebApi, command: str, asked: str, listed: list[int], found: bool
 ) -> None:
     library = _hold(web, 60)
+    library.torrents[1]["infohash_v2"] = _TWO_V2
 
     result = CliRunner().invoke(app, [*command.split(), "--hash", asked])
 

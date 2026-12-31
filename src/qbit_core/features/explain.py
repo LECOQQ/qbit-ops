@@ -19,6 +19,7 @@ from typing import Any, assert_never
 
 from qbit_core.features.torrents import (
     _judged_tracker,
+    _read_by_hash,
     build_torrent_filter,
     compute_torrent_tracker_health,
     find_torrent,
@@ -267,15 +268,15 @@ def explain_torrent_by_hash(
 
     `with_paths=False` leaves every folder of the server out of the report.
     """
-    wanted = torrent_hash.strip().lower()
-    matches = client.torrents_info(torrent_hashes=[wanted]) if wanted else []
-    for torrent in matches:
-        found = get_field_as_string(torrent, "hash")
-        if found.lower() == wanted:
-            return _explain_listed_torrent(
-                client, torrent, found, with_paths=with_paths
-            )
-    return None
+    found = _read_by_hash(client, [torrent_hash])
+    if not found:
+        return None
+    return _explain_listed_torrent(
+        client,
+        found[0],
+        get_field_as_string(found[0], "hash"),
+        with_paths=with_paths,
+    )
 
 
 def read_queue_preferences(client: Any, torrent_item: Any) -> Any | None:

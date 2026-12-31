@@ -135,7 +135,7 @@ _FIND_TORRENTS_DESCRIPTION = (
 )
 
 
-_INFOHASH = re.compile(r"[0-9a-fA-F]{40}")
+_INFOHASH = re.compile(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
 
 _plans = actions.PlanStore()
 
@@ -330,7 +330,7 @@ def _one_torrent(tool: Callable[..., Any], torrent_hash: str) -> Any:
     if not _INFOHASH.fullmatch(torrent_hash.strip()):
         raise ToolError(
             "Malformed torrent hash: give the full infohash, "
-            "40 hexadecimal characters."
+            "40 hexadecimal characters, or 64 for a v2 torrent."
         )
     found = _answer(tool, torrent_hash=torrent_hash)
     if found is None:

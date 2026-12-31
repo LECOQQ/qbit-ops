@@ -425,10 +425,8 @@ def inspect_torrent(client: Any, torrent_hash: str) -> dict[str, Any] | None:
     find one torrent kept the *output* bounded while leaving the *input*
     unbounded -- invisible to the model, and very real for the instance.
     """
-    wanted = torrent_hash.strip().lower()
-    for snapshot in list_torrent_snapshots(client, hashes=[wanted]):
-        if snapshot.hash.lower() == wanted:
-            return _full(snapshot)
+    for snapshot in list_torrent_snapshots(client, hashes=[torrent_hash]):
+        return _full(snapshot)
     return None
 
 

@@ -127,6 +127,14 @@ class AmbiguousTorrentHashError(TorrentSelectorError):
         )
 
 
+def whole_hash(torrent: Any) -> str:
+    """The hash of a torrent in lowercase, whole for a v2 one: qBittorrent
+    lists it by the first 40 characters."""
+    listed = get_field_as_string(torrent, "hash").lower()
+    whole = get_field_as_string(torrent, "infohash_v2").lower()
+    return whole if listed and whole.startswith(listed) else listed
+
+
 def resolve_torrent_hash(
     torrents: Iterable[Any],
     value: str,
@@ -146,13 +154,10 @@ def resolve_torrent_hash(
 
     candidates: list[ResolvedTorrent] = []
     for torrent in torrents:
-        torrent_hash = get_field_as_string(torrent, "hash")
-        if torrent_hash == "":
-            continue
-        if torrent_hash.lower().startswith(normalized_value):
+        if whole_hash(torrent).startswith(normalized_value):
             candidates.append(
                 ResolvedTorrent(
-                    hash=torrent_hash,
+                    hash=get_field_as_string(torrent, "hash"),
                     name=get_field_as_string(torrent, "name"),
                 )
             )
@@ -910,7 +915,7 @@ def _select_listed(
 
     by_hash: dict[str, Any] = {}
     for torrent in torrents:
-        torrent_hash = get_field_as_string(torrent, "hash").lower()
+        torrent_hash = whole_hash(torrent)
         if torrent_hash:
             by_hash[torrent_hash] = torrent
     known = sorted(by_hash)

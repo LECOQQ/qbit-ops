@@ -535,6 +535,24 @@ def test_a_known_hash_is_answered_as_before(
     assert content == {"result": getattr(tools, body)(client, "a" * 40)}
 
 
+@pytest.mark.parametrize("name", ["inspect_torrent", "explain_torrent"])
+def test_a_v2_torrent_is_found_by_its_whole_hash(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    listed, whole = "a" * 40, "a" * 40 + "b" * 24
+    _serve(
+        monkeypatch,
+        FakeQbitClient(torrents=[make_torrent(hash=listed, infohash_v2=whole)]),
+    )
+
+    found = _ask(name, {"torrent_hash": whole.upper()})
+
+    assert found == _ask(name, {"torrent_hash": listed})
+    assert not found[0]
+    is_error, text, _ = _ask(name, {"torrent_hash": listed + "c" * 24})
+    assert is_error and "not found" in text
+
+
 def _failing_with(error: Exception) -> FakeQbitClient:
     class _Failing(FakeQbitClient):
         def torrents_info(self, *args: object, **kwargs: object):
