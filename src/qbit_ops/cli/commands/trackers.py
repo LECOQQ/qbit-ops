@@ -35,7 +35,6 @@ from qbit_core.features.trackers import (
     plan_tracker_replacement,
     without_keys,
 )
-from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.sorting import SortDirection
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import (
@@ -379,7 +378,6 @@ def add_if_present(
             error_boundary.fail(cli_message(error))
 
     run_mutation(
-        operation=MutationOperation.TRACKERS_ADD_IF_PRESENT,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
@@ -1060,7 +1058,6 @@ def replace(
             error_boundary.fail(cli_message(error))
 
     run_mutation(
-        operation=MutationOperation.TRACKERS_REPLACE,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
@@ -1376,7 +1373,6 @@ def replace_tracker_passkey_command(
             raise
 
     run_mutation(
-        operation=MutationOperation.TRACKERS_REPLACE_PASSKEY,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_source,
@@ -1580,7 +1576,6 @@ def remove(
             error_boundary.fail(cli_message(error))
 
     run_mutation(
-        operation=MutationOperation.TRACKERS_REMOVE,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched_tracker,

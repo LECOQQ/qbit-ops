@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from qbit_core.config import QbitConfig
 from qbit_core.errors import QbitAuthenticationError, QbitConnectionError
@@ -33,6 +33,7 @@ from qbit_core.qbit.fields import (
     get_field_as_tag_list,
     is_disabled_tracker,
 )
+from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import read_item_trackers
 from qbit_core.shared.private_file import write_private_text
 
@@ -815,6 +816,8 @@ class BackupRestoreTrackerChange:
 
 @dataclass(frozen=True)
 class BackupRestorePlan:
+    operation: ClassVar = MutationOperation.BACKUP_RESTORE
+
     matched: int
     unmatched_hashes: tuple[str, ...]
     categories_to_create: tuple[str, ...]

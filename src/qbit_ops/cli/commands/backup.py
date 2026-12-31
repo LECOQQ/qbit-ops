@@ -20,7 +20,6 @@ from qbit_core.features.backup import (
     write_export_file,
 )
 from qbit_core.features.status import read_server_versions
-from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import private_mode_note
 from qbit_ops import __version__
 from qbit_ops.cli import error_boundary, fleet, rendering
@@ -341,7 +340,6 @@ def restore_backup(
                 )
 
     applied = run_mutation(
-        operation=MutationOperation.BACKUP_RESTORE,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.matched + plan.rules_matched,

@@ -1667,7 +1667,7 @@ def test_a_preview_says_what_undo_will_not_give_back(
     window: Any = shell.stage.window
     plan = window._change.shown.plan
     lasting = irreversible_reason(operation)
-    foretold = foretold_notes(operation, plan)
+    foretold = foretold_notes(plan)
     notes = (lasting,) if lasting else foretold
 
     assert notes

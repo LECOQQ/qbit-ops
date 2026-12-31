@@ -25,7 +25,6 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
 )
 from qbit_core.qbit.client import went_unanswered
-from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.parsers import format_byte_rate, parse_rate
 from qbit_core.shared.selection import TorrentFilter, normalize_tags
 from qbit_ops.changes_store import record_and_apply
@@ -54,14 +53,6 @@ _VERBS = {
     "tag_add": "add tags to",
     "tag_remove": "remove tags from",
     "throttle": "set rate limits on",
-}
-_OPERATIONS = {
-    "pause": MutationOperation.TORRENTS_PAUSE,
-    "start": MutationOperation.TORRENTS_START,
-    "reannounce": MutationOperation.TORRENTS_REANNOUNCE,
-    "tag_add": MutationOperation.TORRENTS_TAG_ADD,
-    "tag_remove": MutationOperation.TORRENTS_TAG_REMOVE,
-    "throttle": MutationOperation.TORRENTS_THROTTLE,
 }
 _COMMANDS = {
     "pause": "pause",
@@ -456,7 +447,6 @@ def apply(
     try:
         record_and_apply(
             client,
-            _OPERATIONS[planned.action],
             planned,
             lambda: apply_bulk_torrent_action(client, planned),
             warn=warnings.append,

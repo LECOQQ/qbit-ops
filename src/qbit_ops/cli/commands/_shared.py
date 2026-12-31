@@ -73,7 +73,6 @@ def _status_after_apply(
 
 
 def _warned_and_journaled(
-    operation: MutationOperation,
     record: tuple[Any, Any],
     apply_fn: Callable[[], object],
     incomplete: Callable[[], bool] | None,
@@ -85,13 +84,12 @@ def _warned_and_journaled(
     the change journal, `recheck()` run first. `in_question` is what the
     question to come already says."""
     client, plan = record
-    for note in foretold(operation, plan):
+    for note in foretold(plan):
         if note != in_question:
             rendering.print_warning(note)
     journaled = partial(
         record_and_apply,
         client,
-        operation,
         plan,
         apply_fn,
         warn=rendering.print_warning,
@@ -109,7 +107,6 @@ def _warned_and_journaled(
 
 def run_mutation(
     *,
-    operation: MutationOperation,
     dry_run: bool,
     assume_yes: bool,
     matched: int,
@@ -143,7 +140,8 @@ def run_mutation(
     that the server did not take them all: the summary then reads
     `INCOMPLETE` and nothing says "Applied.". `unanswered()` says that one
     of them was left without an answer. `record` is the client and
-    the plan the change journal reads before `apply_fn` runs.
+    the plan the change journal reads before `apply_fn` runs; the plan says
+    which operation it is.
     `recheck()` runs just before, after any question, and exits when the
     plan no longer holds. `then(applied)` is what the command does once the
     plan is settled. Over several instances nothing is applied here: the
@@ -151,6 +149,7 @@ def run_mutation(
     one confirmation of them all, which `question_start` opens. A preview
     ends on how to apply it.
     """
+    operation: MutationOperation = record[1].operation
     policy = ExecutionPolicy(
         dry_run=dry_run,
         assume_yes=assume_yes,
@@ -194,7 +193,6 @@ def run_mutation(
     )
     prepare = partial(
         _warned_and_journaled,
-        operation,
         record,
         apply_fn,
         incomplete,

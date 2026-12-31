@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -45,6 +46,8 @@ _KEYED = f"https://keyed.example/{_OLD_KEY}/announce"
 _ONE = ["--hash", _FIRST]
 _APPLY = ["--no-dry-run", "--yes"]
 _MAY_BE_MADE = "may still have been made"
+# The journal reads nothing for it.
+_ANY_CHANGE = SimpleNamespace(operation=MutationOperation.TORRENTS_REANNOUNCE)
 
 # What is typed -> the request that makes the change.
 _WRITES: dict[str, tuple[list[str], str]] = {
@@ -273,9 +276,7 @@ def test_a_version_read_before_a_change_is_not_the_change(
         except Exception as error:
             raised.append(error)
 
-    record_and_apply(
-        client, MutationOperation.TORRENTS_REANNOUNCE, None, change, warn=print
-    )
+    record_and_apply(client, _ANY_CHANGE, change, warn=print)
 
     # Asked twice, as outside a change; the pause leaves only after it.
     assert _sent(web) == (["torrents/stop"] if lost == 1 else [])
@@ -301,9 +302,7 @@ def test_a_read_lost_during_a_delete_with_data_is_sent_again(
         applied.append(apply_bulk_torrent_action(client, plan))
         return applied[0]
 
-    assert record_and_apply(
-        client, MutationOperation.TORRENTS_DELETE, plan, change, warn=print
-    )
+    assert record_and_apply(client, plan, change, warn=print)
 
     assert web.asked.count(read) == 2
     assert _sent(web) == ["torrents/delete"]
@@ -635,8 +634,6 @@ def test_a_read_meant_to_be_sent_once_is_so_during_a_change(
         web.failing["torrents/info"] = [0]
         assert len(client.torrents_info()) == 2
 
-    assert record_and_apply(
-        client, MutationOperation.TORRENTS_REANNOUNCE, None, change, warn=print
-    )
+    assert record_and_apply(client, _ANY_CHANGE, change, warn=print)
     web.failing["torrents/info"] = [0]
     assert len(client.torrents_info()) == 2

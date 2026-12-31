@@ -432,7 +432,6 @@ def undo_command(
 
     marked = False
     applied = run_mutation(
-        operation=MutationOperation.UNDO,
         dry_run=dry_run,
         assume_yes=assume_yes,
         matched=plan.scanned,
