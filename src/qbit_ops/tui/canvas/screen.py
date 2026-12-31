@@ -17,6 +17,12 @@ from textual.widget import Widget
 from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.frame import Cell, Frame, changes
 from qbit_ops.tui.canvas.shell import Shell
+from qbit_ops.tui.canvas.stage import DRIFTING, MOVING
+
+#: The timer comes a little before or after its time. What is drawn every
+#: turn or two is drawn then: waiting for the turn after would halve its
+#: speed. A longer wait is for a change, which must have happened.
+_EARLY = MOVING / 4
 
 
 @lru_cache(8192)
@@ -76,7 +82,8 @@ class CanvasScreen(Widget, can_focus=True):
         frame = self.shell.draw(width, height)
         spans = changes(self._frame, frame)
         self._frame = frame
-        self._due = now + self.shell.pace()
+        pace = self.shell.pace()
+        self._due = now + pace - (_EARLY if pace <= DRIFTING else 0)
         # Textual sends a line from its first column for each region of it:
         # the runs of a line go as one.
         lines: dict[int, Region] = {}
