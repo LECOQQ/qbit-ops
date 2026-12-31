@@ -1076,12 +1076,16 @@ def _matches_state(torrent: Any, filters: TorrentFilter) -> bool:
         or filters.errored is not None
     )
     state = _known_state(torrent) if needs_state else None
-    group = None if state is None else classify_torrent_state(state)
+    group = None
+    if state is not None:
+        rate = get_optional_int(torrent, "dlspeed")
+        group = classify_torrent_state(state, rate)
 
     if filters.states and group not in filters.states:
         return False
     # Excluding a direction still excludes its stopped torrents: a narrower
-    # `--state` must never widen what `--exclude-state` leaves selected.
+    # `--state` must never widen what `--exclude-state` leaves selected. A
+    # forced download is excluded with the others, whatever its rate.
     if state is not None and not {
         group,
         classify_torrent_direction(state),

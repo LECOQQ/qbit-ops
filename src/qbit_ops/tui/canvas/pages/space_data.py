@@ -784,7 +784,10 @@ def _quiet(torrent: TorrentSnapshot, now: datetime) -> bool:
     days = _days_unasked(torrent, now)
     if days is None or days < _QUIET_DAYS:
         return False
-    return torrent.state_group != "downloading" and torrent.state != "stalledDL"
+    return torrent.state_group != "downloading" and torrent.state not in (
+        "stalledDL",
+        "forcedDL",
+    )
 
 
 def lit_by(

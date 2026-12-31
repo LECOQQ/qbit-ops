@@ -38,7 +38,7 @@ on stderr.
 
 A finished torrent nobody asks for is no problem: `status` counts it among
 the stalled ones and exits `0`, and so does `explain torrent`. A stalled
-download is a warning for both.
+download is a warning for both, and so is a forced one that receives nothing.
 
 `explain torrent` also reads the trackers, which `status` does not. It exits
 `1` when every enabled one:

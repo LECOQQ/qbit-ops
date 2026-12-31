@@ -4,7 +4,7 @@ description: "Tous les filtres de qbit-ops sur une page : catégorie, tag, éta
 lang: fr
 translation: FILTERS/
 ---
-<!-- translates: docs/FILTERS.md d4269b4f9c66 -->
+<!-- translates: docs/FILTERS.md 83cbdd9940d6 -->
 
 # Filtres
 
@@ -73,7 +73,7 @@ la sélection : votre bibliothèque a pu changer depuis l'aperçu.
 | `--incomplete` | | dont le téléchargement n'est pas terminé |
 | `--active` | | non arrêtés, même à 0 B/s |
 | `--inactive` | | arrêtés |
-| `--stalled` | | bloqués |
+| `--stalled` | | bloqués, ou forcés et qui ne reçoivent rien |
 | `--errored` | | en erreur, ou avec des fichiers manquants |
 
 ### Dates et durées

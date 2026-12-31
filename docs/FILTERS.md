@@ -70,7 +70,7 @@ have changed since the preview.
 | `--incomplete` | | whose download is not finished |
 | `--active` | | not stopped, even at 0 B/s |
 | `--inactive` | | stopped |
-| `--stalled` | | stalled |
+| `--stalled` | | stalled, or forced and receiving nothing |
 | `--errored` | | in error, or with missing files |
 
 ### Time

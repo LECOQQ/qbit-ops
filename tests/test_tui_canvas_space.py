@@ -463,13 +463,18 @@ def test_a_block_that_needs_someone_says_so_without_its_colour() -> None:
     assert [_marks(shell, n) for n in (1, 3, 4)] == ["✓", "✓×?", "✓!"]
 
 
-def test_a_block_that_no_switch_lights_keeps_its_sign_to_itself() -> None:
+@pytest.mark.parametrize("waits", ["stalledDL", "forcedDL"])
+def test_a_block_that_no_switch_lights_keeps_its_sign_to_itself(
+    waits: str,
+) -> None:
     client = _client()
     client.torrents[2]["last_activity"] = int(time.time())
+    client.torrents[3] |= {"state": waits, "last_activity": 1_600_000_000}
     shell = _space(client, "f", "down", "space", "enter")
 
     assert _page(shell).switched == (False, True)
     assert _marks(shell, 3) == "?"
+    assert _marks(shell, 4) == ""
 
 
 def test_the_same_library_gives_the_same_image_in_any_order() -> None:

@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 3c07d4fc9c66 -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 4a4de9698262 -->
 
 # Erreurs et codes de sortie
 
@@ -41,7 +41,7 @@ ils affichent `offline` sur stdout et rien sur stderr.
 Un torrent terminé que personne ne demande n'est pas un problème : `status`
 le compte parmi les torrents bloqués et sort avec le code `0`, et
 `explain torrent` aussi. Un téléchargement bloqué est un avertissement pour les
-deux.
+deux, et un téléchargement forcé qui ne reçoit rien aussi.
 
 `explain torrent` lit aussi les trackers, ce que `status` ne fait pas. Il sort
 avec le code `1` quand tous ceux qui sont activés :
