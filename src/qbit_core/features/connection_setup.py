@@ -86,13 +86,18 @@ class EnvFileExistsError(QbitCoreError):
 
 
 def build_connection_config(
-    *, host: str, username: str = "", password: str = "", api_key: str = ""
+    *,
+    host: str,
+    username: str = "",
+    password: str | None = "",
+    api_key: str = "",
 ) -> QbitConfig:
     """Normalize raw inputs into a writable `QbitConfig`.
 
     A non-blank `api_key` is the credential, and `username` and `password`
-    are then not read. Strips each value the way `load_qbit_config` does on
-    read, and rejects anything that would not survive the write/read round
+    are then not read. `password=None` says that something else gives it:
+    none is then written. Strips each value the way `load_qbit_config` does
+    on read, and rejects anything that would not survive the write/read round
     trip.
     """
     if api_key.strip():
@@ -103,7 +108,9 @@ def build_connection_config(
     return QbitConfig(
         host=_normalize(HOST_VARIABLE, host),
         username=_normalize(USER_VARIABLE, username),
-        password=_normalize(PASSWORD_VARIABLE, password),
+        password=(
+            "" if password is None else _normalize(PASSWORD_VARIABLE, password)
+        ),
     )
 
 
@@ -157,7 +164,8 @@ def render_env_file(config: QbitConfig) -> str:
         values[API_KEY_VARIABLE] = config.api_key
     else:
         values[USER_VARIABLE] = config.username
-        values[PASSWORD_VARIABLE] = config.password
+        if config.password:
+            values[PASSWORD_VARIABLE] = config.password
     lines = [
         render_env_line(variable, value) for variable, value in values.items()
     ]
