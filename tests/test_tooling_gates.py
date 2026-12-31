@@ -125,6 +125,29 @@ def test_the_commit_subject_hook_is_installed_and_refuses_a_long_subject() -> (
     assert violation("fix: " + "x" * (MAX_SUBJECT - 4)) is not None
 
 
+@pytest.mark.parametrize(
+    "step",
+    [
+        "- run: pipx install poetry",
+        "- run: pip install --upgrade 'poetry'",
+        "- uses: snok/install-poetry@v1\n        with:\n          x: true",
+    ],
+    ids=["pipx", "pip", "action"],
+)
+def test_a_poetry_installed_with_no_version_is_refused(
+    step: str, tmp_path: Path
+) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "a.yml").write_text(
+        f"jobs:\n  a:\n    steps:\n      {step}\n", encoding="utf-8"
+    )
+
+    assert [problem.split(": ", 1)[1] for problem in check(tmp_path)] == [
+        "Poetry is installed with no version; read .poetry-version"
+    ]
+
+
 def test_the_project_follows_its_own_version_pins() -> None:
     assert check(REPO_ROOT) == []
 

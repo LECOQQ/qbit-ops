@@ -79,16 +79,10 @@ jobs:
         with:
           python-version-file: .python-version
 
-      - name: Read the Poetry version
-        id: poetry
-        run: echo "version=$(cat .poetry-version)" >> "$GITHUB_OUTPUT"
-
+      # From PyPI, whose downloads pip tries again: the installer of Poetry comes
+      # from a server that answers 503 now and then, and failed the job at once.
       - name: Install Poetry
-        uses: snok/install-poetry@a783c322200f0519c7926aa6faa857c4e23e9263 # v1
-        with:
-          version: ${{ steps.poetry.outputs.version }}
-          virtualenvs-create: true
-          virtualenvs-in-project: true
+        run: pipx install "poetry==$(cat .poetry-version)"
 
       - name: Verify the declared version agrees with the release tag
         # Reuses the repository's existing version-consistency check

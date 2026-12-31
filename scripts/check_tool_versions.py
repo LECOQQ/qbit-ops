@@ -17,7 +17,8 @@ and this script refuses what contradicts them:
    Python versions is the one literal allowed: it must hold the pin;
 5. a `.poetry-version` that is not an exact `X.Y.Z`, or a Dockerfile or
    workflow that writes a Poetry version (`poetry==2.1`, `poetry>=2`, a
-   `version:` input of `snok/install-poetry`) instead of reading that file.
+   `version:` input of `snok/install-poetry`) instead of reading that file,
+   or that installs Poetry without naming any version.
 
 Only the standard library is used: the script also serves the Node stacks.
 """
@@ -59,6 +60,10 @@ PNPM_VERSION = re.compile(r"^\s*version\s*:\s*\S")
 PNPM_ACTION = "pnpm/action-setup"
 POETRY_ACTION = "snok/install-poetry"
 POETRY_LITERAL = re.compile(r"\bpoetry\s*(?:==|>=|<=|~=|!=|<|>)\s*\d")
+POETRY_UNPINNED = re.compile(
+    r"\b(?:pipx|pip3?|uv tool)\s+install\b(?:\s+-\S+)*"
+    r"\s+[\"']?poetry[\"']?(?=\s|$)"
+)
 POETRY_EXACT = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -234,8 +239,8 @@ def check_workflows(root: Path) -> list[str]:
     return problems
 
 
-def _literal_version_lines(lines: list[str], uses_number: int) -> list[int]:
-    """Line numbers of a literal ``version`` input in the step of an action."""
+def _version_lines(lines: list[str], uses_number: int) -> list[int]:
+    """Line numbers of the ``version`` input in the step of an action."""
     uses = lines[uses_number - 1]
     indent = len(uses) - len(uses.lstrip(" -"))
     found: list[int] = []
@@ -245,10 +250,17 @@ def _literal_version_lines(lines: list[str], uses_number: int) -> list[int]:
         if (
             PNPM_VERSION.match(line)
             and len(line) - len(line.lstrip(" ")) > indent
-            and not line.split(":", 1)[1].strip().startswith("${{")
         ):
             found.append(offset)
     return found
+
+
+def _literal_version_lines(lines: list[str], uses_number: int) -> list[int]:
+    return [
+        offset
+        for offset in _version_lines(lines, uses_number)
+        if not lines[offset - 1].split(":", 1)[1].strip().startswith("${{")
+    ]
 
 
 def _pnpm_version(lines: list[str], uses_number: int, where: str) -> list[str]:
@@ -285,6 +297,13 @@ def check_poetry(root: Path) -> list[str]:
             if POETRY_LITERAL.search(line):
                 problems.append(
                     f"{where}: a Poetry version is written here; the pin is"
+                    " .poetry-version"
+                )
+            elif POETRY_UNPINNED.search(line) or (
+                POETRY_ACTION in line and not _version_lines(lines, number)
+            ):
+                problems.append(
+                    f"{where}: Poetry is installed with no version; read"
                     " .poetry-version"
                 )
             elif POETRY_ACTION in line:
