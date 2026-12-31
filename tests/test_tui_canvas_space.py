@@ -1270,7 +1270,8 @@ async def test_a_read_under_way_is_neither_weighed_again_nor_left_running(
         assert weighed == [False]
 
         await pilot.press(key)
-        await pilot.pause(0.2)
+        # The clock tells the read under way that it is given up.
+        await until(lambda: app._freed_aim == app.shell.page.wants_freed())
         release.set()
         if key == "right":
             await until(lambda: state.freed.value is not None)
