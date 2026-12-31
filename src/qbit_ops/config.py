@@ -731,9 +731,12 @@ def unused_secret_reason(
             f"{winning[0]} is exported by this shell and wins over the file. "
             "Unset it, then start qbit-ops again."
         )
+    if with_key or _set_by_the_shell(saved.password_command):
+        # Empty, or it would have won: the shell turns the file's off.
+        return None
     read = instance_variables(name, listing)
     command = normalize_value(values.get(read.password_command) or "")
-    if with_key or not command or _command_removed(text, values, read, host):
+    if not command or _command_removed(text, values, read, host):
         return None
     return (
         f"{read.password_command} gives this password: a typed one would not "

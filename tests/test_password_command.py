@@ -361,6 +361,21 @@ def test_an_empty_export_turns_the_command_of_the_file_off(
     )
 
 
+def test_a_typed_password_is_used_where_an_empty_export_turns_it_off(
+    tmp_path, command, monkeypatch
+):
+    _user_file(tmp_path, **_login(QBIT_PASSWORD_COMMAND=command.line()))
+
+    def reason() -> str | None:
+        return config.unused_secret_reason(
+            "default", "default", HOST, with_key=False
+        )
+
+    assert "QBIT_PASSWORD_COMMAND gives this password" in (reason() or "")
+    monkeypatch.setenv("QBIT_PASSWORD_COMMAND", "")
+    assert reason() is None
+
+
 def test_an_api_key_leaves_the_command_alone(tmp_path, command):
     _user_file(
         tmp_path,
