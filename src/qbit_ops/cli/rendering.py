@@ -23,7 +23,7 @@ from collections.abc import (
 )
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
@@ -671,7 +671,7 @@ def _build_summary_table(
     table.add_column(
         style="bold cyan", overflow="fold" if path_labels else "ellipsis"
     )
-    table.add_column()
+    table.add_column(overflow="fold")
 
     if _sections is not None:
         rows = {"instance": _sections.instance, **rows}
@@ -2701,20 +2701,24 @@ def render_tracker_status(
 def print_torrent_details(report: dict[str, Any]) -> None:
     print_summary(
         {
+            "name": shown_name(report["name"]),
+            "hash": report["hash"],
             "state": report["state"],
             "progress": _format_percentage(report["progress"]),
             "ratio": f"{report['ratio']:.2f}",
-            "size": report["size"],
+            "size": format_bytes(report["size"]),
             "save_path": report["save_path"],
             "category": report["category"],
             "added_on": (
                 UNKNOWN_METRIC_LABEL
                 if report["added_on"] is None
-                else report["added_on"]
+                else datetime.fromtimestamp(report["added_on"], UTC).strftime(
+                    "%Y-%m-%d %H:%M:%S UTC"
+                )
             ),
             "active_trackers": report["active_tracker_count"],
         },
-        title=f"Torrent: {shown_name(report['name'])} ({report['hash']})",
+        title="Torrent",
     )
 
     if report["trackers"]:

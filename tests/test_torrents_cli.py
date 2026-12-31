@@ -22,6 +22,27 @@ def _collapse_whitespace(text: str) -> str:
     return "".join(text.split())
 
 
+def test_inspect_shows_a_whole_name_and_values_people_read(
+    monkeypatch: pytest.MonkeyPatch,
+    runner: CliRunner,
+    configure_qbit_backend,
+) -> None:
+    name = "Example.Documentary." * 6 + "2026.mkv"
+    torrent = make_torrent(
+        hash=UNIQUE_HASH, name=name, size=4 * 1024**3, added_on=1_793_561_542
+    )
+    configure_qbit_backend(client=FakeQbitClient(torrents=[torrent]))
+    monkeypatch.setattr(rendering.console, "width", 80)
+
+    result = runner.invoke(app, ["torrents", "inspect", "--hash", UNIQUE_HASH])
+
+    assert result.exit_code == 0, result.output
+    assert name in _collapse_whitespace(result.stdout)
+    assert UNIQUE_HASH in result.stdout
+    assert "4.0 GiB" in result.stdout
+    assert "2026-11-01 19:32:22 UTC" in result.stdout
+
+
 def test_inspect_resolves_a_unique_hash_prefix(
     runner: CliRunner,
     configure_qbit_backend,
