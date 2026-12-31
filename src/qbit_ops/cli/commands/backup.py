@@ -346,10 +346,10 @@ def restore_backup(
             # For a plan with nothing to add, which lists no details.
             _note()
             rendering.print_backup_restore_failures(result)
-        if verbose:
-            rendering.print_backup_restore_details(
-                plan, applied=applied, result=result
-            )
+            if verbose:
+                rendering.print_backup_restore_details(
+                    plan, applied=applied, result=result
+                )
 
     applied = run_mutation(
         operation=MutationOperation.BACKUP_RESTORE,
