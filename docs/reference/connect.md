@@ -82,8 +82,9 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - A command still running when qbit-ops ends is killed, after Ctrl-C too. It
   survives when `SIGHUP` stops qbit-ops, or `SIGTERM` except in the MCP
   server. What it started is not killed: in a script, end with `exec`.
-- `qbit-ops init` and the TUI form write the password you type, and say when
-  the command still wins.
+- `qbit-ops init` asks no password when the command of the file gives it, and
+  the TUI form takes an empty one. Neither writes it. For another host, type
+  the password: the command is removed.
 
 On Windows, a backslash stays as written. Quote a path with spaces, and wrap the
 whole value in single quotes:

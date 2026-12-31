@@ -834,18 +834,68 @@ def test_doctor_names_the_command_that_failed(tmp_path, command, connections):
     _assert_shows_no_secret(result)
 
 
+@pytest.mark.parametrize("code", [0, 3])
+@pytest.mark.parametrize("instance", [None, "nas"])
+def test_init_neither_asks_nor_writes_a_password_a_command_gives(
+    tmp_path, command, monkeypatch, instance, code
+):
+    prefix = "QBIT_NAS_" if instance else "QBIT_"
+    lines = {
+        f"{prefix}HOST": HOST,
+        f"{prefix}USER": USER,
+        f"{prefix}PASSWORD_COMMAND": command.line(code=code),
+    }
+    arguments = ["init", "--force"]
+    if instance:
+        lines["QBIT_INSTANCES"] = instance
+        arguments += ["--instance", instance]
+    user_file = _user_file(tmp_path, **lines)
+    make_interactive(monkeypatch)
+    monkeypatch.setattr(
+        "qbit_ops.cli.rendering.prompt_line",
+        lambda label, **_: HOST if label == "Host" else "another",
+    )
+    asked: list[str] = []
+
+    def secret(label: str) -> str:
+        asked.append(label)
+        return "" if label.startswith("API key") else "typed"
+
+    monkeypatch.setattr("qbit_ops.cli.rendering.prompt_secret", secret)
+    monkeypatch.setattr("qbit_ops.cli.rendering.confirm", lambda _: True)
+    tried: list[QbitConfig] = []
+    monkeypatch.setattr(
+        "qbit_core.features.connection_setup.create_qbit_client", tried.append
+    )
+
+    result = CliRunner().invoke(app, arguments)
+
+    assert result.exit_code == 0
+    assert [label for label in asked if not label.startswith("API")] == []
+    assert len(command.runs) == 1
+    assert [loaded.password for loaded in tried] == [SECRET] * (code == 0)
+    written = user_file.read_text()
+    assert f'{prefix}USER="another"' in written
+    assert f"{prefix}PASSWORD_COMMAND=" in written
+    assert f"{prefix}PASSWORD=" not in written
+    said = " ".join((result.stdout + result.stderr).split())
+    assert f"{prefix}PASSWORD_COMMAND" in said
+    assert "password saved in this file" not in said
+    assert ("exited with code 3" in said) is (code == 3)
+    _assert_shows_no_secret(result)
+
+
 @pytest.mark.parametrize(
-    ("named", "commanded", "answered", "kept"),
+    ("named", "commanded", "answered"),
     [
-        (True, True, HOST, True),
-        (True, True, OTHER_HOST, False),
-        (False, True, HOST, False),
-        (False, False, HOST, False),
+        (True, True, OTHER_HOST),
+        (False, True, HOST),
+        (False, False, HOST),
     ],
-    ids=["same", "other", "unnamed", "no-command"],
+    ids=["other", "unnamed", "no-command"],
 )
 def test_init_writes_the_typed_password_and_runs_nothing(
-    tmp_path, command, monkeypatch, named, commanded, answered, kept
+    tmp_path, command, monkeypatch, named, commanded, answered
 ):
     lines = _login(QBIT_PASSWORD_COMMAND=command.line())
     if not commanded:
@@ -875,9 +925,9 @@ def test_init_writes_the_typed_password_and_runs_nothing(
     written = user_file.read_text()
     assert "typed" in written
     assert SECRET not in written
-    assert ("QBIT_PASSWORD_COMMAND" in written) is kept
+    assert "QBIT_PASSWORD_COMMAND" not in written
     said = " ".join((result.stdout + result.stderr).split())
-    assert ("wins over the password saved in this file" in said) is kept
+    assert "wins over the password saved in this file" not in said
     removed = commanded and not named
     assert (config.COMMAND_REMOVED_WARNING in said) is removed
 

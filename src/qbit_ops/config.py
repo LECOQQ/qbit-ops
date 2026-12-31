@@ -36,6 +36,7 @@ from qbit_core.errors import InvalidInputError
 from qbit_core.features.connection_setup import (
     MaskingKind,
     MaskingSource,
+    build_connection_config,
     detect_masking_sources,
     read_env_file_to_replace,
     render_env_file,
@@ -207,6 +208,7 @@ __all__ = [
     "selected_instance",
     "keep_default_name",
     "unused_secret_reason",
+    "with_saved_command",
     "check_selected_instance",
     "trusted_env_file",
     "listed_instances",
@@ -729,7 +731,35 @@ def unused_secret_reason(
         return None
     return (
         f"{read.password_command} gives this password: a typed one would not "
-        "be used. Remove that line from the settings file to type one."
+        "be used. Leave it empty, or remove that line from the settings file."
+    )
+
+
+@_one_pass()
+def with_saved_command(
+    name: str, host: str, user: str
+) -> "_CommandConfig | None":
+    """The connection to `host` as `user` when the settings file holds a
+    password command for the instance `name` and keeps it once that
+    connection is saved; `None` when a password is to be typed."""
+    path = trusted_env_file()
+    skipped = os.environ.get(APP_ENV_FILE_VARIABLE) and _dotenv_off()
+    if skipped or path.is_fifo():
+        return None
+    values, text = _read_env_file(path)
+    names = instance_variables(name, _listing(values))
+    variable = names.password_command
+    command = normalize_value(values.get(variable) or "")
+    turned_off = _set_by_the_shell(variable) and not _exported(variable).strip()
+    if not command or turned_off or _command_removed(text, values, names, host):
+        return None
+    asked = build_connection_config(host=host, username=user, password=None)
+    return _CommandConfig(
+        host=asked.host,
+        username=asked.username,
+        command=command,
+        variable=variable,
+        origin=path,
     )
 
 
@@ -2692,6 +2722,8 @@ def _command_over_saved_password(
     kind = MaskingKind.PASSWORD_COMMAND
     if normalize_value(saved.get(names.api_key) or ""):
         kind = MaskingKind.PASSWORD_COMMAND_OVER_KEY
+    elif not normalize_value(saved.get(names.password) or ""):
+        return ()
     return (
         MaskingSource(
             kind=kind,

@@ -57,6 +57,7 @@ from qbit_ops.config import (
     trusted_env_file,
     unused_secret_reason,
     with_password,
+    with_saved_command,
 )
 
 _ADDRESS = re.compile(r"https?://[^/\s]+")
@@ -200,12 +201,24 @@ def current_connection(name: str) -> Current:
     return Current(config.host, config.username, bool(config.api_key), note)
 
 
-def _build(typed: Typed) -> tuple[QbitConfig, bool]:
-    """The settings to try, and whether the saved secret is the one to use:
-    that of an edit whose field was left empty, sent nowhere but where it was
-    saved for, and written nowhere."""
+def _build(typed: Typed, name: str) -> tuple[QbitConfig, bool]:
+    """The settings to try as the instance `name`, and whether the saved
+    secret is the one to use: that of an edit whose field was left empty,
+    sent nowhere but where it was saved for, and written nowhere. A password
+    command of the file also stands for an empty field."""
     secret = typed.api_key if typed.with_key else typed.password
-    if typed.previous is None or secret.strip():
+    saved: QbitConfig | None = None
+    if typed.previous is not None and not secret.strip():
+        saved = load_instance_config(typed.previous)
+        same = saved.host.rstrip("/") == typed.address.strip().rstrip("/")
+        if typed.with_key == bool(saved.api_key) and same:
+            if typed.with_key or saved.username == typed.user.strip():
+                return saved, True
+    if not typed.with_key and not secret.strip():
+        commanded = with_saved_command(name, typed.address, typed.user)
+        if commanded is not None:
+            return commanded, False
+    if saved is None:
         if typed.with_key and not secret.strip():
             raise InvalidInputError("Type the API key.")
         config = build_connection_config(
@@ -215,17 +228,13 @@ def _build(typed: Typed) -> tuple[QbitConfig, bool]:
             api_key=typed.api_key if typed.with_key else "",
         )
         return config, False
-    saved = load_instance_config(typed.previous)
     what = "API key" if typed.with_key else "password"
     if typed.with_key != bool(saved.api_key):
         raise InvalidInputError(f"Type the {what}: none is saved.")
-    same = saved.host.rstrip("/") == typed.address.strip().rstrip("/")
-    if not same or not (typed.with_key or saved.username == typed.user.strip()):
-        raise InvalidInputError(
-            f"Type the {what} again: the saved one is for the saved address "
-            "and user."
-        )
-    return saved, True
+    raise InvalidInputError(
+        f"Type the {what} again: the saved one is for the saved address and "
+        "user."
+    )
 
 
 def _plan_write(typed: Typed, config: QbitConfig, kept: bool) -> None:
@@ -297,24 +306,25 @@ def try_typed(
     """
     if typed.name is not None and typed.name != typed.previous:
         check_instance_save(typed.name, replacing=False)
-    config, kept = _build(typed)
-    _plan_write(typed, config, kept)
     # A sheet without a name writes the default instance of a list.
     name = typed.previous or typed.name or named_instance() or "default"
+    config, kept = _build(typed, name)
+    _plan_write(typed, config, kept)
     exported = contradicting_host_variable(name, config.host)
     if exported:
         raise ConfigError(
             f"{exported} is exported by this shell and names another "
             "instance. Unset it, then start qbit-ops again."
         )
-    if not kept:
+    if not kept and not awaits_password_command(config):
         unused = unused_secret_reason(
             name, typed.name or name, config.host, with_key=typed.with_key
         )
         if unused:
             raise ConfigError(unused)
     try:
-        config = _with_command_password(config, wanted)
+        # Apart: what is saved never holds the password of a command.
+        signing = _with_command_password(config, wanted)
     except _GivenUp:
         return Tried(Outcome.UNANSWERED, config)
     caught: list[Exception] = []
@@ -341,7 +351,7 @@ def try_typed(
         return client
 
     def sign_in() -> None:
-        attempts.append(try_connection(config, client_factory=factory))
+        attempts.append(try_connection(signing, client_factory=factory))
 
     try:
         renamed = typed.previous is not None and typed.name not in (
