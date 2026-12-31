@@ -21,6 +21,7 @@ from qbit_core.features.explain import (
     NextAction,
     NextStep,
     explain_torrent_by_hash,
+    shown_report,
 )
 from qbit_core.features.peers import (
     PeerGrouping,
@@ -38,6 +39,7 @@ from qbit_core.features.torrents import (
     list_torrent_snapshots,
     select_torrents,
 )
+from qbit_core.features.trackers import shown_name
 from qbit_core.shared.selection import (
     Selection,
     SelectionRequest,
@@ -161,8 +163,8 @@ def _brief(snapshot: TorrentSnapshot) -> dict[str, Any]:
     """The fields a next drill-down step is chosen from, and no more."""
     return {
         "hash": snapshot.hash,
-        "name": snapshot.name,
-        "category": snapshot.category,
+        "name": shown_name(snapshot.name),
+        "category": shown_name(snapshot.category),
         "state": snapshot.state,
         "state_group": snapshot.state_group,
         "progress": snapshot.progress,
@@ -384,15 +386,15 @@ def aggregate_stats(client: Any, **filters: Any) -> dict[str, Any]:
 
 def _full(snapshot: TorrentSnapshot) -> dict[str, Any]:
     """The `TorrentSnapshot` fields an agent gets, once it has narrowed to
-    a single torrent -- `tags` included, the same raw membership list the
+    a single torrent -- `tags` included, the same membership list the
     model itself carries it for: a caller that already holds this
     projection never needs a second call just to read it. What it
     withholds is declared in `tests/test_torrent_snapshot_projection.py`.
     """
     return {
         "hash": snapshot.hash,
-        "name": snapshot.name,
-        "category": snapshot.category,
+        "name": shown_name(snapshot.name),
+        "category": shown_name(snapshot.category),
         "state": snapshot.state,
         "state_group": snapshot.state_group,
         "size": snapshot.size,
@@ -402,7 +404,7 @@ def _full(snapshot: TorrentSnapshot) -> dict[str, Any]:
         "upload_rate": snapshot.upload_rate,
         "download_limit": snapshot.download_limit,
         "upload_limit": snapshot.upload_limit,
-        "tags": list(snapshot.tags),
+        "tags": [shown_name(tag) for tag in snapshot.tags],
         "downloaded": snapshot.downloaded,
         "uploaded": snapshot.uploaded,
         "seeding_time": snapshot.seeding_time,
@@ -435,6 +437,7 @@ def explain(client: Any, torrent_hash: str) -> dict[str, Any] | None:
     report = explain_torrent_by_hash(client, torrent_hash, with_paths=False)
     if report is None:
         return None
+    report = shown_report(report)
     return {
         "target": report.target_identity,
         "severity": str(report.overall_severity),

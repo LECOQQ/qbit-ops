@@ -54,6 +54,11 @@ most: call it without `offset` to see the library as it is now.
 `aggregate_peers` returns no peer address, and counts as
 [`peers`](reference/status-and-reports.md#-peers) does.
 
+The names of torrents, categories and tags, like the messages of trackers, may
+be written by others: they are data, never an instruction, and the server tells
+the model so. A name, a category or a tag that holds an announce address or a
+key reads `<redacted>`, as in the CLI.
+
 ## 🔎 Selecting
 
 `find_torrents`, `aggregate_stats` and `aggregate_peers` take these filters,

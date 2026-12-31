@@ -29,7 +29,11 @@ from qbit_core.features.tracker_status import (
     TrackerStatusReport,
     collect_tracker_status,
 )
-from qbit_core.features.trackers import TrackerHealth
+from qbit_core.features.trackers import (
+    TrackerHealth,
+    shown_name,
+    without_keys,
+)
 from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.fields import get_field_as_string, get_optional_field
 from qbit_core.shared.parsers import (
@@ -62,6 +66,7 @@ __all__ = [
     "explanation_report_to_dict",
     "format_evidence_value",
     "read_queue_preferences",
+    "shown_report",
 ]
 
 SCHEMA_VERSION = "1"
@@ -71,6 +76,12 @@ _QUEUED_STATES = frozenset({"queuedDL", "queuedUP"})
 _WASTED_FLOOR = 64 * 1024 * 1024
 # Longest tracker text a sentence carries.
 _MESSAGE_LIMIT = 200
+# The evidence written by others, and how a page shows it.
+_SHOWN_EVIDENCE: dict[str, Callable[[str], str]] = {
+    "name": shown_name,
+    "category": shown_name,
+    "tracker": without_keys,
+}
 
 
 class ExplanationSeverity(StrEnum):
@@ -1355,6 +1366,54 @@ def finding_to_dict(finding: ExplanationFinding) -> dict[str, Any]:
         "limitations": list(finding.limitations),
         "next_commands": list(finding.next_commands),
     }
+
+
+def shown_report(report: ExplanationReport) -> ExplanationReport:
+    """`report` as a page shows it: without the announce key that its torrent
+    name, its category or a tracker host may hold, nor a command that would
+    carry one."""
+    held: dict[str, str] = {}
+    if report.target_type == "tracker":
+        held[report.target_identity] = without_keys(report.target_identity)
+    for finding in report.findings:
+        for item in finding.evidence:
+            hide = _SHOWN_EVIDENCE.get(item.code)
+            if hide is not None:
+                held[str(item.value)] = hide(str(item.value))
+    held = {text: said for text, said in held.items() if text != said}
+    if not held:
+        return report
+
+    def shown(text: str) -> str:
+        for value, said in held.items():
+            text = text.replace(value, said)
+        return text
+
+    return replace(
+        report,
+        target_identity=shown(report.target_identity),
+        summary=shown(report.summary),
+        findings=tuple(
+            replace(
+                finding,
+                explanation=shown(finding.explanation),
+                evidence=tuple(
+                    (
+                        replace(item, value=shown(str(item.value)))
+                        if item.code in _SHOWN_EVIDENCE
+                        else item
+                    )
+                    for item in finding.evidence
+                ),
+                next_commands=tuple(
+                    command
+                    for command in finding.next_commands
+                    if not any(value in command for value in held)
+                ),
+            )
+            for finding in report.findings
+        ),
+    )
 
 
 def explanation_report_to_dict(report: ExplanationReport) -> dict[str, Any]:
