@@ -288,8 +288,12 @@ class _AggregateBuilder:
 
     def finalize(self) -> TrackerAggregate:
         """Build the frozen `TrackerAggregate` for this identity."""
+        answering = (
+            True if self.answered else False if self.unanswered else None
+        )
         health = compute_tracker_aggregate_health(
-            healthy=self.healthy,
+            # Without an answer, the healthy ones are announces in flight.
+            healthy=0 if answering is False else self.healthy,
             warning=self.warning,
             critical=self.critical,
             disabled=self.disabled,
@@ -355,9 +359,7 @@ class _AggregateBuilder:
             state_counts=_count_state_groups(self.torrents),
             torrent_hashes=frozenset(self.torrent_hashes),
             unregistered_hashes=frozenset(t.hash for t in self.unregistered),
-            answering=(
-                True if self.answered else False if self.unanswered else None
-            ),
+            answering=answering,
         )
 
 

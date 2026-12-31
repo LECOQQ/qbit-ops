@@ -1103,7 +1103,8 @@ _TRACKER_HEALTH_FINDING: dict[
         "TRACKER_ALL_ENDPOINTS_FAILING",
         ExplanationSeverity.CRITICAL,
         "All observed endpoints are failing",
-        "All enabled observations for this tracker are failing.",
+        "All enabled observations for this tracker are failing, announces in "
+        "flight aside.",
     ),
     TrackerHealth.WARNING: (
         "TRACKER_MIXED_ENDPOINT_HEALTH",
