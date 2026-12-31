@@ -245,7 +245,9 @@ takes that one full answer to have it.
 
 The client library asks for the version of the Web API before many of its
 calls. `create_qbit_client` keeps the answer until a new login, a request sent
-again, another application version or 60 seconds, whichever comes first.
+again, another application version or 60 seconds, whichever comes first. The
+TUI asks both versions again every 60 seconds too: a server updated between
+two refreshes breaks no request.
 
 ### 🧪 Compatibility evidence
 
