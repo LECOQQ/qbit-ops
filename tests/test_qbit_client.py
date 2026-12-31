@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from packaging.version import InvalidVersion
-from requests.adapters import BaseAdapter
+from requests.adapters import BaseAdapter, HTTPAdapter
 from requests.exceptions import InvalidURL
 from requests.models import Response
 from requests.utils import select_proxy
@@ -1923,11 +1923,12 @@ def test_a_portal_of_the_same_host_gets_no_credential(
     assert ("GET", "/api/v2/app/version") in fakes.tls.requests
 
 
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1"])
 @pytest.mark.parametrize("mode", ["password", "key"])
-def test_an_api_question_sent_to_another_host_leaves_it_on_http(
-    fakes: _Fakes, mode: str
+def test_an_api_question_sent_to_a_page_leaves_it_on_http(
+    fakes: _Fakes, mode: str, host: str
 ) -> None:
-    elsewhere = f"https://localhost:{fakes.tls_target.port}/"
+    elsewhere = f"https://{host}:{fakes.tls_target.port}/"
     fakes.plain_front.routes[("HEAD", "/api/v2/")] = (301, elsewhere)
     config = _signing_in(
         fakes, f"http://127.0.0.1:{fakes.plain_front.port}", mode
@@ -1941,7 +1942,7 @@ def test_an_api_question_sent_to_another_host_leaves_it_on_http(
 def test_an_api_question_with_no_answer_is_not_waited_for_long(
     fakes: _Fakes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    send, waited = requests.adapters.HTTPAdapter.send, []
+    send, waited = HTTPAdapter.send, []
 
     def silent(self: Any, request: Any, **kwargs: Any) -> Any:
         if request.method == "HEAD" and request.path_url == "/api/v2/":
@@ -1949,7 +1950,7 @@ def test_an_api_question_with_no_answer_is_not_waited_for_long(
             raise requests.exceptions.ReadTimeout
         return send(self, request, **kwargs)
 
-    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", silent)
+    monkeypatch.setattr(HTTPAdapter, "send", silent)
 
     create_qbit_client(_config(fakes.plain_front, "http"), request_timeout=30)
 
