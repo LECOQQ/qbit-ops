@@ -724,20 +724,27 @@ def list_torrents_with_trackers(
     return torrents
 
 
+def _list_for_hash(client: Any, torrent_hash: str) -> list[Any]:
+    """The torrents to look for a hash or prefix in.
+
+    A whole hash asks qBittorrent for its torrent alone. The library is
+    listed for a prefix, or when nothing comes back.
+    """
+    found: list[Any] = []
+    if _WHOLE_HASH.fullmatch(torrent_hash.strip().lower()):
+        found = _read_by_hash(client, [torrent_hash])
+    return found or list(client.torrents_info())
+
+
 def find_torrent(client: Any, torrent_hash: str) -> Any | None:
     """Return the listed torrent a hash or unique prefix names, or `None`.
 
-    A whole hash asks qBittorrent for its torrent alone. The library is
-    listed for a prefix, or when nothing comes back. Propagates
+    Reads what `_list_for_hash` does. Propagates
     `AmbiguousTorrentHashError` (and `InvalidTorrentSelectorError` for an
     empty selector) so the caller can present candidates instead of
     silently picking one torrent.
     """
-    listed: list[Any] = []
-    if _WHOLE_HASH.fullmatch(torrent_hash.strip().lower()):
-        listed = _read_by_hash(client, [torrent_hash])
-    if not listed:
-        listed = list(client.torrents_info())
+    listed = _list_for_hash(client, torrent_hash)
 
     try:
         resolved = resolve_torrent_hash(listed, torrent_hash)
@@ -881,6 +888,7 @@ def select_torrents_for_mutation(
     filters: TorrentFilter,
     on_progress: Callable[[int, int], None] | None = None,
     listed: tuple[ListedHash, ...] | None = None,
+    whole_library: bool = False,
 ) -> Selection:
     """Resolve a full bulk-mutation selector to a `Selection`.
 
@@ -889,6 +897,9 @@ def select_torrents_for_mutation(
     `Selection.resolved_hash` carries the complete infohash when
     `--hash` was used, and is `None` for `--all`, a filter-based
     selection, or a hash matching nothing.
+
+    One whole hash reads its torrent alone, unless the caller judges
+    `whole_library` from the same listing.
     """
     request = SelectionRequest(
         torrent_hash=torrent_hash,
@@ -899,10 +910,13 @@ def select_torrents_for_mutation(
     validate_selection_request(request)
 
     if torrent_hash is not None or listed is not None:
-        all_torrents = list(client.torrents_info())
+        if torrent_hash is None or whole_library:
+            read = list(client.torrents_info())
+        else:
+            read = _list_for_hash(client, torrent_hash)
         if on_progress is not None:
-            on_progress(len(all_torrents), len(all_torrents))
-        return select_from_items(all_torrents, request)
+            on_progress(len(read), len(read))
+        return select_from_items(read, request)
 
     effective_filters = TorrentFilter() if select_all else filters
     selection, _ = select_torrents(
@@ -972,6 +986,7 @@ def plan_bulk_torrent_action(
         filters=filters,
         on_progress=on_progress,
         listed=listed,
+        whole_library=with_data,
     )
 
     normalized_tags = normalize_tags(tags)

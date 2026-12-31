@@ -256,7 +256,9 @@ def test_the_api_version_of_an_updated_server_is_asked_again(
     assert client.app_web_api_version() == "2.17.0"
 
 
-@pytest.mark.parametrize("command", ["torrents inspect", "explain torrent"])
+@pytest.mark.parametrize(
+    "command", ["torrents inspect", "explain torrent", "torrents pause"]
+)
 @pytest.mark.parametrize(
     ("asked", "listed", "found"),
     [
@@ -287,4 +289,20 @@ def test_a_whole_hash_reads_its_torrent_alone(
     result = CliRunner().invoke(app, [*command.split(), "--hash", asked])
 
     assert library.listed == listed
-    assert (result.exit_code == 0) is found, result.output
+    if command == "torrents pause":
+        shown = " ".join(result.output.split())
+        assert ("matched 1 " in shown) is found, result.output
+    else:
+        assert (result.exit_code == 0) is found, result.output
+
+
+def test_a_delete_with_data_of_one_hash_judges_the_whole_library(
+    web: FakeWebApi,
+) -> None:
+    library = _hold(web, 60)
+
+    CliRunner().invoke(
+        app, ["torrents", "delete", "--hash", _ONE, "--with-data"]
+    )
+
+    assert library.listed == [60]
