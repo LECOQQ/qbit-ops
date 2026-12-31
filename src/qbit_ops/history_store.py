@@ -331,6 +331,7 @@ def record_once(host: str, reading: LibraryReading) -> HistoryWrite | None:
     """Add this one reading to the history of the instance at `host`, once
     another qbit-ops writing it is done. `None` when no history is kept."""
     recorder = recorder_for(host)
+    recorder.resume()
     recorder.observe(reading)
     for _ in range(LOCK_WAITS):
         if recorder.outcome is not HistoryWrite.BUSY:
@@ -372,6 +373,16 @@ class HistoryRecorder:
         self._kept: _Kept | None = None
         #: The day this recorder last wrote the file whole.
         self._whole_on: date | None = None
+
+    def resume(self) -> None:
+        """Go on from the last recorder: the file, only ever written whole,
+        dates from the day it was. The next write then adds to the journal
+        when that is today, as it would had this recorder lasted."""
+        try:
+            written = self.path.stat().st_mtime
+        except OSError:
+            return
+        self._whole_on = local_day(written, self.zone)
 
     def observe(self, reading: LibraryReading) -> None:
         if self.keep_days == 0:
