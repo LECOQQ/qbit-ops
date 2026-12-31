@@ -4,7 +4,7 @@ description: "Agissez sur un torrent, une liste de hashes ou tout, retrouvez un 
 lang: fr
 translation: reference/lists-and-search/
 ---
-<!-- translates: docs/reference/lists-and-search.md c44ab9012897 -->
+<!-- translates: docs/reference/lists-and-search.md 4a658a6c892a -->
 
 # Listes et recherche
 
@@ -15,7 +15,7 @@ désigner.
 
 | Option | Sélectionne |
 | --- | --- |
-| `--hash HASH` | un torrent : son hash entier, ou un préfixe qu'un seul torrent possède |
+| `--hash HASH` | un torrent : son hash entier, ou un préfixe qu'un seul torrent possède ; répétez l'option pour en prendre plusieurs |
 | `--all` | tous les torrents ; vous devez taper l'option |
 | `--hashes-from FILE` | les torrents listés dans un fichier, `-` pour l'entrée standard |
 
@@ -28,8 +28,13 @@ commandes n'ont pas les trois : voyez leur `--help`.
 
 ```bash
 qbit-ops torrents pause --hash 3f2a1b
+qbit-ops torrents pause --hash 3f2a1b --hash 9c04de
 qbit-ops torrents reannounce --all
 ```
+
+Avec plusieurs `--hash`, un seul hash faux arrête l'exécution avant tout
+changement, et le message le nomme. `torrents inspect` et `explain torrent`
+lisent un seul torrent, et refusent donc un second hash.
 
 ## 📋 Une liste de hashes avec `--hashes-from`
 

@@ -12,7 +12,7 @@ translation: fr/reference/listes-et-recherche/
 
 | Option | Selects |
 | --- | --- |
-| `--hash HASH` | one torrent: its full hash, or a prefix that only one torrent has |
+| `--hash HASH` | one torrent: its full hash, or a prefix that only one torrent has; repeat it for several |
 | `--all` | every torrent; you must type it |
 | `--hashes-from FILE` | the torrents listed in a file, `-` for standard input |
 
@@ -24,8 +24,13 @@ that has the tracker or key you name.** Not every command has all three: see its
 
 ```bash
 qbit-ops torrents pause --hash 3f2a1b
+qbit-ops torrents pause --hash 3f2a1b --hash 9c04de
 qbit-ops torrents reannounce --all
 ```
+
+With several `--hash`, one wrong hash stops the run before any change, and the
+message names it. `torrents inspect` and `explain torrent` read one torrent, so
+they refuse a second one.
 
 ## 📋 A list of hashes: `--hashes-from`
 

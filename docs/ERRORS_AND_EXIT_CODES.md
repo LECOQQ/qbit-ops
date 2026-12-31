@@ -59,8 +59,8 @@ state.
 | `trackers replace-passkey` with a `{passkey}` template it cannot read | `1` |
 | `init --instance` for an instance already set up, without `--force` | `1` |
 
-`--hashes-from` also stops before any change: see
-[its codes](reference/lists-and-search.md#-a-list-of-hashes---hashes-from).
+`--hashes-from` and a repeated `--hash` also stop before any change: see
+[their codes](reference/lists-and-search.md#-a-list-of-hashes---hashes-from).
 
 ## 📌 Other commands
 

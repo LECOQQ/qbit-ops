@@ -151,6 +151,16 @@ def validate_hash_option(
         fail(str(error), ErrorCategory.INVALID_INPUT)
 
 
+def one_hash_option(values: list[str] | None) -> str | None:
+    """The `--hash` of a command that reads one torrent."""
+    if values is not None and len(values) > 1:
+        fail(
+            "This command reads one torrent: give --hash once.",
+            ErrorCategory.INVALID_INPUT,
+        )
+    return validate_hash_option(values[0]) if values else None
+
+
 MAX_HASH_LIST_BYTES = 16 * 1024 * 1024
 
 

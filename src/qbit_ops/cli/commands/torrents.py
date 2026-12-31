@@ -43,6 +43,7 @@ from qbit_core.shared.execution import MutationOperation, MutationStatus
 from qbit_core.shared.search import SearchMode, SearchResults
 from qbit_core.shared.selection import (
     AmbiguousTorrentHashError,
+    HashListError,
     ListedHash,
     SelectionRequest,
     validate_selection_request,
@@ -142,6 +143,7 @@ from qbit_ops.cli.selector_options import (
 from qbit_ops.cli.usage_errors import names_an_address
 from qbit_ops.cli.validation import (
     format_metavar,
+    one_hash_option,
     read_hash_list,
     validate_added_with,
     validate_category_name,
@@ -187,7 +189,7 @@ torrents_app.add_typer(tag_app, name="tag")
 
 def _build_selection_request(
     *,
-    torrent_hash: str | None = None,
+    torrent_hash: list[str] | None = None,
     category: list[str],
     state: list[str],
     tracker: list[str],
@@ -240,7 +242,14 @@ def _build_selection_request(
     `--hash`, a contradictory filter combination, and an unsafe
     selector (`--hash` with `--all`, or no selector at all).
     """
-    validated_hash = validate_hash_option(torrent_hash)
+    hashes = [validate_hash_option(value) or "" for value in torrent_hash or ()]
+    if len(hashes) > 1 and selected_instances():
+        error_boundary.fail(
+            "Several --hash name torrents of one instance: give "
+            "--instance NAME.",
+            ErrorCategory.INVALID_INPUT,
+            exit_code=ExitCode.INVALID_USAGE,
+        )
     try:
         filters = build_filter_from_options(
             category=category,
@@ -290,8 +299,14 @@ def _build_selection_request(
     except ValueError as error:
         error_boundary.fail(cli_message(error))
 
+    alone = listed is None and not select_all and filters.is_empty
+    if len(hashes) > 1 and alone:
+        # As in a list: one that matches no torrent refuses them all.
+        return SelectionRequest(
+            listed=tuple(ListedHash(None, value) for value in hashes)
+        )
     return SelectionRequest(
-        torrent_hash=validated_hash,
+        torrent_hash=hashes[0] if hashes else None,
         select_all=select_all,
         filters=filters,
         listed=listed,
@@ -976,6 +991,8 @@ def show_torrent_stats(
                     )
         except AmbiguousTorrentHashError as error:
             error_boundary.fail_ambiguous_hash(error)
+        except HashListError as error:
+            fail_selection(error)
 
     def _show(report: TorrentStatsReport) -> None:
         rendering.render_torrent_stats(report, output_format)
@@ -1078,7 +1095,7 @@ def _show_categories(
 @error_boundary.catch_internal_errors
 def inspect_qbit_torrent(
     torrent_hash: Annotated[
-        str | None,
+        list[str] | None,
         typer.Option(
             "--hash",
             help=(
@@ -1149,7 +1166,7 @@ def inspect_qbit_torrent(
     selector here or anywhere else.
     """
     validate_format_support("torrents_inspect", output_format)
-    torrent_hash = validate_hash_option(torrent_hash)
+    wanted_hash = one_hash_option(torrent_hash)
 
     try:
         filters = build_filter_from_options(
@@ -1200,7 +1217,7 @@ def inspect_qbit_torrent(
         error_boundary.fail(cli_message(error))
 
     selectors = [
-        torrent_hash is not None,
+        wanted_hash is not None,
         not filters.is_empty,
     ]
     if sum(selectors) != 1:
@@ -1241,20 +1258,18 @@ def inspect_qbit_torrent(
             with rendering.transient_spinner(
                 "Loading torrent...", enabled=enabled
             ):
-                report = inspect_torrent(client, torrent_hash or "")
+                report = inspect_torrent(client, wanted_hash or "")
     except AmbiguousTorrentHashError as error:
         error_boundary.fail_ambiguous_hash(error)
 
     if report is None:
         if output_format == OutputFormat.json:
-            rendering.print_json_output({"torrent": None, "hash": torrent_hash})
+            rendering.print_json_output({"torrent": None, "hash": wanted_hash})
         elif output_format == OutputFormat.jsonl:
-            rendering.print_jsonl_output(
-                {"torrent": None, "hash": torrent_hash}
-            )
+            rendering.print_jsonl_output({"torrent": None, "hash": wanted_hash})
         else:
             rendering.print_line(
-                f"No torrent found for hash prefix: {torrent_hash}"
+                f"No torrent found for hash prefix: {wanted_hash}"
             )
 
         exit_if_no_targeted_matches(0)

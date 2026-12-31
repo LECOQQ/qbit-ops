@@ -4,7 +4,7 @@ description: "Décrivez plusieurs qBittorrent dans un seul fichier, choisissez-e
 lang: fr
 translation: reference/several-instances/
 ---
-<!-- translates: docs/reference/several-instances.md 75beb5d6a383 -->
+<!-- translates: docs/reference/several-instances.md e0a5ce6a1b6f -->
 
 # Plusieurs instances
 
@@ -83,7 +83,8 @@ qbit-ops torrents pause --category linux --instance home,seedbox   # aperçu
 | Changement | tous les changements de `torrents` sauf `add` et `import`, et les quatre changements de `trackers` |
 
 Toute autre commande refuse cette option, tout comme `status --watch`, les
-formats de barre d'état, `--format lines` et `--hashes-from`.
+formats de barre d'état, `--format lines`, `--hashes-from` et un `--hash`
+répété.
 
 Quand vous lisez :
 
