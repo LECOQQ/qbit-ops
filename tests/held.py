@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any
@@ -47,10 +48,11 @@ class _Lock:
         if not blocking:
             return False
         self.waited.set()
-        if timeout >= 0:
-            return self._lock.acquire(timeout=timeout)
+        until = math.inf if timeout < 0 else time.monotonic() + timeout
         # Slow to wake: a thread that asks again at once comes first.
         while not self._lock.acquire(blocking=False):
+            if time.monotonic() >= until:
+                return False
             time.sleep(0.01)
         return True
 

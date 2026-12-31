@@ -159,6 +159,34 @@ def test_no_read_leaves_while_a_send_is_under_way(send: str) -> None:
     assert controller.max_concurrent_remote_operations == 1
 
 
+def test_a_hold_given_up_leaves_its_turn_to_the_others() -> None:
+    client = _client()
+    controller = _controller(client)
+    controller.refresh()
+    waited = watched_turns(controller)
+    under_way = Held(client, _READS["detail"])
+
+    def give_up() -> None:
+        with (
+            pytest.raises(TimeoutError),
+            controller.requests_held_back(lambda: False),
+        ):
+            pass
+
+    with ThreadPoolExecutor(2) as workers:
+        detail = workers.submit(_read, controller, "detail")
+        assert under_way.entered.wait(PATIENCE)
+        give_up()
+        waited.clear()
+        listing = workers.submit(_read, controller, "listing")
+        assert waited.wait(PATIENCE)
+        # Behind one which waits already.
+        give_up()
+        under_way.released.set()
+        detail.result(PATIENCE)
+        listing.result(PATIENCE)
+
+
 async def test_quitting_while_a_send_waits_its_turn_sends_nothing() -> None:
     client = _client()
     app = app_on(client)

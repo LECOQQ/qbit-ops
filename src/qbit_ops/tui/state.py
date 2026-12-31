@@ -19,7 +19,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -815,6 +815,16 @@ def _write_to_the_end(path: Path, exported: dict[str, Any]) -> None:
         raise failed[0]
 
 
+def _take(lock: threading.Lock, waiting: Callable[[], bool] | None) -> None:
+    """Acquire `lock`, or raise `TimeoutError` once `waiting` returns False."""
+    if waiting is None:
+        lock.acquire()
+        return
+    while not lock.acquire(timeout=0.05):
+        if not waiting():
+            raise TimeoutError
+
+
 class TuiController:
     """Own `TuiState` and every state-mutating operation the TUI needs.
 
@@ -1056,10 +1066,9 @@ class TuiController:
         """
         return self._max_concurrent_remote
 
-    @contextmanager
     def requests_held_back(
         self, waiting: Callable[[], bool] | None = None
-    ) -> Iterator[None]:
+    ) -> AbstractContextManager[None]:
         """No request of the controller is under way, nor starts, while
         this lasts.
 
@@ -1067,23 +1076,20 @@ class TuiController:
         client's own timeout bounds. With `waiting`, that wait ends in
         `TimeoutError` once it returns False.
         """
-        if waiting is None:
-            self._remote_lock.acquire()
-        else:
-            while not self._remote_lock.acquire(timeout=0.05):
-                if not waiting():
-                    raise TimeoutError
-        try:
-            yield
-        finally:
-            self._remote_lock.release()
+        return self._remote_turn(waiting)
 
     @contextmanager
-    def _remote_turn(self) -> Iterator[None]:
+    def _remote_turn(
+        self, waiting: Callable[[], bool] | None = None
+    ) -> Iterator[None]:
         """Hold `_remote_lock`, after whoever waited first: a read which
-        gives it back between two calls would else take it again at once."""
-        with self._next_in_line:
-            self._remote_lock.acquire()
+        gives it back between two calls would else take it again at once.
+        `waiting` as in `_take`."""
+        _take(self._next_in_line, waiting)
+        try:
+            _take(self._remote_lock, waiting)
+        finally:
+            self._next_in_line.release()
         try:
             yield
         finally:
@@ -1557,12 +1563,13 @@ class TuiController:
         """The free space of each save path, as `status` reads it, each path
         on its own. `None` once `still_wanted` says no."""
         stats = self.state.instance_stats
+
+        def wanted() -> bool:
+            return self.may_read_data() and still_wanted()
+
         try:
-            return read_free_space_lent(
-                partial(
-                    self._remote_operation,
-                    lambda: self.may_read_data() and still_wanted(),
-                ),
+            disks = read_free_space_lent(
+                partial(self._remote_operation, wanted),
                 self._raw_torrents,
                 api_version=self._refresh_cache.api_version,
                 default_path_free=(
@@ -1571,6 +1578,7 @@ class TuiController:
             )
         except _AbandonedReadError:
             return None
+        return disks if wanted() else None
 
     def apply_free_space(self, disks: tuple[DiskFreeSpace, ...] | None) -> None:
         if disks is not None:
