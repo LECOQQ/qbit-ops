@@ -4,7 +4,7 @@ description: "Midnight, Dusk, Aurora, Catppuccin, Ember, Graphite et Paper : ch
 lang: fr
 translation: THEMES/
 ---
-<!-- translates: docs/THEMES.md 85d65b0cb403 -->
+<!-- translates: docs/THEMES.md 4c9a216f7995 -->
 
 # Les thèmes
 
@@ -72,3 +72,16 @@ Encre sombre sur blanc chaud. Pour un terminal clair ou une pièce lumineuse.
 
 `qbit-ops tui` retient votre choix, dans `tui.json`, à côté de ses autres
 réglages. Vous pouvez aussi choisir un thème dans les réglages : touche `,`.
+
+## 🌈 Garder toutes les couleurs par SSH
+
+Par SSH, un thème peut paraître plus grossier que sur cette page : la connexion
+ne dit pas quelles couleurs votre terminal affiche, et `qbit-ops tui` s'en
+tient alors à 256. Dites-le-lui :
+
+```bash
+COLORTERM=truecolor qbit-ops tui
+```
+
+Pour le garder, ajoutez `export COLORTERM=truecolor` au `~/.bashrc` ou au
+`~/.zshrc` du serveur.

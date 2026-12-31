@@ -69,3 +69,16 @@ Dark ink on warm white. For a light terminal or a bright room.
 
 `qbit-ops tui` remembers your choice, in `tui.json` beside its other settings.
 You can also choose a theme in the settings: press `,`.
+
+## 🌈 Keep every colour over SSH
+
+Over SSH, a theme can look rougher than on this page: the connection does not
+say which colours your terminal shows, and `qbit-ops tui` then keeps to 256.
+Say it yourself:
+
+```bash
+COLORTERM=truecolor qbit-ops tui
+```
+
+To keep it, add `export COLORTERM=truecolor` to the `~/.bashrc` or `~/.zshrc`
+of the server.
