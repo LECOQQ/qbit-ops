@@ -45,8 +45,8 @@ _ORDER = (
 )
 
 _FILTERS_RULE = (
-    "A torrent must match every filter given. Repeat --category or --tag to\n"
-    "accept any of several. Every filter, with examples:\n"
+    "The same filter twice means or: one of the two is enough. Two different\n"
+    "filters mean and. Every filter, with examples:\n"
     f"{SITE}/FILTERS/"
 )
 

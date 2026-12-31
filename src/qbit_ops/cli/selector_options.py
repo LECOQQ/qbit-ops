@@ -177,7 +177,9 @@ DryRunOption = Annotated[
 YesOption = Annotated[
     bool,
     typer.Option(
-        "--yes", rich_help_panel=APPLY, help="Apply without asking first."
+        "--yes",
+        rich_help_panel=APPLY,
+        help="With --no-dry-run, apply without asking.",
     ),
 ]
 VerboseOption = Annotated[
@@ -216,7 +218,7 @@ ListConfirmOption = Annotated[
     typer.Option(
         "--yes",
         rich_help_panel=APPLY,
-        help="Needed to apply hashes read on standard input.",
+        help="Needed with --no-dry-run for hashes read on standard input.",
     ),
 ]
 
@@ -575,7 +577,7 @@ UnregisteredOption = Annotated[
         rich_help_panel=BY_TRACKER,
         help=(
             "Only torrents their trackers no longer register; with "
-            "--tracker, that one alone is judged."
+            "--tracker, that one alone is judged, and another may still work."
         ),
     ),
 ]

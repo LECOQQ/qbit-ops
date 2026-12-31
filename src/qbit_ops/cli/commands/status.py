@@ -278,8 +278,8 @@ def register(app: typer.Typer) -> None:
             typer.Option(
                 "--format",
                 help=(
-                    "Output format; bar, waybar and xbar write one line for a "
-                    "status bar and always exit 0."
+                    "Output format; bar, waybar and xbar write for a status "
+                    "bar and exit 0 whatever the health."
                 ),
             ),
         ] = StatusFormat.table,
