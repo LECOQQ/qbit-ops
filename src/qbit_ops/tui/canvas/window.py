@@ -158,10 +158,10 @@ class Window:
     def step_back(self, frame: Frame, top: int) -> None:
         """Push the page back, from line `top` down to the footer."""
         part = self.veil * stepped(self.age / 0.3)
-        lit = self.lit()
-        for number in range(top, frame.height - 2):
-            if number not in lit:
-                frame.recede(0, number, frame.width, 1, part, papers=True)
+        height = frame.height - 2 - top
+        frame.recede(
+            0, top, frame.width, height, part, papers=True, lit=self.lit()
+        )
 
     def draw(self, frame: Frame, top: int = 0) -> None:
         """Over what `frame` holds, which steps back from line `top` down."""
