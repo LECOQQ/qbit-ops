@@ -1598,7 +1598,7 @@ def test_no_screen_draws_a_host_that_could_be_a_key(
     assert "unmistakable" not in "".join(drawn).lower()
 
 
-def test_a_torrent_with_an_unshown_tracker_is_not_said_silent() -> None:
+def test_a_torrent_with_an_unshown_tracker_is_not_said_failing() -> None:
     client = library_client(torrents=[torrent(1), torrent(2)])
     failing = _tracked("gone.example.org", status=4)
     client.trackers_by_hash = {
@@ -1611,8 +1611,8 @@ def test_a_torrent_with_an_unshown_tracker_is_not_said_silent() -> None:
 
     drawn = screen(shell)
 
-    assert re.search(r"example-1\.iso .* × Tracker silent ", drawn)
-    assert not re.search(r"example-2\.iso .* × Tracker silent ", drawn)
+    assert re.search(r"example-1\.iso .* × Announces fail ", drawn)
+    assert not re.search(r"example-2\.iso .* × Announces fail ", drawn)
 
 
 def _opened(client: FakeQbitClient) -> Shell:
@@ -2218,15 +2218,34 @@ async def test_the_terminal_reads_the_detail_and_takes_the_hash(
         ({"state": "forcedUP", "upspeed": 9}, "Seeding", Mood.BUSY),
         ({"state": "uploading"}, "Idle", Mood.QUIET),
         ({"state": "stalledUP"}, "Idle", Mood.QUIET),
-        ({"state": "newInTheNextVersion"}, "Unknown", Mood.QUIET),
+        ({"state": "newInTheNextVersion"}, "Unknown", Mood.WARNING),
         (
             {"state": "downloading", "progress": 0.5, "dlspeed": 9},
             "Downloading",
             Mood.BUSY,
         ),
         (
-            {"state": "stalledDL", "progress": 0.5, "num_complete": 0},
+            {
+                "state": "stalledDL",
+                "progress": 0.5,
+                "availability": 0.7,
+                "num_complete": 0,
+                "num_seeds": 0,
+                "num_leechs": 2,
+            },
             "No seeds",
+            Mood.WARNING,
+        ),
+        # Neither a peer nor a tracker was heard: nothing proves it.
+        (
+            {
+                "state": "stalledDL",
+                "progress": 0.5,
+                "availability": 0,
+                "num_complete": 0,
+                "num_seeds": 0,
+            },
+            "Stalled",
             Mood.WARNING,
         ),
         (
@@ -2285,7 +2304,7 @@ def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
     shell = shell_on(client)
     shell.press_key("2")
     assert _listed(shell) == [4, 1, 2, 3, 5]
-    assert "Tracker silent" not in screen(shell)
+    assert "Announces fail" not in screen(shell)
     assert "fine.example.org" not in screen(shell)
 
     _read_trackers(shell)
@@ -2301,7 +2320,7 @@ def test_what_the_trackers_say_is_told_once_they_are_read() -> None:
     assert _listed(shell) == [2, 3]
     drawn = screen(shell)
     assert re.search(r"example-2\.iso .* ! Unregistered ", drawn)
-    assert re.search(r"example-3\.iso .* × Tracker silent ", drawn)
+    assert re.search(r"example-3\.iso .* × Announces fail ", drawn)
 
 
 #: What opens each of the states the page adds to its list.
@@ -2469,7 +2488,7 @@ def test_a_tracker_in_trouble_does_not_light_a_torrent_at_rest(
     y = next(y for y, line in enumerate(lines) if "example-2.iso" in line)
     row = shell.draw(120, 36).rows[y]
 
-    assert "Tracker silent" in lines[y]
+    assert "Announces fail" in lines[y]
     inks = (row[3].ink, row[lines[y].index("1.00")].ink)
     lit, resting = (palette.text, palette.soft), (palette.soft, palette.faint)
     assert inks == (lit if sending else resting)

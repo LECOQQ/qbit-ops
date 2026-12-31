@@ -37,7 +37,6 @@ from qbit_ops.tui.canvas.pages.space_data import (
     Folder,
     Kind,
     Library,
-    Listed,
     Part,
     Plan,
     Tone,
@@ -49,7 +48,6 @@ from qbit_ops.tui.canvas.pages.space_data import (
     folders_of,
     kind_of,
     library_of,
-    library_together,
     lit_by,
     measured,
     neighbour,
@@ -529,32 +527,17 @@ class SpacePage(Page):
 
     def _read_library(self) -> None:
         usage = self._usage
-        sources = [
-            (
-                member.name,
-                member.controller.library,
-                member.state.trackers.value,
-            )
-            for member in together.members(self.stage)
-        ]
-        read = (id(usage), *(id(part) for _, *two in sources for part in two))
+        members = together.members(self.stage)
+        read = (
+            id(usage),
+            *(id(each.controller.library) for each in members),
+            *(id(each.state.trackers.current) for each in members),
+        )
         if usage is None:
             self._library, self._read = None, ()
         elif read != self._read:
             self._read = read
-            listed = [
-                Listed(
-                    name,
-                    torrents,
-                    frozenset() if reading is None else reading.silent,
-                    frozenset() if reading is None else reading.unregistered,
-                )
-                for name, torrents, reading in sources
-            ]
-            if self._of == ("",):
-                self._library = library_of(usage, *listed[0][1:])
-            else:
-                self._library = library_together(usage, listed)
+            self._library = library_of(usage, members)
 
     def _mark(self) -> None:
         """What each block shows, and what each sign of the legend sums."""
@@ -569,15 +552,9 @@ class SpacePage(Page):
         for block in self._plan.blocks:
             kinds, unsized = [], []
             for torrent in block.torrents:
-                snapshot = library.torrents.get(torrent.hash)
-                if snapshot is None:
+                if torrent.hash not in library.torrents:
                     continue
-                kind = kind_of(
-                    snapshot,
-                    library.silent,
-                    library.unregistered,
-                    torrent.hash,
-                )
+                kind = kind_of(library.judged(torrent.hash))
                 kinds.append(kind)
                 if torrent.size is None:
                     short.add(kind)

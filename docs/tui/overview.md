@@ -17,9 +17,10 @@ Press `1` in `qbit-ops tui`.
 
 - Left: your upload and download rates, then the countries of your peers.
 - Middle: the globe. Lit countries are the ones you trade with.
-- **Needs you**, worst first: failed torrents, failing trackers, stalled
-  downloads, unregistered torrents and the space they would free. Also a
-  qBittorrent that is offline, or that nobody can reach.
+- **Needs you**, worst first: failed torrents, failing trackers, seeds whose
+  trackers all fail, stalled downloads, unregistered torrents and the space
+  they would free, torrents in a state not known here. Also a qBittorrent that
+  is offline, or that nobody can reach.
 - **Arriving**: the next downloads to finish. **Sending**, beside it: the
   torrents which send the most, each with its share of your upload. It shows by
   itself when nothing arrives.

@@ -14,12 +14,17 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from qbit_core.features.history import library_reading
+from qbit_core.features.torrents import (
+    compute_torrent_tracker_health,
+    get_safe_tracker_details,
+)
 from qbit_core.features.tracker_status import (
     LentTrackerReads,
     TrackerStatusReport,
     collect_tracker_status,
 )
 from qbit_core.features.trackers import (
+    TrackerHealth,
     compared_and_shown_host,
     sanitize_tracker_text,
     tracker_host_or_none,
@@ -104,8 +109,9 @@ class TrackerReading:
     #: Whether each tracker host answers. A `False` is kept only when every
     #: torrent was read: one left unread may have had a reply.
     answers: Mapping[str, bool]
-    #: Torrents whose every tracker is one that does not answer.
-    silent: frozenset[str] = frozenset()
+    #: Torrents whose every tracker fails, and those of which one works.
+    failing: frozenset[str] = frozenset()
+    heard: frozenset[str] = frozenset()
     #: The hosts each torrent announces to, those a screen may write.
     hosts: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     #: The active announce addresses of each torrent read, for a filter to
@@ -141,10 +147,17 @@ def read_trackers(
         for each in listed.torrents or ()
         if each.every_tracker
     }
-    active = {
-        str(item["hash"]): get_active_tracker_urls(item["trackers"])
-        for item in reads.with_trackers()
-    }
+    active: dict[str, list[str]] = {}
+    failing, heard = set[str](), set[str]()
+    for item in reads.with_trackers():
+        key, trackers = str(item["hash"]), item["trackers"]
+        active[key] = get_active_tracker_urls(trackers)
+        # The endpoints `explain` judges, and its rule.
+        endpoints = get_safe_tracker_details(trackers)
+        if compute_torrent_tracker_health(endpoints) is TrackerHealth.CRITICAL:
+            failing.add(key)
+        if any(each["health"] == TrackerHealth.HEALTHY for each in endpoints):
+            heard.add(key)
     announced_to = {
         key: frozenset(map(tracker_host_or_none, urls))
         for key, urls in active.items()
@@ -153,14 +166,8 @@ def read_trackers(
         report=report,
         unregistered=listed.unregistered or frozenset(),
         answers=answers,
-        silent=frozenset(
-            key
-            for key, announced in complete.items()
-            if announced
-            and all(answers.get(host) is False for host in announced)
-            # A tracker with no host here may answer: nothing is said then.
-            and announced_to.get(key, frozenset()).issubset(announced)
-        ),
+        failing=frozenset(failing),
+        heard=frozenset(heard),
         hosts={
             key: tuple(h for h in known if h in announced_to.get(key, ()))
             for key, known in complete.items()

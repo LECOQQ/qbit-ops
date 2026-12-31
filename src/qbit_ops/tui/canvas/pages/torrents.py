@@ -325,6 +325,14 @@ class TorrentsPage(Page):
     def _reading(self, key: str) -> TrackerReading | None:
         return self._readings.get(self._owners[key].name)
 
+    def _condition(self, key: str) -> Condition:
+        stats = self._owners[key].state.instance_stats
+        return condition(
+            self._torrents[key],
+            self._reading(key),
+            stats and stats.connection_status,
+        )
+
     def _trail(self, key: str) -> Sequence[tuple[float, float]]:
         trails = self._trails.get(self._owners[key].name)
         return () if trails is None else trails.of(self._library[key].hash)
@@ -850,7 +858,7 @@ class TorrentsPage(Page):
         narrow: bool,
     ) -> None:
         torrent = self._torrents[key]
-        palette, state = frame.palette, condition(torrent, self._reading(key))
+        palette, state = frame.palette, self._condition(key)
         faint = palette.soft if here else palette.faint
         # A tracker's trouble is said in the state: it lights nothing else.
         lively = condition(torrent).mood is not Mood.QUIET
@@ -979,7 +987,7 @@ class TorrentsPage(Page):
     def _draw_details(self, frame: Frame, y: int, key: str, large: int) -> None:
         """The torrent under the cursor, and why it is where it is."""
         torrent, reading = self._torrents[key], self._reading(key)
-        palette, state = frame.palette, condition(torrent, reading)
+        palette, state = frame.palette, self._condition(key)
         narrow = large < frame.width
         room = large - 4 if narrow else frame.width * 3 // 5
         added = since(torrent.added_at, datetime.now().astimezone())
