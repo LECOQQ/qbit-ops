@@ -501,17 +501,6 @@ def test_no_passkey_nor_password_reaches_the_journal(
         '"https://t.example/abc/announce"}]}]',
         # A text qbit-ops would not have written is not shown either.
         '{entry}kept=["https://t.example/announce?passkey=x"]',
-        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
-        '"tag", "before": false, "after": true, "key": '
-        '"https://t.example/announce?passkey=x", "tier": 0, "into": ""}]}]',
-        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
-        '"category", "before": "passkey: UNMISTAKABLE-0123", "after": "", '
-        '"key": "", '
-        '"tier": 0, "into": ""}]}]',
-        '{entry}torrents=[{"hash": "a", "name": "n", "changes": [{"kind": '
-        '"category", "before": "", "after": '
-        '"https://t.example/announce?passkey=x", "key": "", "tier": 0, '
-        '"into": ""}]}]',
     ],
 )
 def test_a_damaged_or_later_entry_is_listed_as_unreadable(
@@ -556,6 +545,50 @@ def test_a_damaged_or_later_entry_is_listed_as_unreadable(
 
     assert read.record is None
     assert read.id == "0" * 8
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"kind": "category", "before": "passkey: UNMISTAKABLE-0123"},
+        {"kind": "category", "before": "API_Key: UNMISTAKABLE2024"},
+        {
+            "kind": "tag",
+            "before": False,
+            "after": True,
+            "key": "https://t.example/announce?x=UNMISTAKABLE1",
+        },
+    ],
+)
+def test_a_value_an_earlier_version_wrote_costs_only_itself(
+    runner: CliRunner,
+    configure_qbit_backend: ConfigureQbitBackend,
+    journal: Path,
+    held: dict[str, Any],
+) -> None:
+    client = live(
+        torrent("a", category="old"),
+        torrent("b", category="old"),
+        categories={"old": {"name": "old"}},
+    )
+    configure_qbit_backend(client=client)
+    runner.invoke(
+        app, ["torrents", "category", "set", "new", "--create", "--all", *APPLY]
+    )
+    path = entry_of(journal).path
+    entry = json.loads(path.read_text(encoding="utf-8"))
+    entry["torrents"][0]["changes"][0].update(held)
+    path.write_text(json.dumps(entry), encoding="utf-8")
+
+    result = runner.invoke(app, ["undo", *APPLY])
+
+    assert "UNMISTAKABLE" not in result.output
+    assert "1 value(s) that look like" in " ".join(result.output.split())
+    restored = entry["torrents"][1]["hash"]
+    assert {item["hash"]: item["category"] for item in client.torrents} == {
+        entry["torrents"][0]["hash"]: "new",
+        restored: "old",
+    }
 
 
 def test_a_name_put_in_the_file_by_hand_is_not_shown(
