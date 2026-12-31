@@ -18,8 +18,8 @@ from qbit_core.features.undo import (
 from qbit_core.shared.execution import MutationOperation, MutationStatus
 from qbit_ops.changes_store import (
     JournalEntry,
-    address_key,
-    instance_key,
+    address_keys,
+    instance_keys,
     mark_if_back,
     mark_undone,
     read_journal,
@@ -79,17 +79,17 @@ def _label(action: str) -> str:
 
 @dataclass(frozen=True)
 class _Reader:
-    """The instance undo reads, and the address key of each listed one."""
+    """The instance undo reads, and the address keys of each listed one."""
 
-    key: str
+    keys: tuple[str, ...]
     name: str | None  # `None` without a list
-    listed: dict[str, str]
+    listed: dict[str, tuple[str, ...]]
     unread: frozenset[str] = frozenset()  # listed, configuration unreadable
 
     def owner(self, entry: JournalEntry) -> str | None:
         """The listed instance `entry` is to be undone on: the one of its
         name at its address, else (a rename) any at that address."""
-        here = [n for n, key in self.listed.items() if key == entry.instance]
+        here = [n for n, keys in self.listed.items() if entry.instance in keys]
         if entry.name in here:
             return entry.name
         if self.name in here:
@@ -97,9 +97,9 @@ class _Reader:
         return here[0] if here else None
 
 
-def _reader(key: str) -> _Reader:
+def _reader(keys: tuple[str, ...]) -> _Reader:
     name = named_instance()
-    listed: dict[str, str] = {}
+    listed: dict[str, tuple[str, ...]] = {}
     unread: set[str] = set()
     if name is not None:
         for other in listed_instances()[0]:
@@ -109,20 +109,20 @@ def _reader(key: str) -> _Reader:
             except ConfigError:
                 unread.add(other)
                 continue
-            listed[other] = address_key(host)
-    return _Reader(key, name, listed, frozenset(unread))
+            listed[other] = address_keys(host)
+    return _Reader(keys, name, listed, frozenset(unread))
 
 
 def _refusal(entry: JournalEntry, reader: _Reader) -> str | None:
     """`changes_store.refusal`, saying which instance holds the change."""
-    reason = refusal(entry, reader.key)
+    reason = refusal(entry, reader.keys)
     if entry.record is None or reader.name is None:
         return reason
     owner = reader.owner(entry)
     if owner is None:
         if entry.name in reader.unread:
             return CONFIGURATION_UNREAD.format(name=entry.name)
-        if entry.name and entry.instance != reader.key:
+        if entry.name and entry.instance not in reader.keys:
             return (
                 f"This change was applied to instance {entry.name}, which is "
                 "no longer configured at that address."
@@ -205,7 +205,7 @@ def _choose(
                 for e in entries
                 if e.record is None
                 or (
-                    e.instance == reader.key
+                    e.instance in reader.keys
                     and reader.owner(e) in (None, reader.name)
                     and e.undone_at is None
                     and e.record.action != MutationOperation.UNDO.value
@@ -376,7 +376,7 @@ def undo_command(
 
     with error_boundary.qbit_error_boundary():
         client = error_boundary.create_qbit_client()
-    reader = _reader(instance_key(client))
+    reader = _reader(instance_keys(client))
     entries = read_journal()
     if list_changes:
         _list_changes(entries, reader, output_format)

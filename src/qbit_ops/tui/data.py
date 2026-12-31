@@ -178,8 +178,9 @@ def _compared_hosts(urls: list[str]) -> set[str]:
     return {pair[0] for pair in pairs if pair}
 
 
-def read_changes(instance: str) -> tuple[JournalEntry, ...]:
-    """The journal's changes to `instance`, and the unreadable ones.
+def read_changes(instance: tuple[str, ...]) -> tuple[JournalEntry, ...]:
+    """The journal's changes to the instance of these keys, and the
+    unreadable ones.
 
     Raises `OSError` for a journal that cannot be listed: `read_journal`
     reads it as empty.
@@ -191,5 +192,5 @@ def read_changes(instance: str) -> tuple[JournalEntry, ...]:
     return tuple(
         entry
         for entry in read_journal()
-        if entry.record is None or entry.instance == instance
+        if entry.record is None or entry.instance in instance
     )

@@ -1232,7 +1232,8 @@ def test_an_applied_change_is_journaled_with_its_values_before(
     (entry,) = changes_store.read_journal()
     assert entry.record is not None
     assert (entry.record.action, entry.state) == (action, "applied")
-    assert entry.instance == changes_store.address_key("http://qbit.invalid:1")
+    key, *_ = changes_store.address_keys("http://qbit.invalid:1")
+    assert entry.instance == key
     recorded = entry.record.torrents
     assert sorted(torrent.hash for torrent in recorded) == hashes
     values = [value for torrent in recorded for value in torrent.changes]

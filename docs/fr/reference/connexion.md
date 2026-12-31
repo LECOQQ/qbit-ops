@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md c44a3fb11675 -->
+<!-- translates: docs/reference/connect.md b7802ee3cc01 -->
 
 # Connexion
 
@@ -102,8 +102,10 @@ rien de ce fichier ne sert : ni l'identification, ni la clé, ni les réglages 
 proxy ou de certificat. qbit-ops nomme sur stderr (la sortie d'erreur) les
 réglages qu'il a écartés, jamais une valeur.
 
-- Le schéma et le port comptent, tels qu'ils sont écrits : `127.0.0.1:8080` et
-  `http://127.0.0.1:8080` ne sont pas la même instance.
+- Le schéma et le port comptent : `http://127.0.0.1:8080` et
+  `https://127.0.0.1:8080` ne sont pas la même instance.
+- Les majuscules du nom, un `/` final, le port par défaut (80, ou 443 en
+  `https`) et un `http://` absent n'y changent rien.
 - Un fichier dont la ligne `QBIT_HOST` est vide ou illisible est écarté aussi.
 - Un fichier qui ne nomme aucun hôte est utilisé.
 - Pour garder un proxy ou un certificat du fichier, exportez-le aussi, ou donnez

@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 import typer
 
@@ -21,6 +20,7 @@ from qbit_core.shared.execution import (
 from qbit_core.shared.search import SearchMode, SearchResults, search_snapshots
 from qbit_core.shared.selection import Selection
 from qbit_core.shared.torrent_states import TorrentSnapshot
+from qbit_ops.changes_store import address_keys
 from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.instance_option import SEVERAL_INSTANCES
@@ -148,27 +148,15 @@ def _refuse_unreadable(names: tuple[str, ...]) -> dict[str, QbitConfig]:
     return configs
 
 
-def _place(host: str) -> tuple[object, ...]:
-    """Where `host` leads and the user it names, the same however it is
-    written. Compared, never shown: it may hold a password."""
-    text = host.strip()
-    try:
-        parts = urlsplit(text if "://" in text else f"http://{text}")
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:
-        return (host,)
-    user = unquote(parts.username or "")
-    return (parts.scheme, parts.hostname, port, parts.path.rstrip("/"), user)
-
-
 def _refuse_twins(configs: dict[str, QbitConfig]) -> None:
     """Two names of one instance would send it the same change twice."""
-    # By place: whether a key is used there, and which name used each
-    # credential first.
-    seen: dict[tuple[object, ...], tuple[bool, dict[str, str]]] = {}
+    # By place, the address and the user it names: whether a key is used
+    # there, and which name used each credential first.
+    seen: dict[str, tuple[bool, dict[str, str]]] = {}
     for name, config in configs.items():
         keyed = bool(config.api_key)
-        place_keyed, names = seen.setdefault(_place(config.host), (keyed, {}))
+        place = address_keys(config.host)[0] or config.host
+        place_keyed, names = seen.setdefault(place, (keyed, {}))
         if keyed == place_keyed:
             first = names.setdefault(config.api_key or config.username, name)
         else:

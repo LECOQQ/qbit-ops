@@ -7,10 +7,10 @@ skip is `qbit_ops.cli.completion_live`.
 
 The cache is one file in `$XDG_CACHE_HOME/qbit-ops/` (`~/.cache/qbit-ops/`
 when that variable is empty or not an absolute path), written for its
-owner only. Entries are indexed by the instance address as
-`qbit_core.features.status.shown_host` shows it, taken from the resolved
-configuration: two instances never share an entry, and no credential
-reaches the file. An address that cannot be shown, or that holds a query
+owner only. Entries are indexed by the address of the resolved
+configuration in its one form, whatever the way it is written: two
+instances never share an entry, and no credential reaches the file. An
+address that cannot be shown (`status.shown_host`), or that holds a query
 or a fragment (`cache_key`), has no entry: nothing is read or written for
 it. Nothing is written next to a `.env`.
 
@@ -38,7 +38,7 @@ from typing import Any
 
 from qbit_core.features.status import shown_host
 from qbit_core.shared.private_file import close_to_others, write_private_text
-from qbit_ops.config import xdg_base_directory
+from qbit_ops.config import instance_address, xdg_base_directory
 
 __all__ = [
     "InstanceVocabulary",
@@ -88,7 +88,8 @@ def cache_key(host: str) -> str | None:
     """
     if "?" in host or "#" in host:
         return None
-    return shown_host(host)
+    shown = shown_host(host)
+    return None if shown is None else instance_address(shown) or shown
 
 
 def read_instance_vocabulary(host: str) -> InstanceVocabulary:
@@ -163,12 +164,7 @@ def _update_entry(
     key = cache_key(host)
     if key is None:
         return
-    # A key that is not its own shown form may hold what is never shown.
-    instances = {
-        name: value
-        for name, value in _read_instances().items()
-        if cache_key(name) == name
-    }
+    instances = _read_instances()
     entry = instances.setdefault(key, {})
 
     if categories is not None:
@@ -240,7 +236,8 @@ def offerable_hosts(values: Iterable[Any]) -> tuple[str, ...]:
 
 
 def _read_instances() -> dict[str, dict[str, Any]]:
-    """Every cached entry, holding only what `_sound_entry` keeps.
+    """Every cached entry by `cache_key`, holding only what `_sound_entry`
+    keeps: up to 0.11, each spelling of an address had its own.
 
     Never raises: anything else reads as absent.
     """
@@ -257,11 +254,23 @@ def _read_instances() -> dict[str, dict[str, Any]]:
     instances = document.get("instances")
     if not isinstance(instances, dict):
         return {}
-    return {
-        name: _sound_entry(value)
-        for name, value in instances.items()
-        if isinstance(value, dict)
-    }
+    entries: dict[str, dict[str, Any]] = {}
+    for name, value in instances.items():
+        key = cache_key(name)
+        # A name that is not its own shown form may hold what is never shown.
+        if key is None or shown_host(name) != name:
+            continue
+        if not isinstance(value, dict):
+            continue
+        entry = entries.setdefault(key, {})
+        for field, found in _sound_entry(value).items():
+            known = entry.get(field)
+            entry[field] = (
+                known or found
+                if isinstance(found, bool)
+                else _merged(known or (), found)
+            )
+    return entries
 
 
 def _write_cache_document(document: dict[str, Any]) -> None:

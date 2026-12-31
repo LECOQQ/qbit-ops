@@ -50,7 +50,8 @@ so.
   may not have been made. `undo` warns before restoring it.
 - When an undo fails part way, run it again to finish. A change is undone once.
 - After you change the instance's address, `user@` included, `undo` refuses its
-  earlier changes.
+  earlier changes. [The same address written another
+  way](connect.md#-a-file-belongs-to-its-host) stays the same instance.
 - [Exit codes](../ERRORS_AND_EXIT_CODES.md#-other-commands).
 
 ## 🗂️ The record

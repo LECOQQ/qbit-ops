@@ -22,8 +22,8 @@ from qbit_ops.changes_store import (
     NOT_RECORDED,
     NOT_UPDATED,
     TOO_LARGE,
-    address_key,
-    instance_key,
+    address_keys,
+    instance_keys,
     read_journal,
     record_and_apply,
 )
@@ -92,7 +92,7 @@ def test_an_applied_change_is_written_for_its_owner_alone(
     assert result.exit_code == 0, result.output
     entry = entry_of(journal)
     assert entry.state == "applied"
-    assert entry.instance == instance_key(client)
+    assert entry.instance == instance_keys(client)[0]
     assert entry.record is not None
     assert entry.record.action == "torrents_pause"
     assert [t.hash for t in entry.record.torrents] == ["a"]
@@ -1993,16 +1993,16 @@ def test_the_undo_of_a_created_category_says_it_stays(
 def test_the_instance_key_keeps_no_address() -> None:
     client = live()
 
-    key = instance_key(client)
+    keys = instance_keys(client)
 
-    assert len(key) == 16
-    assert "example" not in key
+    assert {len(key) for key in keys} == {16}
+    assert "example" not in "".join(keys)
     client.host = HOST.replace("qbit.example", "other.example")  # type: ignore[attr-defined]
-    assert instance_key(client) != key
+    assert not {*instance_keys(client)} & {*keys}
     client.host = HOST.replace("admin", "other")  # type: ignore[attr-defined]
-    assert instance_key(client) != key
+    assert not {*instance_keys(client)} & {*keys}
     client.host = HOST.replace("UNMISTAKABLE-HOSTPASS", "changed")  # type: ignore[attr-defined]
-    assert instance_key(client) == key
+    assert instance_keys(client) == keys
 
 
 @pytest.mark.parametrize(
@@ -2016,27 +2016,27 @@ def test_the_instance_key_keeps_no_address() -> None:
 def test_the_instance_key_reads_the_user_however_it_is_written(
     host: str,
 ) -> None:
-    key = address_key(host)
+    keys = address_keys(host)
 
-    assert key != address_key(host.replace("admin", "other"))
-    assert key != address_key(host.replace("admin:pw@", ""))
-    assert key == address_key(host.replace("pw", "changed"))
+    assert not {*keys} & {*address_keys(host.replace("admin", "other"))}
+    assert not {*keys} & {*address_keys(host.replace("admin:pw@", ""))}
+    assert keys == address_keys(host.replace("pw", "changed"))
 
 
 def test_the_instance_key_reads_an_encoded_user_as_the_user() -> None:
     written = "http://me@example.org:pw@qbit.example"
     encoded = "http://me%40example.org:pw@qbit.example"
 
-    assert address_key(written) == address_key(encoded) != ""
+    assert address_keys(written) == address_keys(encoded) != ("",)
 
 
 def test_an_undecodable_user_still_has_an_instance_key() -> None:
-    assert address_key("http://us\udce9r:pw@qbit.example") != ""
+    assert "" not in address_keys("http://us\udce9r:pw@qbit.example")
 
 
 def test_an_address_that_does_not_read_has_no_instance_key() -> None:
-    assert address_key("http://admin:p%40w@[qbit") == ""
-    assert address_key("adm\u2100n:pw@qbit.example") == ""
+    assert address_keys("http://admin:p%40w@[qbit") == ("",)
+    assert address_keys("adm\u2100n:pw@qbit.example") == ("",)
 
 
 class Unanswering(LiveClient):

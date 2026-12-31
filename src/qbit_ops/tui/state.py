@@ -164,7 +164,7 @@ from qbit_ops.app_services import (
 from qbit_ops.changes_store import (
     JournalEntry,
     foretold,
-    instance_key,
+    instance_keys,
     mark_if_back,
     mark_undone,
     record_and_apply,
@@ -1671,7 +1671,7 @@ class TuiController:
         if client is None:
             return None
         # Timed before the read: a change written during it is then later.
-        return ChangesRead(time.time(), read_changes(instance_key(client)))
+        return ChangesRead(time.time(), read_changes(instance_keys(client)))
 
     def apply_changes(self, read: ChangesRead | None) -> None:
         if read is not None:
@@ -2660,7 +2660,7 @@ class TuiController:
         nothing left to put back is marked undone in the journal."""
         with self._remote_operation() as client:
             current = reread(entry)
-            reason = refusal(current, instance_key(client))
+            reason = refusal(current, instance_keys(client))
             if reason is None and current.undone_at is not None:
                 reason = ALREADY_UNDONE
             if reason is not None:
@@ -2726,7 +2726,7 @@ class TuiController:
                 return UndoOutcome(
                     warnings=tuple(warnings),
                     changes=ChangesRead(
-                        time.time(), read_changes(instance_key(client))
+                        time.time(), read_changes(instance_keys(client))
                     ),
                 )
         except _AbandonedReadError:

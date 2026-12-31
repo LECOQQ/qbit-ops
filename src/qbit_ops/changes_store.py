@@ -44,7 +44,11 @@ from qbit_core.instances import validate_instance_name
 from qbit_core.qbit.client import went_unanswered
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.private_file import close_to_others, write_private_text
-from qbit_ops.config import named_instance, xdg_base_directory
+from qbit_ops.config import (
+    address_spellings,
+    named_instance,
+    xdg_base_directory,
+)
 
 __all__ = [
     "NOT_RECORDED",
@@ -53,11 +57,11 @@ __all__ = [
     "MAY_BE_TOO_LARGE",
     "TOO_LARGE",
     "JournalEntry",
-    "address_key",
+    "address_keys",
     "changes_directory",
     "foretold",
     "foretold_too_large",
-    "instance_key",
+    "instance_keys",
     "mark_if_back",
     "mark_undone",
     "read_journal",
@@ -114,28 +118,37 @@ def changes_directory() -> Path:
     return base / "qbit-ops" / "changes"
 
 
-def instance_key(client: Any) -> str:
+def instance_keys(client: Any) -> tuple[str, ...]:
     """Name the instance a client talks to, without keeping its address.
 
-    Empty when the address cannot be read safely.
+    The first key is the one written, the others are those that earlier
+    versions wrote. One empty key when the address cannot be read safely.
     """
-    return address_key(str(getattr(client, "host", "")))
+    return address_keys(str(getattr(client, "host", "")))
 
 
-def address_key(host: str) -> str:
-    """The `instance_key` of a client of `host`.
+def address_keys(host: str) -> tuple[str, ...]:
+    """The `instance_keys` of a client of `host`.
 
     The user the address names counts, its password never: a proxy may
     reach one server per user.
     """
     shown = shown_host(host)
     if shown is None:
-        return ""
+        return ("",)
     try:
         parts = urlsplit(host if "://" in host else f"//{host.lstrip('/')}")
     except ValueError:
-        return ""
-    named = f"{unquote(parts.username or '')}@{shown.rstrip('/')}"
+        return ("",)
+    user = unquote(parts.username or "")
+    named = (
+        f"{user}@{address}"
+        for address in (*address_spellings(host), shown.rstrip("/"))
+    )
+    return tuple(dict.fromkeys(map(_digest, named)))
+
+
+def _digest(named: str) -> str:
     return hashlib.sha256(named.encode("utf-8", "replace")).hexdigest()[:16]
 
 
@@ -266,7 +279,7 @@ def _open_entry(
             id=identifier,
             at=_utc(stamp),
             path=changes_directory() / f"{stamp:019d}-{identifier}.json",
-            instance=instance_key(client),
+            instance=instance_keys(client)[0],
             name="" if listed is None else name or listed,
             state="applying",
             record=record,
@@ -327,12 +340,12 @@ def _close_entry(
     return entry
 
 
-def refusal(entry: JournalEntry, instance: str) -> str | None:
-    """Why `entry` cannot be undone from `instance`, `None` if it can be
-    planned."""
+def refusal(entry: JournalEntry, instance: tuple[str, ...]) -> str | None:
+    """Why `entry` cannot be undone from the instance of these keys, `None`
+    if it can be planned."""
     if entry.record is None:
         return "This entry cannot be read."
-    if not instance or entry.instance != instance:
+    if not entry.instance or entry.instance not in instance:
         return "This change was applied to another instance."
     return irreversible_reason(MutationOperation(entry.record.action))
 

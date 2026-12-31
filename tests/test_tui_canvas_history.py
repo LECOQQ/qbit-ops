@@ -51,7 +51,7 @@ from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops import changes_store
 from qbit_ops.changes_store import (
     JournalEntry,
-    instance_key,
+    instance_keys,
     mark_undone,
     record_and_apply,
 )
@@ -1140,7 +1140,7 @@ def test_enter_puts_the_change_back_and_the_journal_says_so() -> None:
     assert client.torrents[0]["category"] == "isos"
     assert len(client.set_categories) == 1
     assert shell.stage.window is None
-    changes = read_changes(instance_key(client))
+    changes = read_changes(instance_keys(client))
     assert [entry.undone_at is not None for entry in changes] == [False, True]
     assert "Undone since." in image or "Undid a change" in image
     assert "Undone: moved example-1.iso to linux" in image
@@ -1349,7 +1349,7 @@ def test_what_an_undo_wrote_is_read_again(
     controller.refresh()
     _press(shell, "u")
     _press(shell, "enter")
-    assert len(read_changes(instance_key(client))) == 2
+    assert len(read_changes(instance_keys(client))) == 2
     reads = client.torrents_info_calls
 
     controller.refresh()
@@ -1391,8 +1391,8 @@ def test_a_change_written_while_the_journal_is_read_is_new(
     # The read begins ten seconds before the change and ends after it.
     monkeypatch.setattr(time, "time", lambda: real() - 10)
 
-    def read_then_change(key: str) -> tuple[JournalEntry, ...]:
-        entries = read_changes(key)
+    def read_then_change(keys: tuple[str, ...]) -> tuple[JournalEntry, ...]:
+        entries = read_changes(keys)
         monkeypatch.setattr(time, "time", real)
         _changed(client)
         return entries
@@ -1419,7 +1419,7 @@ def test_an_undo_is_never_sent_to_another_client() -> None:
     clients = iter([first, second])
     controller = TuiController(client_factory=lambda: next(clients), host=HOST)
     controller.refresh()
-    [entry] = read_changes(instance_key(first))
+    [entry] = read_changes(instance_keys(first))
     fresh = controller.collect_undo_plan(entry)
     assert not isinstance(fresh, str)
     controller.reset_connection(HOST)
@@ -1439,7 +1439,7 @@ def test_an_undo_waits_for_the_listing_of_the_client_it_was_read_from() -> None:
     clients = iter([first, second])
     controller = TuiController(client_factory=lambda: next(clients), host=HOST)
     controller.refresh()
-    [entry] = read_changes(instance_key(first))
+    [entry] = read_changes(instance_keys(first))
     controller.reset_connection(HOST)
     # Read from the new client, while the screen still lists the old one.
     fresh = controller.collect_undo_plan(entry)
@@ -1472,7 +1472,7 @@ def test_an_entry_that_changed_after_the_preview_sends_nothing(
 ) -> None:
     client, shell = _with_a_change()
     _press(shell, "u")
-    [entry] = read_changes(instance_key(client))
+    [entry] = read_changes(instance_keys(client))
     assert entry.record is not None
     if meanwhile == "undone":
         mark_undone(entry, pytest.fail)
@@ -1491,7 +1491,7 @@ def test_an_entry_that_changed_after_the_preview_sends_nothing(
 def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
     client, shell = _with_a_change()
     if why == "already":
-        [entry] = read_changes(instance_key(client))
+        [entry] = read_changes(instance_keys(client))
         mark_undone(entry, pytest.fail)
     else:
         client.host = "https://other.example"  # type: ignore[attr-defined]
@@ -1507,7 +1507,7 @@ def test_the_entry_is_read_again_when_u_is_pressed(why: str) -> None:
 @pytest.mark.usefixtures("journal")
 def test_the_frame_says_a_long_phrase_whole_at_the_smallest_width() -> None:
     client = _removed_a_keyed_tracker()
-    [entry] = read_changes(instance_key(client))
+    [entry] = read_changes(instance_keys(client))
     assert entry.record is not None
     note = " ".join(entry.record.kept)
     shell = _on_the_history(client)
@@ -1689,7 +1689,7 @@ def test_a_change_that_recorded_no_value_does_not_offer_u(
         client = _added_a_tag("https://x.example/?passkey=UNMISTAKABLE-TAG")
     else:
         client = _added_a_tag("keep")
-    [entry] = read_changes(instance_key(client))
+    [entry] = read_changes(instance_keys(client))
     shell = _shell(RecordedHistory(), entry)
 
     image = screen(shell, 240, 70)
@@ -2413,7 +2413,7 @@ def test_files_written_before_these_words_read_and_undo_as_before() -> None:
     client.host = HOST  # type: ignore[attr-defined]
 
     history = load_history(path)
-    entries = read_changes(instance_key(client))
+    entries = read_changes(instance_keys(client))
     report = report_of(history, date(2026, 12, 29))
     facts = facts_of(report, history.state, entries, (), 1798484400.0)
 
@@ -2442,7 +2442,7 @@ def test_files_written_before_these_words_read_and_undo_as_before() -> None:
     assert outcome is not None and not outcome.warnings
     assert client.torrents[0]["category"] == "isos"
     [undone] = [
-        e for e in read_changes(instance_key(client)) if e.id == "cb8b8024"
+        e for e in read_changes(instance_keys(client)) if e.id == "cb8b8024"
     ]
     assert undone.undone_at is not None
 
