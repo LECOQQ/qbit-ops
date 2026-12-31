@@ -63,9 +63,9 @@ def explain_torrent_command(
 
     Read-only: never mutates qBittorrent, never prompts, and never
     claims a cause the collected evidence does not support. Bounded to
-    `torrents_info()` once, at most one `torrents_trackers()` call for
-    the resolved torrent, and at most one more read: the queue
-    preferences of a queued torrent, or the connection status of a
+    the listing of that torrent, or of the library for a hash prefix, at
+    most one `torrents_trackers()` call, and at most one more read: the
+    queue preferences of a queued torrent, or the connection status of a
     stalled one.
     """
     validate_format_support("explain_torrent", output_format)
