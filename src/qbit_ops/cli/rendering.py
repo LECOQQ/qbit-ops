@@ -13,6 +13,7 @@ import io
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import (
     Callable,
     Collection,
@@ -112,6 +113,7 @@ from qbit_core.features.trackers import (
     TrackerAdditionPlan,
     TrackerRemovalPlan,
     TrackerReplacementPlan,
+    describe_tracker_url,
     make_control_characters_visible,
     redact_tracker_identity,
     sanitize_tracker_text,
@@ -4113,8 +4115,26 @@ def backup_restore_confirmation_message(plan: BackupRestorePlan) -> str:
     )
 
 
-def print_backup_restore_rule_notes(plan: BackupRestorePlan) -> None:
-    """Say what the RSS rule counts leave out, on stderr."""
+def _added_tracker_hosts(plan: BackupRestorePlan) -> dict[str, int]:
+    """How many torrents each tracker host is added to, the most first."""
+    hosts = Counter(
+        host
+        for change in plan.tracker_changes
+        for host in {
+            describe_tracker_url(url).identity for url in change.added_trackers
+        }
+    )
+    return dict(sorted(hosts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def print_backup_restore_notes(plan: BackupRestorePlan) -> None:
+    """Say what the counts leave out, on stderr."""
+    if hosts := _added_tracker_hosts(plan):
+        told = ", ".join(
+            f"{without_keys(host)} ({count} torrent{'' if count == 1 else 's'})"
+            for host, count in hosts.items()
+        )
+        print_warning(f"The added trackers announce to {told}.")
     if plan.differing_rules:
         names = ", ".join(map(sanitize_tracker_text, plan.differing_rules))
         print_warning(
@@ -4274,6 +4294,7 @@ def backup_restore_result_to_dict(
         "category_changes": len(plan.category_changes),
         "tag_changes": len(plan.tag_changes),
         "tracker_changes": len(plan.tracker_changes),
+        "tracker_hosts": _added_tracker_hosts(plan),
         "rss_rules": _restore_rules_to_dict(plan),
         "result": None,
     }

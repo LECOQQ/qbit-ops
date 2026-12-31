@@ -255,6 +255,55 @@ def test_restore_json_output_reports_result_on_real_run(
     assert payload["result"]["failures"] == []
 
 
+@pytest.mark.parametrize(
+    "options", [[], ["--format", "json"], ["--no-dry-run", "--yes"]]
+)
+def test_restore_says_where_the_added_trackers_announce(
+    runner: CliRunner,
+    configure_qbit_backend,
+    tmp_path: Path,
+    options: list[str],
+) -> None:
+    key = "c0de" * 8
+    torrents = [
+        _export_torrent(
+            hash=torrent_hash,
+            trackers=[
+                {"url": f"https://{host}/{key}/announce?key={key}"}
+                for host in hosts
+            ],
+        )
+        for torrent_hash, hosts in (
+            ("hash-a", ["b.example", "b.example:81"]),
+            ("hash-b", ["b.example"]),
+        )
+    ]
+    client = FakeQbitClient(
+        torrents=[
+            {"hash": "hash-a", "name": "A"},
+            {"hash": "hash-b", "name": "B"},
+        ]
+    )
+    configure_qbit_backend(client=client)
+
+    result = runner.invoke(
+        app,
+        ["backup", "restore", str(_write_export(tmp_path, torrents)), *options],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    assert (
+        "announce to b.example (2 torrents), b.example:81 (1 torrent)."
+        in " ".join(result.stderr.split())
+    )
+    assert key not in result.output
+    if "json" in options:
+        assert json.loads(result.stdout)["tracker_hosts"] == {
+            "b.example": 2,
+            "b.example:81": 1,
+        }
+
+
 def test_restore_verbose_never_prints_raw_tracker_urls(
     runner: CliRunner,
     configure_qbit_backend,

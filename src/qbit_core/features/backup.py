@@ -804,8 +804,8 @@ class BackupRestoreTagChange:
 class BackupRestoreTrackerChange:
     """`added_trackers` holds raw announce URLs (may carry a passkey) --
     needed by `apply_backup_restore`, but never meant to be rendered, so
-    it is left out of `repr`. Callers must only ever display
-    `len(added_trackers)`."""
+    it is left out of `repr`. Callers must only ever display their
+    number and what `describe_tracker_url` keeps of them."""
 
     hash: str
     name: str

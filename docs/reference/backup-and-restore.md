@@ -37,6 +37,8 @@ torrents, [import them](adding-and-importing.md) first.
 | A torrent absent here | Reports it as `unmatched` |
 
 - A value that the export does not record changes nothing.
+- The preview names the hosts the added trackers announce to, and on how many
+  torrents.
 - A preview until `--no-dry-run`; a script adds `--yes`. A failed action
   makes the summary `INCOMPLETE`, with each failure listed.
 

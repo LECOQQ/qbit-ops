@@ -4,7 +4,7 @@ description: "Exportez catégories, tags, trackers et règles RSS, comparez deux
 lang: fr
 translation: reference/backup-and-restore/
 ---
-<!-- translates: docs/reference/backup-and-restore.md e8ba8d4534b0 -->
+<!-- translates: docs/reference/backup-and-restore.md 53a7b62fabd4 -->
 
 # Sauvegarde et restauration
 
@@ -42,6 +42,8 @@ par leur hash. Pour ajouter des torrents,
 | Un torrent absent ici | Le signale comme `unmatched` |
 
 - Une valeur que l'export n'a pas notée ne change rien.
+- L'aperçu nomme les hôtes vers lesquels les trackers ajoutés annoncent, et sur
+  combien de torrents.
 - Un simple aperçu tant que vous n'ajoutez pas `--no-dry-run` ; un script
   ajoute `--yes`. Une action en échec fait passer le résumé à `INCOMPLETE`, et
   chaque échec est listé.
