@@ -33,6 +33,7 @@ from qbit_core.features.trackers import (
     plan_tracker_passkey_replacement,
     plan_tracker_removal,
     plan_tracker_replacement,
+    without_keys,
 )
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.sorting import SortDirection
@@ -492,10 +493,10 @@ def list_trackers(
     """List tracker identities in use, with their volume.
 
     Tracker identity is always `host[:port]`, never a full announce URL;
-    the tracker host is shown as is. Accepts the filters `trackers
-    status` does, plus `--tracker-health`, with the same semantics --
-    `--tracker` restricts the report after aggregation rather than the
-    selection.
+    the table writes `<key>` for a part that looks like a key. Accepts
+    the filters `trackers status` does, plus `--tracker-health`, with the
+    same semantics -- `--tracker` restricts the report after aggregation
+    rather than the selection.
 
     A torrent announcing to several trackers counts *entirely* in each
     aggregate, so summing a column over every tracker exceeds the
@@ -683,9 +684,10 @@ def trackers_status_command(
     """Report aggregated tracker health across selected torrents.
 
     Aggregates into stable tracker identities (`host` or `host:port`
-    -- never a full announce URL; the tracker host is shown as is) and
-    reports torrent/endpoint counts and health per identity. Filters
-    use the same vocabulary as `torrents list`.
+    -- never a full announce URL; the table writes `<key>` for a part
+    that looks like a key) and reports torrent/endpoint counts and
+    health per identity. Filters use the same vocabulary as `torrents
+    list`.
 
     Exit code: 0 healthy, 1 warning, 2 critical, 3 when torrents
     matched but none of their tracker lists could be read. A failed
@@ -799,7 +801,8 @@ def inspect_tracker_usage(
     accepted; only its host and port are used) -- the same identity
     `trackers status` and `torrents list --tracker` use. Every matching
     endpoint is reduced to structural fields: never a full announce
-    URL; the tracker host is shown as is.
+    URL; the table writes `<key>` for a part of the host that looks like
+    a key.
     """
     validate_format_support("trackers_inspect", output_format)
     enabled = rendering.progress_enabled(
@@ -879,7 +882,7 @@ def inspect_tracker_usage(
 
     rendering.print_summary(
         {
-            "tracker": report["tracker"],
+            "tracker": without_keys(report["tracker"]),
             "scanned": report["scanned"],
             "matched_tracker": report["matched_tracker"],
         }
