@@ -23,7 +23,7 @@ from qbit_core.features.status import (
     status_exit_code,
     watch_status,
 )
-from qbit_core.qbit.client import failure_text, is_qbit_error
+from qbit_core.qbit.client import is_qbit_error
 from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.exit_codes import ExitCode, StatusExitCode
 from qbit_ops.cli.help_text import with_examples
@@ -264,13 +264,6 @@ def _run_status_watch(output_format: OutputFormat, interval: float) -> None:
         raise typer.Exit(code=ExitCode.SUCCESS) from None
     except ConfigError as error:
         error_boundary.fail_configuration(error)
-    except BrokenPipeError:
-        raise  # The reader is gone: the command boundary ends it silently.
-    except Exception as error:
-        rendering.print_error(
-            f"Unexpected error in status --watch: {failure_text(error)}"
-        )
-        raise typer.Exit(code=ExitCode.ERROR) from error
 
 
 def register(app: typer.Typer) -> None:

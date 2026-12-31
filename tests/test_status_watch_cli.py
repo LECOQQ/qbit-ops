@@ -319,6 +319,25 @@ def test_table_watch_interruption_during_collection_closes_cleanly(
     assert "Traceback" not in result.output
 
 
+@pytest.mark.parametrize("output_format", ["table", "jsonl"])
+def test_a_defect_during_a_watch_is_an_internal_error(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, output_format: str
+) -> None:
+    _install_backend(monkeypatch, _make_client())
+
+    def _defect(**_: object) -> None:
+        raise TypeError("a defect")
+
+    monkeypatch.setattr(status_module, "watch_status", _defect)
+
+    result = runner.invoke(
+        app, ["status", "--watch", "--format", output_format]
+    )
+
+    assert result.exit_code == ExitCode.INTERNAL
+    assert "Internal error: TypeError" in result.stderr
+
+
 # --- JSONL watch -----------------------------------------------------------
 
 
