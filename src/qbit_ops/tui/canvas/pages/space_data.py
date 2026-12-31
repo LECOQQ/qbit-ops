@@ -216,7 +216,7 @@ def folders_of(usage: SpaceUsage) -> list[Folder]:
     )
     folders = []
     for path, folder in found:
-        label = spelled(format_category_label(folder.name))
+        label = torrent_name(format_category_label(folder.name))
         label = clipped(label, _LABEL_WIDTH)
         if names[folder.name] > 1:
             where = path or "no save path"

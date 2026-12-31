@@ -285,7 +285,7 @@ def detailed(
         size = amount(torrent.size) if torrent.size > 0 else ""
         figures = [("Size", size)] if size else []
         figures.append(("Ratio", f"{torrent.ratio:.2f}"))
-        figures.append(("Category", spelled(torrent.category) or "none"))
+        figures.append(("Category", _category(torrent.category)))
         fact.value, fact.figures = size, tuple(figures)
     return fact
 
@@ -933,7 +933,7 @@ def _values(record: ChangeRecord, kind: str) -> tuple[str, str] | None:
 
 
 def _category(name: object) -> str:
-    return spelled(str(name)) if name else "none"
+    return torrent_name(str(name)) if name else "none"
 
 
 def _tags(torrents: Sequence[RecordedTorrent]) -> str:

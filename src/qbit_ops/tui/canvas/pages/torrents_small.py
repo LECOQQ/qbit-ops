@@ -20,7 +20,6 @@ from qbit_ops.tui.canvas.flow import strength
 from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
-    spelled,
     torrent_name,
     width_of,
 )
@@ -154,7 +153,7 @@ def _measure(
         seeds = torrent.swarm_seeds
         return "?" if seeds is None else counted(seeds)
     if order == "category":
-        return spelled(torrent.category) or "none"
+        return torrent_name(torrent.category) or "none"
     if order == "instance":
         return owner
     now = datetime.now().astimezone()
@@ -242,7 +241,7 @@ def draw_cells(
         ink = palette.warning if state.word == "No seeds" else faint
         frame.write_right(cells["seeds"][1], y, said, ink)
     for column, said in (
-        ("category", spelled(torrent.category)),
+        ("category", torrent_name(torrent.category)),
         ("instance", owner),
     ):
         if column in cells:

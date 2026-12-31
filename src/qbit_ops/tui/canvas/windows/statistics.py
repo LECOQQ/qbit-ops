@@ -14,7 +14,7 @@ from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted, days, ratio
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, torrent_name
 from qbit_ops.tui.canvas.queue import QueueReads, queue_said
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.strokes import bar, figure
@@ -213,7 +213,7 @@ def _library(torrents: Sequence[TorrentSnapshot]) -> _Library | None:
         held[torrent.category] += torrent.size
     sizes: Counter[str] = Counter()
     for category, size in held.items():
-        sizes[spelled(category) or "none"] += size
+        sizes[torrent_name(category) or "none"] += size
     tags = Counter(tag for torrent in torrents for tag in torrent.tags)
     return _Library(
         aggregate_library_stats(torrents, scanned=len(torrents)),
@@ -352,7 +352,7 @@ def _tag_rows(library: _Library, room: int) -> list[_Share | Value]:
     if not ranked or shown < 1:
         return []
     rows: list[_Share | Value] = [
-        _Share(spelled(name), count / every, counted(count))
+        _Share(torrent_name(name), count / every, counted(count))
         for name, count in ranked[:shown]
     ]
     if more := len(ranked) - shown:

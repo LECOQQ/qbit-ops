@@ -41,6 +41,7 @@ from qbit_ops.tui.canvas.figures import (
     rounded,
     time_left,
 )
+from qbit_ops.tui.canvas.frame import torrent_name
 from qbit_ops.tui.data import TrackerReading
 
 #: Readings kept for each torrent, one per refresh.
@@ -510,7 +511,7 @@ def _example(key: str, known: Mapping[str, Sequence[str]]) -> str:
     if key == "tracker" and key not in known:
         return "not read yet"
     values = known.get(key) or _VALUES.get(key, ())
-    said = ", ".join(values[:2])
+    said = ", ".join(map(torrent_name, values[:2]))
     return _EXAMPLES.get(key) or (f"{said}…" if len(values) > 2 else said)
 
 

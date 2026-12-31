@@ -914,7 +914,7 @@ class TorrentsPage(Page):
             # A name cut short stays off the edge of the screen.
             where, room = spelled(where), room - 1
         else:
-            where = spelled(torrent.category)
+            where = torrent_name(torrent.category)
         frame.write(columns.category, y, clipped(where, room), faint)
 
     def _draw_state(
@@ -1001,7 +1001,7 @@ class TorrentsPage(Page):
             spelled(torrent.save_path or ""),
             f"added {added}" if torrent.added_at else "",
             f"on {spelled(where)}" if where else "",
-            *map(spelled, sorted(torrent.tags)),
+            *map(torrent_name, sorted(torrent.tags)),
         ]
         if small(frame.width, frame.height):
             torrents_small.draw_about(
@@ -1105,10 +1105,10 @@ class TorrentsPage(Page):
             if here:
                 highlight(frame, x + 1, row, width - 2)
             ink = palette.text if here else palette.soft
-            said = clipped(spelled(one.shown), width // 2)
+            said = clipped(torrent_name(one.shown), width // 2)
             frame.write(x + 3, row, said, ink, bold=here)
             ink = palette.soft if here else palette.faint
-            note = clipped(spelled(one.note), width // 2 - 6)
+            note = clipped(one.note, width // 2 - 6)
             frame.write_right(x + width - 3, row, note, ink)
             press = partial(self._complete, one)
             zones.append(Zone(x, row, x + width, row + 1, press))

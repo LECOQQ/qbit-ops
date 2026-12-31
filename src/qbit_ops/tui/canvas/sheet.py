@@ -11,8 +11,8 @@ from qbit_ops.tui.canvas.colours import Colour
 from qbit_ops.tui.canvas.frame import (
     Frame,
     clipped,
-    spelled,
     tail_of,
+    torrent_name,
     width_of,
 )
 from qbit_ops.tui.canvas.stage import Stage
@@ -126,7 +126,7 @@ class ChoiceField(Field):
             frame.write_right(end, y, "›", faint)
             end -= 2
         room = width - width_of(self.label) - 6
-        said = clipped(spelled(self.value), room)
+        said = clipped(torrent_name(self.value), room)
         start = frame.write_right(end, y, said, bold=here)
         if here:
             frame.write(start - 2, y, "‹", faint)

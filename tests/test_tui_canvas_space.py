@@ -940,7 +940,10 @@ def test_space_never_shows_an_announce_key() -> None:
     key = "0a1b2c3d" * 4
     client = _client()
     for item in client.torrents:
-        item.update(name=f"One https://tracker.example/{key}/announce")
+        item.update(
+            name=f"One https://tracker.example/{key}/announce",
+            category=f"tracker.example/{key}/announce",
+        )
     shell = _space(client)
 
     drawn = [screen(shell)]
@@ -949,7 +952,7 @@ def test_space_never_shows_an_announce_key() -> None:
         _sized(shell)
         drawn.append(screen(shell))
 
-    assert key[:8] not in "".join(drawn)
+    assert key[:4] not in "".join(drawn)
     assert "<redacted>" in "".join(drawn)
 
 
