@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 from textual import events
 
 from qbit_ops import config, connecting
+from qbit_ops.app_services import create_qbit_client
 from qbit_ops.config import _forget_project_env_history
 from qbit_ops.tui.canvas.app import CanvasApp, connect_instance
 from tests.canvas_library import HOST
@@ -88,7 +90,7 @@ def _holding_its_first_read(
     def slow(request: Any, body: bytes, cookie: str | None) -> Any:
         if request[0] == "GET" and not asked.is_set():
             asked.set()
-            answer.wait(10)
+            answer.wait()
         return answered(request, body, cookie)
 
     monkeypatch.setattr(fake, "_answer_to", slow)
@@ -106,8 +108,9 @@ async def test_a_try_never_changes_the_proxy_of_the_instance_in_use(
     before, after, moved = others
     _without_shared_settings(monkeypatch)
     monkeypatch.setenv("XDG_STATE_HOME", str(target.parent.parent / "state"))
-    # The try is still under way when the read before it ends.
-    monkeypatch.setattr(connecting, "TRY_SECONDS", 60.0)
+    # The test alone ends the read and the try, never a delay.
+    monkeypatch.setattr(connecting, "TRY_SECONDS", 3600.0)
+    patient = partial(create_qbit_client, request_timeout=3600.0)
     connection = f"QBIT_HOST={_address(server)}\nQBIT_API_KEY={KEY}\n"
     target.parent.mkdir(parents=True)
     target.write_text(f"{connection}HTTP_PROXY={_address(before)}\n")
@@ -118,7 +121,9 @@ async def test_a_try_never_changes_the_proxy_of_the_instance_in_use(
 
     try:
         config.load_qbit_config()
-        app = CanvasApp(host=HOST, refresh_interval=60.0)
+        app = CanvasApp(
+            client_factory=patient, host=HOST, refresh_interval=3600.0
+        )
         wait = app._may_send.wait
 
         def asked_to_wait(timeout: float | None = None) -> bool:
@@ -150,13 +155,13 @@ async def test_a_try_never_changes_the_proxy_of_the_instance_in_use(
             sent = len(after.requests)
             read = len(before.requests)
 
-            answer.set()
-            await _until(
-                pilot,
-                lambda: held.is_set() or len(after.requests) > sent,
-            )
+            def left() -> tuple[int, int]:
+                return len(before.requests), len(after.requests)
 
-            assert len(after.requests) == sent
+            answer.set()
+            await _until(pilot, lambda: held.is_set() or left() != (read, sent))
+
+            assert left() == (read, sent)
             if ending == "escaped":
                 await pilot.press("escape")
             else:
