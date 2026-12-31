@@ -7,7 +7,11 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from qbit_core.features.shared_files import FreedEstimate
-from qbit_core.shared.parsers import format_byte_rate, format_bytes
+from qbit_core.shared.parsers import (
+    format_byte_rate,
+    format_bytes,
+    format_percentage,
+)
 from qbit_core.shared.torrent_states import TorrentSnapshot
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
@@ -24,7 +28,6 @@ from qbit_ops.tui.canvas.pages.torrents_data import (
     Condition,
     Mood,
     hidden_measure,
-    percent,
     seconds_left,
 )
 from qbit_ops.tui.canvas.strokes import bar, figure
@@ -117,7 +120,7 @@ def _draw_state(
     faint = palette.soft if here else palette.faint
     if state.word == "Downloading":
         bar(frame, start, y, 5, torrent.progress, palette.download)
-        frame.write_right(start + 9, y, percent(torrent.progress))
+        frame.write_right(start + 9, y, format_percentage(torrent.progress))
         left = seconds_left(torrent)
         if left is not None:
             said = short_time_left(left)

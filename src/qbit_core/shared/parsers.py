@@ -13,6 +13,7 @@ by a human at a shell prompt.
 import math
 import re
 from datetime import datetime, timedelta
+from decimal import ROUND_DOWN, Decimal
 
 from qbit_core.errors import InvalidInputError
 
@@ -21,6 +22,7 @@ __all__ = [
     "format_byte_rate",
     "format_bytes",
     "format_exact_duration",
+    "format_percentage",
     "parse_duration",
     "parse_duration_window",
     "parse_percentage",
@@ -292,6 +294,13 @@ def format_bytes(byte_count: int) -> str:
 def format_byte_rate(bytes_per_second: int) -> str:
     """Format a byte rate using binary units, e.g. '12.4 MiB/s'."""
     return f"{format_bytes(bytes_per_second)}/s"
+
+
+def format_percentage(part: float, decimals: int = 0) -> str:
+    """Write a part of 1 rounded down: one not whole never reads 100%."""
+    # From the digits of `part`: in floats, 100 * 0.29 falls short of 29.
+    percentage = Decimal(str(part)) * 100
+    return f"{percentage.quantize(Decimal(10) ** -decimals, ROUND_DOWN)}%"
 
 
 def _read_compound_duration(value: str) -> int | None:

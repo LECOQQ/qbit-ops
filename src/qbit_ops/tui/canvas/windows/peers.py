@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from math import floor
 
 from qbit_core.features.peers import ConnectedPeer, PeerTraffic
+from qbit_core.shared.parsers import format_percentage
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
@@ -123,7 +123,7 @@ class PeersWindow(Window):
             frame.write(left + 15, line, clipped(name, columns.name), faded)
             has = "?"
             if peer.progress is not None:
-                has = f"{floor(peer.progress * 100)}%"
+                has = format_percentage(peer.progress)
             frame.write_right(has_end, line, has, faded)
             if columns.found_by:
                 frame.write(left + 58, line, FOUND_BY[peer.source], faded)
