@@ -1,4 +1,4 @@
-<!-- translates: README.md 27c0c56e724f -->
+<!-- translates: README.md c9ce729e3dbf -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -24,7 +24,7 @@ une **ligne de commande** pour l'automatiser. Les deux filtrent de la même
 façon, et montrent exactement ce qu'un changement à vos torrents va toucher
 avant qu'il ne touche à quoi que ce soit.
 
-![La page Overview de la TUI : un globe tourne, les pays de vos pairs éclairés par ce que vous envoyez et recevez](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe.gif)
+![La page Overview de la TUI : un globe tourne, les pays de vos pairs éclairés par ce que vous envoyez et recevez](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe-anim.webp)
 
 | 🖥️ **Regarder en direct** | ⌨️ **Automatiser** |
 | --- | --- |
@@ -87,7 +87,7 @@ avec du JSON pour vos scripts et des
 [codes de sortie](https://lecoqq.github.io/qbit-ops/fr/erreurs-et-codes-de-sortie/)
 fiables.
 
-![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey.gif)
+![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
 
 ```bash
 # chaque nuit, depuis cron : mettre en pause ce qu'aucun tracker ne porte plus
