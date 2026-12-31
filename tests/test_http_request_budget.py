@@ -16,9 +16,12 @@ import pytest
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.features import status as status_features
 from qbit_core.qbit import client as client_module
 from qbit_core.qbit.client import create_qbit_client
+from qbit_ops import app_services
 from qbit_ops.cli.app import app
+from qbit_ops.tui.state import TuiController
 from tests.fake_web_api import FakeWebApi, fake_web_api
 from tests.support import make_torrent
 
@@ -32,6 +35,7 @@ _CONNECTION = ["/", "", "auth/login"]
 # The default folder, then the free space of each one.
 _DISKS = ["app/defaultSavePath", *["app/getFreeSpaceAtPath"] * (_FOLDERS + 1)]
 _WATCH_CYCLE = [_VERSION, "transfer/info", "sync/maindata"]
+_TUI_CYCLE = ["transfer/info", "sync/maindata"]
 
 _REQUESTS: dict[str, list[str]] = {
     "status": [*_WATCH_CYCLE, _API_VERSION, *_DISKS],
@@ -113,7 +117,8 @@ class _Clock:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
     fake = _Clock()
-    monkeypatch.setattr(client_module, "time", fake)
+    for module in (status_features, app_services, client_module):
+        monkeypatch.setattr(module, "time", fake)
     return fake
 
 
@@ -133,6 +138,33 @@ def test_a_command_sends_the_requests_it_declares(
 
     assert result.exit_code == 0, result.output
     assert Counter(web.asked) == Counter([*_CONNECTION, *_REQUESTS[command]])
+
+
+def test_a_tui_asks_the_versions_again_every_minute(
+    web: FakeWebApi, clock: _Clock
+) -> None:
+    """A server updated between two refreshes breaks no request."""
+    _hold(web, 60)
+    controller = TuiController(client_factory=lambda: _client(web))
+
+    def cycle(now: float) -> Counter[str]:
+        clock.now = now
+        web.asked.clear()
+        controller.refresh()
+        return Counter(web.asked)
+
+    def versions() -> tuple[str | None, str | None]:
+        status = controller.state.status
+        assert status is not None
+        return status.qbittorrent_version, status.api_version
+
+    whole = [*_TUI_CYCLE, "torrents/info", _VERSION, _API_VERSION]
+    assert cycle(0.0) == Counter([*_CONNECTION, *whole])
+    web.answers |= {"app/version": "v5.4.0", "app/webapiVersion": "2.17.0"}
+    assert cycle(5.0) == cycle(59.0) == Counter(_TUI_CYCLE)
+    assert versions() == ("v5.3.1", "2.16.2")
+    assert cycle(60.0) == Counter(whole)
+    assert versions() == ("v5.4.0", "2.17.0")
 
 
 @pytest.mark.parametrize("sign", ["another application", "a minute"])

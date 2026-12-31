@@ -10,6 +10,7 @@ instead of moving into `features/` or `shared/`.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
@@ -18,6 +19,7 @@ from typing import Any
 from qbit_core.config import QbitConfig
 from qbit_core.features.history import LibraryReading, library_reading
 from qbit_core.features.status import (
+    LIBRARY_REREAD_SECONDS,
     InstanceStats,
     LibraryCache,
     StatusSnapshot,
@@ -129,10 +131,10 @@ class TuiRefreshCache:
     """Cross-cycle state `collect_tui_refresh` reuses on the same
     connection instead of re-fetching it every cycle.
 
-    `qbittorrent_version`/`api_version` cannot change for the life of a
-    connection, so once fetched they are carried verbatim rather than
-    paid for again every cycle. `library` is the kept torrent list and
-    its `sync_maindata` cursor -- see `LibraryCache`.
+    `qbittorrent_version`/`api_version` are asked again every
+    `LIBRARY_REREAD_SECONDS`: a server updated between two cycles breaks
+    no request. `library` is the kept torrent list and its
+    `sync_maindata` cursor -- see `LibraryCache`.
 
     Empty (`TuiRefreshCache()`, the default) is the only correct value
     on the first refresh after a (re)connection: `None` versions force a
@@ -147,6 +149,7 @@ class TuiRefreshCache:
 
     qbittorrent_version: str | None = None
     api_version: str | None = None
+    versions_read_at: float | None = None
     library: LibraryCache = field(default_factory=LibraryCache)
     snapshots: dict[str, TorrentSnapshot] = field(default_factory=dict)
 
@@ -234,13 +237,21 @@ def collect_tui_refresh(
     first call after a (re)connection -- i.e. when `cache` is `None` or
     empty. Two calls on a later cycle on the same connection,
     `transfer_info` and a `sync_maindata` delta, plus `torrents_info`
-    when `collect_library_delta` reads the library again, and each
-    version call that has not yet returned a readable version. The one
-    kept library feeds both the status counters and the unfiltered
-    selection. Raises unchanged; callers classify via
-    `classify_recoverable_qbit_failure`.
+    when `collect_library_delta` reads the library again, both version
+    calls once their answers are `LIBRARY_REREAD_SECONDS` old, and each
+    that has not yet returned a readable version. The one kept library
+    feeds both the status counters and the unfiltered selection. Raises
+    unchanged; callers classify via `classify_recoverable_qbit_failure`.
     """
     cache = cache if cache is not None else TuiRefreshCache()
+    now, asked_at = time.monotonic(), cache.versions_read_at
+    if asked_at is None or now - asked_at >= LIBRARY_REREAD_SECONDS:
+        cache = replace(
+            cache,
+            qbittorrent_version=None,
+            api_version=None,
+            versions_read_at=now,
+        )
 
     qbittorrent_version = cache.qbittorrent_version
     if qbittorrent_version is None:
@@ -284,6 +295,7 @@ def collect_tui_refresh(
         cache=TuiRefreshCache(
             qbittorrent_version=qbittorrent_version,
             api_version=api_version,
+            versions_read_at=cache.versions_read_at,
             library=library,
             snapshots=kept_snapshots,
         ),
