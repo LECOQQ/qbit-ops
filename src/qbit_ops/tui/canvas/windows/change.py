@@ -508,7 +508,7 @@ def troubles(
 
 
 def choosing_hints(
-    cursor: str | None, *, ready: bool, waiting: bool
+    cursor: str | None, *, ready: bool, waiting: bool, again: bool
 ) -> Sequence[Hint]:
     """The footer of a window where nothing is chosen until the user
     chooses: `enter` shows once there is a choice."""
@@ -516,7 +516,8 @@ def choosing_hints(
     if cursor == "cancel":
         enter = [Hint("enter", "Cancel")]
     elif cursor is not None and (ready or waiting):
-        enter = [Hint("enter", "Confirm", off=not ready)]
+        action = "Try Again" if again else "Confirm"
+        enter = [Hint("enter", action, off=not ready)]
     return (Hint("↑↓", "Choose"), *enter, Hint("esc", "Cancel"))
 
 
@@ -533,9 +534,10 @@ class Outcome[Shown](Protocol):
 
 
 class Sending[Asked, Shown: Preview, Sent: Outcome]:
-    """The preview of what a window asks, read again for each new request,
-    and its sending. `confirm` sends only what a second read still says,
-    and only once the preview has been on screen long enough to be read.
+    """The preview of what a window asks, read again for each new request
+    and once another client lists the library, and its sending. `confirm`
+    sends only what a second read still says, and only once the preview has
+    been on screen long enough to be read. One not read is read again.
 
     Nothing is sent once the window is left or the connection replaced.
     The window says what it draws with `drawn`.
@@ -555,6 +557,8 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         #: The preview of `_asked`, once read.
         self._shown: Shown | None = None
         self._asked: tuple[Asked, ...] | None = None
+        #: The client the page was listed by as it was asked.
+        self._listing: object = None
         self._reading = False
         self.sending = False
         #: Why there is no preview.
@@ -571,6 +575,10 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         """The connection is not the one the torrents were aimed on."""
         controller = self._stage.controller
         return controller.connection_generation != self._generation
+
+    def listed(self) -> object:
+        """The client which listed the torrents on screen."""
+        return self._stage.controller.listed_client_identity
 
     # -- what each kind of change does of its own ----------------------------
 
@@ -614,7 +622,14 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
         self._arming.drawn(self._displayed())
 
     @property
+    def again(self) -> bool:
+        """Whether all there is to do is to read again."""
+        return bool(self.unread) and not (self._reading or self.sending)
+
+    @property
     def ready(self) -> bool:
+        if self.again:
+            return not self.lost
         return self._sendable() and self._arming.armed(self._displayed())
 
     @property
@@ -635,10 +650,13 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
                 gone = "The connection changed: nothing will be sent."
                 self.report = (Said(gone, True),)
             return
-        requests = tuple(self._requests())
-        if self.sending or self._reading or requests == self._asked:
+        if self.sending or self._reading:
             return
-        self._asked, self._shown = requests, None
+        requests, listing = tuple(self._requests()), self.listed()
+        if requests == self._asked and listing == self._listing:
+            return
+        self._asked, self._listing = requests, listing
+        self._shown, self.unread = None, ""
         if not requests:
             return
         self._reading = True
@@ -648,9 +666,13 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             self._asked, self._reading = None, False
 
     def confirm(self) -> None:
-        shown = self.shown
-        if shown is None or not self.ready:
+        if not self.ready:
             return
+        if self.again:
+            self._asked = None
+            return
+        shown = self.shown
+        assert shown is not None
         status = self._stage.state.status
         host = (status.host or "") if status else ""
         name = spelled(self._stage.controller.name or "")
@@ -678,7 +700,11 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
     ) -> None:
         self._reading = False
         self._shown = shown
-        self.unread = "" if error is None else f"Not read: {reason(error)}"
+        if error is not None:
+            self.unread = f"Not read: {reason(error)}"
+        elif shown is None:
+            # Given up on the way: asked again, it says why.
+            self._asked = None
 
     def _take_outcome(
         self, outcome: Sent | None, error: Exception | None, instance: str
@@ -893,6 +919,22 @@ class Grouped[Asked, Fresh: Preview, Sent: Outcome](
             != self._generations.get(member.name)
             for member, _ in self._target().shares()
         )
+
+    def listed(self) -> object:
+        return tuple(
+            member.controller.listed_client_identity
+            for member, _ in self._target().shares()
+        )
+
+    @property
+    def again(self) -> bool:
+        """Also once no instance is left to send to, and some not read."""
+        if super().again:
+            return True
+        shown = self.shown
+        if shown is None or self.sending or self._sendable():
+            return False
+        return any(part.unread for part in shown.parts)
 
     # -- what each kind of change does of its own ----------------------------
 
@@ -1135,7 +1177,7 @@ class ChangeSheet(SheetWindow):
 
     @property
     def action(self) -> str:
-        return "Set"
+        return "Try Again" if self.change.again else "Set"
 
     def lit(self) -> Collection[int]:
         return self.target.on_screen()

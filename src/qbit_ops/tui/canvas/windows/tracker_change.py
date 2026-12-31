@@ -1193,7 +1193,10 @@ class RemoveWindow(Window):
         if self._change.sending:
             return (Hint("esc", "Close"),)
         return choosing_hints(
-            self.cursor, ready=self._ready(), waiting=self._arming.waiting
+            self.cursor,
+            ready=self._ready(),
+            waiting=self._arming.waiting,
+            again=self._change.again,
         )
 
     def press_key(self, key: str) -> bool:

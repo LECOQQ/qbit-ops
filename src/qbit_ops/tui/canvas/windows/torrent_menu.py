@@ -119,6 +119,10 @@ class ConfirmWindow(Window):
         self._request = TorrentRequest(action, target.hashes)
         self.change = change_of(self, target, self._requests, self._success)
 
+    @property
+    def _button(self) -> str:
+        return "Try Again" if self.change.again else self.verb
+
     def _requests(self) -> Sequence[TorrentRequest]:
         return (self._request,)
 
@@ -208,7 +212,7 @@ class ConfirmWindow(Window):
             x + 2,
             y,
             width - 4,
-            (self.verb, self.change.confirm),
+            (self._button, self.change.confirm),
             (cancel, self.stage.close),
             ready=self.change.ready,
         )
@@ -218,7 +222,7 @@ class ConfirmWindow(Window):
             return (Hint("esc", "Close"),)
         ready, confirm = self.change.ready, []
         if ready or self.change.waiting:
-            confirm = [Hint("enter", self.verb, off=not ready)]
+            confirm = [Hint("enter", self._button, off=not ready)]
         return (*confirm, Hint("esc", "Cancel"))
 
     def press_key(self, key: str) -> bool:

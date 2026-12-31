@@ -566,6 +566,10 @@ def _kept_lines(report: DeleteFilesReport) -> list[str]:
     return lines
 
 
+#: What the box of choices offers: a delete, or to read again.
+type _Choice = DeleteChoice | Literal["again"]
+
+
 class DeleteWindow(Window):
     width = 58
 
@@ -573,8 +577,10 @@ class DeleteWindow(Window):
         super().__init__(stage)
         self.target = target
         self.change = GroupedDeletion(self) if target.owners else Deletion(self)
-        #: Under the cursor: a delete, `cancel`, or nothing yet.
-        self.cursor: DeleteChoice | Literal["cancel"] | None = None
+        #: Under the cursor: a delete, another read, `cancel`, or nothing yet.
+        self.cursor: _Choice | Literal["cancel"] | None = None
+        #: The preview it was put there on.
+        self._chosen_on: object = None
         #: The read and the torrents whose links were asked again, the
         #: answer, and whether it came.
         self._asked_links: tuple[HardlinkScan, tuple[str, ...]] | None = None
@@ -592,6 +598,11 @@ class DeleteWindow(Window):
 
     def advance(self) -> None:
         self.change.advance()
+        shown = self.change.shown
+        if shown is not self._chosen_on:
+            # What is shown next is chosen anew.
+            self._chosen_on = shown
+            self.cursor = "cancel" if self.cursor == "cancel" else None
         self._read_links_of_chosen()
 
     def pace(self) -> float:
@@ -741,13 +752,16 @@ class DeleteWindow(Window):
         removed = _removed(self.change.shown, shared)
         return _past(report, self._links(), removed)
 
-    def choices(self) -> list[tuple[DeleteChoice, str, str]]:
-        """Each delete on offer: its name and what it does."""
+    def choices(self) -> list[tuple[_Choice, str, str]]:
+        """Each delete on offer, or another read: its name and what it
+        does."""
+        if self.change.again:
+            return [("again", "Try Again", "Nothing is deleted")]
         read = _previews(self.change.shown)
         if not any(one.torrents_only.changes for one in read):
             return []
         kind = "Torrent" if len(self._going().torrents) == 1 else "Torrents"
-        offered: list[tuple[DeleteChoice, str, str]] = [
+        offered: list[tuple[_Choice, str, str]] = [
             ("torrents", f"Delete {kind} Only", "The files stay on disk")
         ]
         report = _report(self.change.shown, False)
@@ -952,7 +966,7 @@ class DeleteWindow(Window):
         x: int,
         y: int,
         width: int,
-        offered: Sequence[tuple[DeleteChoice, str, str]],
+        offered: Sequence[tuple[_Choice, str, str]],
         ruled: bool,
     ) -> int:
         palette = frame.palette
@@ -968,7 +982,8 @@ class DeleteWindow(Window):
                 for line in (row, row + 1):
                     highlight(frame, x + 1, line, width - 2)
             ready = self._ready
-            ink = palette.text if choice == "torrents" else palette.error
+            safe = choice in ("torrents", "again")
+            ink = palette.text if safe else palette.error
             ink = ink if ready else palette.faint
             frame.write_centred(x, row, width, label, ink, bold=ready)
             said = clipped(note, width - 4)
@@ -996,10 +1011,13 @@ class DeleteWindow(Window):
     def _ready(self) -> bool:
         return self.change.ready and not self._rereading
 
-    def _press(self, choice: DeleteChoice) -> None:
+    def _press(self, choice: _Choice) -> None:
         """Send it, once read. What is shown next is chosen anew."""
         if self._ready:
-            self.change.send(choice)
+            if choice == "again":
+                self.change.confirm()
+            else:
+                self.change.send(choice)
             self.cursor = None
 
     def hints(self) -> Sequence[Hint | None]:
@@ -1007,7 +1025,9 @@ class DeleteWindow(Window):
             return (Hint("esc", "Close"),)
         change = self.change
         waiting = change.waiting or (change.ready and self._rereading)
-        return choosing_hints(self.cursor, ready=self._ready, waiting=waiting)
+        return choosing_hints(
+            self.cursor, ready=self._ready, waiting=waiting, again=change.again
+        )
 
     def press_key(self, key: str) -> bool:
         """Every key stays here: nothing typed may quit."""
@@ -1023,7 +1043,7 @@ class DeleteWindow(Window):
         return True
 
     def _move(self, step: int) -> None:
-        order: list[DeleteChoice | Literal["cancel"]] = [
+        order: list[_Choice | Literal["cancel"]] = [
             choice for choice, _, _ in self.choices()
         ]
         order.append("cancel")

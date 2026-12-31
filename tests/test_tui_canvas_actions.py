@@ -355,8 +355,7 @@ def test_a_preview_that_cannot_be_read_confirms_nothing(
     _keys(shell, "a", entry)
     window = shell.stage.window
     assert isinstance(window, ConfirmWindow | DeleteWindow)
-    assert window.change.unread
-    assert not window.change.ready
+    assert window.change.again
     _keys(shell, *confirm.split())
 
     assert _sent(client) == []
@@ -972,7 +971,7 @@ def test_a_list_that_cannot_be_read_sets_nothing(
     assert "Not read" in screen(shell)
     _keys(shell, "space", "enter")
     _read(shell)
-    assert not _sheet(shell).ready()
+    assert _sheet(shell).action == "Try Again"
     assert _written(client) == []
 
 
