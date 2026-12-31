@@ -58,6 +58,7 @@ from qbit_core.features.explain import (
     ExplanationSeverity,
     explanation_report_to_dict,
     format_evidence_value,
+    shown_report,
 )
 from qbit_core.features.history import (
     HistoryEvent,
@@ -1322,53 +1323,6 @@ _CONTEXT_EVIDENCE = frozenset(
 )
 
 
-def _without_its_keys(report: ExplanationReport) -> ExplanationReport:
-    """`report` without the announce key that its torrent name or a tracker
-    host may hold, nor a command that would carry one."""
-    held: dict[str, str] = {}
-    if report.target_type == "tracker":
-        held[report.target_identity] = without_keys(report.target_identity)
-    for finding in report.findings:
-        for item in finding.evidence:
-            hide = {"name": shown_name, "tracker": without_keys}.get(item.code)
-            if hide is not None:
-                held[str(item.value)] = hide(str(item.value))
-    held = {text: said for text, said in held.items() if text != said}
-    if not held:
-        return report
-
-    def shown(text: str) -> str:
-        for value, said in held.items():
-            text = text.replace(value, said)
-        return text
-
-    return replace(
-        report,
-        target_identity=shown(report.target_identity),
-        summary=shown(report.summary),
-        findings=tuple(
-            replace(
-                finding,
-                explanation=shown(finding.explanation),
-                evidence=tuple(
-                    (
-                        replace(item, value=shown(str(item.value)))
-                        if item.code in ("name", "tracker")
-                        else item
-                    )
-                    for item in finding.evidence
-                ),
-                next_commands=tuple(
-                    command
-                    for command in finding.next_commands
-                    if not any(value in command for value in held)
-                ),
-            )
-            for finding in report.findings
-        ),
-    )
-
-
 def _render_torrent_explanation(report: ExplanationReport) -> None:
     """Print the sentence first, its proof, then the one command to try."""
     for finding in report.findings:
@@ -1405,7 +1359,7 @@ def render_explanation(report: ExplanationReport) -> None:
     Deliberately not a table: a narrative report has no stable tabular
     shape, so this builds its own structured text layout instead.
     """
-    report = _without_its_keys(report)
+    report = shown_report(report)
     if report.target_type == "torrent":
         _render_torrent_explanation(report)
         return

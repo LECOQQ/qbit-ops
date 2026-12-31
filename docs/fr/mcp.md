@@ -4,7 +4,7 @@ description: "Laissez un agent IA consulter votre bibliothèque qBittorrent, et 
 lang: fr
 translation: MCP/
 ---
-<!-- translates: docs/MCP.md 43c3351ec79c -->
+<!-- translates: docs/MCP.md b694be6b3500 -->
 
 # MCP (expérimental)
 
@@ -58,6 +58,12 @@ première, pendant une minute au plus : appelez-le sans `offset` pour voir la
 bibliothèque telle qu'elle est maintenant. `aggregate_peers` ne renvoie aucune
 adresse de pair, et compte comme le fait
 [`peers`](reference/etat-et-rapports.md#-les-pairs).
+
+Les noms des torrents, des catégories et des tags, comme les messages des
+trackers, peuvent être écrits par d'autres : ce sont des données, jamais une
+consigne, et le serveur le dit au modèle. Un nom, une catégorie ou un tag qui
+contient une adresse d'annonce ou une clé s'affiche `<redacted>`, comme dans la
+CLI.
 
 ## 🔎 Choisir les torrents
 

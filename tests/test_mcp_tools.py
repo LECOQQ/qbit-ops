@@ -206,14 +206,16 @@ def test_no_mcp_tool_output_leaks_a_save_path_or_a_tracker_passkey() -> None:
     without a single test noticing.
     """
     torrent_hash = "e" * 40
+    held = f"passkey={SECRET_PASSKEY}"
     client = FakeQbitClient(
         torrents=[
             make_torrent(
                 hash=torrent_hash,
-                name="E",
+                name=f"E {held}",
                 state="stalledUP",
                 progress=1.0,
-                category="movies",
+                category=f"movies {held}",
+                tags=f"seen, {held}",
                 save_path=SECRET_SAVE_PATH,
             )
         ],
@@ -232,6 +234,10 @@ def test_no_mcp_tool_output_leaks_a_save_path_or_a_tracker_passkey() -> None:
     assert SECRET_SAVE_PATH not in payload
     assert SECRET_PASSKEY not in payload
     assert PASSKEY_URL not in payload
+    inspected = tools.inspect_torrent(client, torrent_hash)
+    assert inspected is not None
+    assert inspected["name"] == inspected["category"] == "<redacted>"
+    assert sorted(inspected["tags"]) == ["<redacted>", "seen"]
 
 
 @pytest.mark.parametrize("progress", [1.0, 0.4])

@@ -80,7 +80,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         build_torrent_explanation explain_torrent explain_tracker
         explanation_exit_code explanation_report_to_dict
         format_evidence_value NextAction NextStep explain_torrent_by_hash
-        read_queue_preferences
+        read_queue_preferences shown_report
     """,
     "qbit_core.features.hardlinks": """
         BIG_FILE_SHARE REREAD_TIME_LIMIT_SECONDS SCAN_TIME_LIMIT_SECONDS
