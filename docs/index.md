@@ -153,11 +153,11 @@ leaked passkey is replaced on ten torrents: a preview, then the change.
   <a href="assets/cli-passkey.mp4">Recording: a passkey replaced on 10 torrents, previewed then applied.</a>
 </video>
 
-- **Every night, from cron.** Pause what no working tracker carries any more.
+- **Every night, from cron.** Tag what no tracker knows any more.
 
     ```bash
-    qbit-ops torrents pause \
-      --tracker-health critical --no-dry-run
+    qbit-ops torrents tag add gone \
+      --unregistered --no-dry-run
     ```
 
 - **Pick by hand with fzf.** Then preview the change on what you picked.
