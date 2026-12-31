@@ -112,15 +112,11 @@ def register(app: typer.Typer) -> None:
             ),
         ] = OutputFormat.table,
     ) -> None:
-        """Diagnose configuration, connectivity, and compatibility issues.
+        """Check the settings, the connection and the compatibility.
 
-        Read-only: at most one authenticated login plus up to four
-        bounded read calls, never a per-torrent call. Every check runs
-        independently: a failed prerequisite produces `skipped`
-        downstream checks instead of aborting the report. Unlike other
-        commands, a configuration/connection/authentication failure here
-        is not fatal -- it becomes a `fail`/`warning` check. The exit
-        code follows the worst check: 0 pass, 1 warning, 2 failure.
+        It changes nothing. An instance that does not answer is a check that
+        fails, not an error. The exit code follows the worst check: 0 pass,
+        1 warning, 2 failure.
         """
         validate_format_support("doctor", output_format)
         enabled = rendering.progress_enabled(

@@ -33,9 +33,13 @@ from qbit_ops.cli.commands._shared import (
     run_mutation,
 )
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.help_text import with_examples
+from qbit_ops.cli.help_text import OUTPUT, with_examples
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.selector_options import DryRunOption, VerboseOption
+from qbit_ops.cli.selector_options import (
+    DryRunOption,
+    VerboseOption,
+    YesOption,
+)
 from qbit_ops.cli.validation import format_metavar, validate_format_support
 from qbit_ops.cli.wording import cli_message, on_selected_instance
 from qbit_ops.config import (
@@ -346,15 +350,13 @@ def undo_command(
         typer.Option("--list", help="List the recorded changes."),
     ] = False,
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option("--yes", help="Skip confirmation for real execution."),
-    ] = False,
+    assume_yes: YesOption = False,
     verbose: VerboseOption = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
             metavar=format_metavar(_FORMATS_OF),
         ),

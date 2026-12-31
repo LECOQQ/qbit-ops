@@ -716,4 +716,4 @@ def test_report_tracker_help_never_promises_repetition() -> None:
         rendered = " ".join(result.stdout.split())
 
         assert "repeatable" not in rendered, command
-        assert "Restrict the report to one tracker" in rendered, command
+        assert "The tracker, as host[:port]." in rendered, command

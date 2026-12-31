@@ -15,7 +15,7 @@ from qbit_ops.cli import error_boundary, fleet, rendering
 from qbit_ops.cli.commands._shared import fail_selection
 from qbit_ops.cli.commands.torrents import _build_selection_request
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.help_text import with_examples
+from qbit_ops.cli.help_text import OUTPUT, WHICH_TORRENTS, with_examples
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
     ActiveOption,
@@ -67,7 +67,12 @@ from qbit_ops.cli.validation import validate_format_support
 from qbit_ops.cli.wording import cli_message
 
 PeersAllOption = Annotated[
-    bool, typer.Option("--all", help="Read every torrent exchanging data.")
+    bool,
+    typer.Option(
+        "--all",
+        rich_help_panel=WHICH_TORRENTS,
+        help="Read every torrent exchanging data.",
+    ),
 ]
 
 
@@ -127,6 +132,7 @@ def show_peers(
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
         ),
     ] = OutputFormat.table,

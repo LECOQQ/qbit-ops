@@ -592,6 +592,9 @@ sha256sum mcp-publisher_linux_amd64.tar.gz
   for comparison and display.
 - Never read secrets from CLI arguments -- use `.env`/environment
   variables, consistent with `src/qbit_ops/config.py`.
+- An option's help is one sentence on what it changes, in a group of
+  `cli/help_text.py` when the command has many. The rest goes to a page of
+  the site, which the help links to.
 - Document new commands in [docs/COMMANDS.md](COMMANDS.md) and add a
   one-line feature bullet to the README if user-facing.
 

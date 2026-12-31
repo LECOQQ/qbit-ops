@@ -48,10 +48,15 @@ from qbit_ops.cli.commands._shared import (
 from qbit_ops.cli.completion import complete_choices
 from qbit_ops.cli.completion_cache import merge_instance_vocabulary
 from qbit_ops.cli.exit_codes import TrackerStatusExitCode
-from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
+from qbit_ops.cli.help_text import (
+    OUTPUT,
+    ShortHelpGroup,
+    one_of,
+    start_with,
+    with_examples,
+)
 from qbit_ops.cli.rendering import OutputFormat
 from qbit_ops.cli.selector_options import (
-    REPORT_TRACKER_FILTER_HELP,
     ActiveOption,
     ActiveWithinOption,
     CategoryOption,
@@ -95,7 +100,9 @@ from qbit_ops.cli.selector_options import (
     UnregisteredOption,
     UploadedMaxOption,
     UploadedMinOption,
+    VerboseOption,
     WastedMinOption,
+    YesOption,
     build_filter_from_options,
 )
 from qbit_ops.cli.usage_errors import SecretReadingCommand
@@ -154,6 +161,33 @@ class TrackerMatchModeOption(StrEnum):
     without_query = "without-query"
 
 
+_NAMED = (
+    "as host[:port], or as a URL with {passkey} when one host serves several."
+)
+_TARGET_HELP = (
+    "The full URL to write. Put {passkey} where a secret goes: it is asked "
+    "for, or read by --passkey-stdin."
+)
+_MatchOption = Annotated[
+    TrackerMatchModeOption,
+    typer.Option(
+        "--match",
+        metavar="MODE",
+        help=(
+            "How --target is compared with the URLs already there: exact, or "
+            "without-query to ignore what follows the '?'."
+        ),
+    ),
+]
+_INDEX_HELP = (
+    "Which one, from 1, when --source fits several URLs: the refusal lists "
+    "them."
+)
+_STDIN_HELP = (
+    "Read the passkey of --target from standard input; to apply, add --yes."
+)
+
+
 @trackers_app.command(
     **with_examples(
         "qbit-ops trackers add-if-present --source old.example"
@@ -170,11 +204,8 @@ def add_if_present(
         str,
         typer.Option(
             "--source",
-            help="Source tracker that must already be present: a host "
-            "(e.g. 'old.example', 'old.example:8080') matched the same "
-            "way '--tracker' filters do, or a full URL with a literal "
-            "'{passkey}' placeholder when one host serves more than one "
-            "announce path. Never needs the source's own passkey.",
+            metavar="TRACKER",
+            help=("The tracker they already have, " + _NAMED),
             callback=check_tracker_source,
         ),
     ],
@@ -182,13 +213,8 @@ def add_if_present(
         str,
         typer.Option(
             "--target",
-            help="Target tracker to add when missing -- always the full "
-            "announce URL qBittorrent will use, verbatim. A tracker this "
-            "tool has never seen cannot have its passkey position "
-            "guessed, so a '{passkey}' placeholder is required when there "
-            "is a secret (examples above), filled from --passkey-stdin or "
-            "a hidden prompt. A tracker with no secret in its URL is "
-            "passed as-is.",
+            metavar="URL",
+            help=_TARGET_HELP,
             callback=check_tracker_source,
         ),
     ],
@@ -231,58 +257,29 @@ def add_if_present(
     active_within: ActiveWithinOption = None,
     hashes_from: HashesFromOption = None,
     dry_run: DryRunOption = True,
-    match: Annotated[
-        TrackerMatchModeOption,
-        typer.Option(
-            "--match",
-            help="Comparison mode for whether --target is already "
-            "present on a torrent. Does not affect how --source is "
-            "identified.",
-        ),
-    ] = TrackerMatchModeOption.exact,
+    match: _MatchOption = TrackerMatchModeOption.exact,
     source_index: Annotated[
         int | None,
         typer.Option(
             "--source-index",
-            help="Pick one candidate (1-based) when --source matches "
-            "more than one distinct tracker URL in the selection -- the "
-            "refusal message lists them.",
+            metavar="N",
+            help=_INDEX_HELP,
         ),
     ] = None,
     passkey_stdin: Annotated[
         bool,
         typer.Option(
             "--passkey-stdin",
-            help="Read the target's passkey from stdin (one line), like "
-            "'docker login --password-stdin'. Only meaningful when "
-            "--target carries a '{passkey}' placeholder; without it, "
-            "the passkey is asked for interactively with the input "
-            "hidden. Combined with --no-dry-run, requires --yes: the "
-            "confirmation prompt cannot also read stdin.",
+            help=_STDIN_HELP,
         ),
     ] = False,
-    assume_yes: Annotated[
-        bool,
-        typer.Option(
-            "--yes",
-            help="Skip confirmation for real execution.",
-        ),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose",
-            help="Print impacted torrent details.",
-        ),
-    ] = False,
+    assume_yes: YesOption = False,
+    verbose: VerboseOption = False,
 ) -> None:
-    """Add a target tracker when a source tracker is already present.
+    """Add a tracker to every torrent that already has another one.
 
-    Torrent filters narrow which torrents are scanned at all, so the
-    source tracker is only looked for inside that subset. No filter
-    means the whole instance.
-
-    A `--target` with a secret carries a '{passkey}' placeholder, as in
+    A secret in the new URL is written {passkey}, and never typed in the
+    command:
     'https://new.example/announce/{passkey}' or
     'https://new.example/announce?passkey={passkey}'.
     """
@@ -462,17 +459,17 @@ def list_trackers(
         bool,
         typer.Option(
             "--verbose",
-            help="Show all ten columns instead of the six-column default.",
+            rich_help_panel=OUTPUT,
+            help="Show every column.",
         ),
     ] = False,
     sort: Annotated[
         str | None,
         typer.Option(
             "--sort",
-            help=(
-                "Sort rendered rows by this field. Refused with a "
-                "machine --format -- sort at the caller there instead."
-            ),
+            metavar="FIELD",
+            rich_help_panel=OUTPUT,
+            help=f"Sort the table by {one_of(TrackerSortField)}.",
             autocompletion=complete_choices(
                 field.value for field in TrackerSortField
             ),
@@ -480,46 +477,29 @@ def list_trackers(
     ] = None,
     desc: Annotated[
         bool,
-        typer.Option("--desc", help="Reverse --sort's direction."),
+        typer.Option(
+            "--desc",
+            rich_help_panel=OUTPUT,
+            help="Reverse the order of --sort.",
+        ),
     ] = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """List tracker identities in use, with their volume.
+    """List your trackers, with what each one carries.
 
-    Tracker identity is always `host[:port]`, never a full announce URL;
-    the table writes `<key>` for a part that looks like a key. Accepts
-    the filters `trackers status` does, plus `--tracker-health`, with the
-    same semantics -- `--tracker` restricts the report after aggregation
-    rather than the selection.
+    A torrent on several trackers counts in each, so the columns add up to more
+    than your library. Buffer is what you sent minus what you received.
 
-    A torrent announcing to several trackers counts *entirely* in each
-    aggregate, so summing a column over every tracker exceeds the
-    library total; `--verbose`'s `Excl` column counts the torrents this
-    tracker is the only identity of.
-
-    Buffer is uploaded minus downloaded, signed, as this client sees it:
-    a tracker also counts other clients on the same account and torrents
-    removed since, so its own figure can differ. Rows do not add up to
-    a total. It is unknown when a torrent of the row lacks either total.
-
-    Table output is a fixed six-column set (Tracker, Torrents, Size,
-    Uploaded, Buffer, Ratio) that never adapts to the detected terminal
-    width; `--verbose` renders all ten columns instead. `--format json`,
-    `jsonl` and `csv` always carry every measure regardless of
-    `--verbose`.
-
-    Without `--sort`, the busiest tracker (most torrents) renders
-    first.
-
-    Always exits `0` on tracker health: this is an inventory, not a
-    diagnostic, so a script asking "what trackers exist" is never broken
-    by a tracker degraded elsewhere. Use `trackers status` for health.
+    A tracker is shown as `host[:port]`, never as an announce URL; the table
+    writes `<key>` for a part that looks like a key. Their health never changes
+    the exit code: `trackers status` tells it.
     """
     validate_format_support("trackers_list", output_format)
     resolved_sort = validate_sort_option(
@@ -670,30 +650,27 @@ def trackers_status_command(
         bool,
         typer.Option(
             "--verbose",
-            help="Show each tracker's representative message in table output.",
+            rich_help_panel=OUTPUT,
+            help="Show the message of each tracker, in the table.",
         ),
     ] = False,
     output_format: Annotated[
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Report aggregated tracker health across selected torrents.
+    """Show which of your trackers are in trouble.
 
-    Aggregates into stable tracker identities (`host` or `host:port`
-    -- never a full announce URL; the table writes `<key>` for a part
-    that looks like a key) and reports torrent/endpoint counts and
-    health per identity. Filters use the same vocabulary as `torrents
-    list`.
+    Exit code: 0 healthy, 1 warning, 2 critical, 3 when no tracker could be
+    read. A command that fails exits 1 too, or 4 for a wrong option or
+    configuration.
 
-    Exit code: 0 healthy, 1 warning, 2 critical, 3 when torrents
-    matched but none of their tracker lists could be read. A failed
-    command, such as an unreachable instance or a refused login, exits
-    1 too; a rejected filter or option, or a configuration error,
-    exits 4.
+    A tracker is shown as `host[:port]`, never as an announce URL; the table
+    writes `<key>` for a part that looks like a key.
     """
     validate_format_support("trackers_status", output_format)
     try:
@@ -783,7 +760,8 @@ def inspect_tracker_usage(
         str,
         typer.Option(
             "--tracker",
-            help=REPORT_TRACKER_FILTER_HELP,
+            metavar="HOST",
+            help="The tracker, as host[:port].",
             callback=check_inspected_tracker,
         ),
     ],
@@ -795,14 +773,10 @@ def inspect_tracker_usage(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Inspect torrents using a tracker.
+    """Show the torrents that use a tracker.
 
-    Matches by normalized host[:port] (a full announce URL is also
-    accepted; only its host and port are used) -- the same identity
-    `trackers status` and `torrents list --tracker` use. Every matching
-    endpoint is reduced to structural fields: never a full announce
-    URL; the table writes `<key>` for a part of the host that looks like
-    a key.
+    Announce URLs are never shown; the table writes `<key>` for a part of the
+    host that looks like a key.
     """
     validate_format_support("trackers_inspect", output_format)
     enabled = rendering.progress_enabled(
@@ -906,11 +880,8 @@ def replace(
         str,
         typer.Option(
             "--source",
-            help="Source tracker to replace: a host (e.g. 'old.example', "
-            "'old.example:8080') matched the same way '--tracker' filters "
-            "do, or a full URL with a literal '{passkey}' placeholder "
-            "when one host serves more than one announce path. Never "
-            "needs the source's own passkey.",
+            metavar="TRACKER",
+            help=("The tracker to replace, " + _NAMED),
             callback=check_tracker_source,
         ),
     ],
@@ -918,61 +889,30 @@ def replace(
         str,
         typer.Option(
             "--target",
-            help="Target tracker to keep after replacement -- always the "
-            "full announce URL qBittorrent will use, verbatim. A tracker "
-            "this tool has never seen cannot have its passkey position "
-            "guessed, so a '{passkey}' placeholder is required when there "
-            "is a secret (examples above), filled from --passkey-stdin or "
-            "a hidden prompt. A tracker with no secret in its URL is "
-            "passed as-is.",
+            metavar="URL",
+            help=_TARGET_HELP,
             callback=check_tracker_source,
         ),
     ],
     dry_run: DryRunOption = True,
-    match: Annotated[
-        TrackerMatchModeOption,
-        typer.Option(
-            "--match",
-            help="Comparison mode for whether --target is already "
-            "present on a torrent. Does not affect how --source is "
-            "identified.",
-        ),
-    ] = TrackerMatchModeOption.exact,
+    match: _MatchOption = TrackerMatchModeOption.exact,
     source_index: Annotated[
         int | None,
         typer.Option(
             "--source-index",
-            help="Pick one candidate (1-based) when --source matches "
-            "more than one distinct tracker URL in the selection -- the "
-            "refusal message lists them.",
+            metavar="N",
+            help=_INDEX_HELP,
         ),
     ] = None,
     passkey_stdin: Annotated[
         bool,
         typer.Option(
             "--passkey-stdin",
-            help="Read the target's passkey from stdin (one line), like "
-            "'docker login --password-stdin'. Only meaningful when "
-            "--target carries a '{passkey}' placeholder; without it, "
-            "the passkey is asked for interactively with the input "
-            "hidden. Combined with --no-dry-run, requires --yes: the "
-            "confirmation prompt cannot also read stdin.",
+            help=_STDIN_HELP,
         ),
     ] = False,
-    assume_yes: Annotated[
-        bool,
-        typer.Option(
-            "--yes",
-            help="Skip confirmation for real execution.",
-        ),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose",
-            help="Print impacted torrent details.",
-        ),
-    ] = False,
+    assume_yes: YesOption = False,
+    verbose: VerboseOption = False,
     category: CategoryOption = [],  # noqa: B006
     exclude_category: ExcludeCategoryOption = [],  # noqa: B006
     tag: TagOption = [],  # noqa: B006
@@ -1014,7 +954,8 @@ def replace(
 ) -> None:
     """Replace a tracker on every torrent using it.
 
-    A `--target` with a secret carries a '{passkey}' placeholder, as in
+    A secret in the new URL is written {passkey}, and never typed in the
+    command:
     'https://new.example/announce/{passkey}' or
     'https://new.example/announce?passkey={passkey}'.
     """
@@ -1244,12 +1185,11 @@ def replace_tracker_passkey_command(
         str | None,
         typer.Option(
             "--tracker",
-            help="Change one URL shape only: a tracker URL template with a "
-            "literal '{passkey}' placeholder marking the passkey position, "
-            "either as a query parameter value (e.g. "
-            "'?passkey={passkey}') or as a full path segment (e.g. "
-            "'/announce/{passkey}'). Without it, the old passkey is found "
-            "wherever it sits.",
+            metavar="URL",
+            help=(
+                "Only the URLs of this shape, with {passkey} where the "
+                "key sits; any key there is replaced."
+            ),
             callback=check_passkey_tracker,
         ),
     ] = None,
@@ -1257,29 +1197,15 @@ def replace_tracker_passkey_command(
         bool,
         typer.Option(
             "--passkey-stdin",
-            help="Read from stdin, like 'docker login --password-stdin': "
-            "two lines, the old passkey then the new one; with --tracker, "
-            "one line, the new one. Without it, the passkeys are asked for "
-            "interactively with the input hidden. Combined with "
-            "--no-dry-run, requires --yes: the confirmation prompt cannot "
-            "also read stdin.",
+            help=(
+                "Read the old key, then the new one, one per line (the "
+                "new one alone with --tracker); to apply, add --yes."
+            ),
         ),
     ] = False,
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option(
-            "--yes",
-            help="Skip confirmation for real execution.",
-        ),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose",
-            help="Print impacted torrent details.",
-        ),
-    ] = False,
+    assume_yes: YesOption = False,
+    verbose: VerboseOption = False,
     category: CategoryOption = [],  # noqa: B006
     exclude_category: ExcludeCategoryOption = [],  # noqa: B006
     tag: TagOption = [],  # noqa: B006
@@ -1321,11 +1247,9 @@ def replace_tracker_passkey_command(
 ) -> None:
     """Replace a tracker's passkey wherever it sits in the tracker URLs.
 
-    The old passkey is replaced where it stands alone between separators of
-    a URL; the rest of the URL is left as it is. With `--tracker`, only the
-    URLs of that template change, whatever key they hold. No passkey ever
-    goes on the command line: it is piped via `--passkey-stdin` or typed at
-    a hidden prompt.
+    The old key is replaced where it stands alone between separators; the rest
+    of the URL stays. A key is never typed in the command: it is asked for, or
+    read from standard input.
     """
     if tracker is not None:
         try:
@@ -1494,12 +1418,10 @@ def export_trackers(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Export normalized tracker identities per torrent.
+    """Export the trackers of each torrent, as `host[:port]`.
 
-    Identities are always `host[:port]`, never a full announce URL;
-    the tracker host is shown as is. For a restorable backup that
-    legitimately needs raw tracker URLs, use `backup export` instead
-    (see docs/COMMANDS.md, "Restoring from a `backup export`").
+    No announce URL is written. For a backup you can restore, use `backup
+    export`.
     """
     validate_format_support("trackers_export", output_format)
     enabled = rendering.progress_enabled(
@@ -1538,29 +1460,14 @@ def remove(
         str,
         typer.Option(
             "--tracker",
-            help="Tracker to remove from every torrent using it: a host "
-            "(e.g. 'old.example', 'old.example:8080') matched the same "
-            "way '--tracker' filters do, or a full URL with a literal "
-            "'{passkey}' placeholder when one host serves more than one "
-            "announce path. Never needs a passkey.",
+            metavar="TRACKER",
+            help=("The tracker to remove, " + _NAMED),
             callback=check_tracker_source,
         ),
     ],
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option(
-            "--yes",
-            help="Skip confirmation for real execution.",
-        ),
-    ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose",
-            help="Print impacted torrent details.",
-        ),
-    ] = False,
+    assume_yes: YesOption = False,
+    verbose: VerboseOption = False,
     category: CategoryOption = [],  # noqa: B006
     exclude_category: ExcludeCategoryOption = [],  # noqa: B006
     tag: TagOption = [],  # noqa: B006

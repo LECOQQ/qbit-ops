@@ -16,7 +16,6 @@ from qbit_ops.cli import error_boundary, rendering
 from qbit_ops.cli.exit_codes import ExplainExitCode
 from qbit_ops.cli.help_text import ShortHelpGroup, start_with, with_examples
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.selector_options import REPORT_TRACKER_FILTER_HELP
 from qbit_ops.cli.validation import (
     check_tracker_host,
     format_metavar,
@@ -31,7 +30,7 @@ _TORRENT_EXAMPLE = (
 _TRACKER_EXAMPLE = "qbit-ops explain tracker --tracker tracker.example"
 
 explain_app = typer.Typer(
-    help="Explain torrent or tracker state using deterministic evidence.",
+    help="Explain the state of a torrent or a tracker, with the evidence.",
     cls=ShortHelpGroup,
     epilog=start_with(_TORRENT_EXAMPLE, _TRACKER_EXAMPLE),
 )
@@ -44,10 +43,8 @@ def explain_torrent_command(
         list[str],
         typer.Option(
             "--hash",
-            help=(
-                "Full infohash or unique leading prefix to explain "
-                "(case-insensitive)."
-            ),
+            metavar="HASH",
+            help="The torrent, by its hash or the start of it.",
         ),
     ],
     output_format: Annotated[
@@ -59,14 +56,9 @@ def explain_torrent_command(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Explain one torrent's current state using deterministic evidence.
+    """Explain why a torrent is in its state, with the evidence.
 
-    Read-only: never mutates qBittorrent, never prompts, and never
-    claims a cause the collected evidence does not support. Bounded to
-    the listing of that torrent, or of the library for a hash prefix, at
-    most one `torrents_trackers()` call, and at most one more read: the
-    queue preferences of a queued torrent, or the connection status of a
-    stalled one.
+    It changes nothing, and names no cause the evidence does not support.
     """
     validate_format_support("explain_torrent", output_format)
     wanted_hash = one_hash_option(torrent_hash) or ""
@@ -112,7 +104,8 @@ def explain_tracker_command(
         str,
         typer.Option(
             "--tracker",
-            help=REPORT_TRACKER_FILTER_HELP,
+            metavar="HOST",
+            help="The tracker, as host[:port].",
             callback=check_tracker_host,
         ),
     ],
@@ -125,12 +118,9 @@ def explain_tracker_command(
         ),
     ] = OutputFormat.table,
 ) -> None:
-    """Explain one tracker's aggregate health using deterministic evidence.
+    """Explain the health of a tracker, with the evidence.
 
-    Read-only: reuses the `trackers status` collection and its bound
-    (`torrents_info()` once, at most one `torrents_trackers()` call per
-    surviving torrent), restricted to the requested identity afterward
-    -- no second collection pass.
+    It changes nothing.
     """
     validate_format_support("explain_tracker", output_format)
     enabled = rendering.progress_enabled(

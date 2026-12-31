@@ -18,9 +18,9 @@ from qbit_ops.cli.commands._shared import (
     run_mutation,
 )
 from qbit_ops.cli.exit_codes import ExitCode
-from qbit_ops.cli.help_text import with_examples
+from qbit_ops.cli.help_text import OUTPUT, with_examples
 from qbit_ops.cli.rendering import OutputFormat
-from qbit_ops.cli.selector_options import DryRunOption
+from qbit_ops.cli.selector_options import DryRunOption, YesOption
 from qbit_ops.cli.validation import (
     format_metavar,
     validate_added_with,
@@ -42,24 +42,26 @@ def add_torrents(
         ),
     ],
     dry_run: DryRunOption = True,
-    assume_yes: Annotated[
-        bool,
-        typer.Option("--yes", help="Skip confirmation for real execution."),
-    ] = False,
+    assume_yes: YesOption = False,
     save_path: Annotated[
         str | None,
         typer.Option(
             "--save-path",
+            metavar="PATH",
             help="Absolute save path, instead of automatic management.",
         ),
     ] = None,
     category: Annotated[
         str | None,
-        typer.Option("--category", help="Category of the added torrents."),
+        typer.Option("--category", metavar="NAME", help="Category to assign."),
     ] = None,
     tags: Annotated[
         list[str],
-        typer.Option("--tag", help="Tag to assign (repeatable)."),
+        typer.Option(
+            "--tag",
+            metavar="TAG",
+            help="Tag to assign; repeat it for several.",
+        ),
     ] = [],  # noqa: B006
     stopped: Annotated[
         bool,
@@ -69,6 +71,7 @@ def add_torrents(
         OutputFormat,
         typer.Option(
             "--format",
+            rich_help_panel=OUTPUT,
             help="Output format.",
             metavar=format_metavar(_FORMATS_OF),
         ),

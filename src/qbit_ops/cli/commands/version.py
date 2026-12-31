@@ -52,10 +52,8 @@ def register(app: typer.Typer) -> None:
     ) -> None:
         """Show the qbit-ops, Python, qBittorrent, and Web API versions.
 
-        Read-only: at most one authenticated login plus one call per
-        remote version. An unreachable instance is not a failure here --
-        the local versions are still reported and the command still
-        exits `0`; use `doctor` to diagnose the instance itself.
+        An instance that does not answer is not a failure: the local versions
+        are shown and the exit code stays 0. `doctor` tells what is wrong.
         """
         validate_format_support("version", output_format)
         enabled = rendering.progress_enabled(
