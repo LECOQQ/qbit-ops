@@ -1291,6 +1291,101 @@ def test_a_password_command_still_gives_the_password_of_an_edit(
     kept = target.read_text()
     assert f"QBIT_{name.upper()}_PASSWORD_COMMAND=" in kept
     assert SECRET not in kept
+    # No password was saved: nothing to say of one.
+    assert said[0][1].warnings == ()
+
+
+@pytest.mark.parametrize("name", ["home", "home2"])
+@pytest.mark.parametrize("before", ["a login", "a key"])
+def test_a_password_command_gives_the_password_of_another_user(
+    target: Path, server: _FakeQbit, tmp_path: Path, before: str, name: str
+) -> None:
+    command = FakeCommand(tmp_path / "bin")
+    _saved_home(target, _address(server))
+    commanded = f"QBIT_HOME_PASSWORD_COMMAND='{command.line()}'"
+    if before == "a key":
+        commanded += f"\nQBIT_HOME_API_KEY={KEY}"
+    target.write_text(
+        target.read_text().replace(f"QBIT_HOME_PASSWORD={PASSWORD}", commanded)
+    )
+    shell, said = _edit(_address(server))
+    shell.press_key("down")
+    _type(shell, name.removeprefix("home"))
+    shell.press_key("down")
+    shell.press_key("down")
+    _type(shell, "2")
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    sent = [body for path, body, _ in server.seen if path == _LOGIN[1]]
+    assert sent == [f"username=admin2&password={SECRET}".encode()]
+    kept = target.read_text()
+    prefix = f"QBIT_{name.upper()}_"
+    assert f'{prefix}USER="admin2"' in kept
+    assert f"{prefix}PASSWORD_COMMAND=" in kept
+    assert f"{prefix}PASSWORD=" not in kept and "API_KEY" not in kept
+    assert SECRET not in kept
+    assert said[0][1].warnings == ()
+
+
+def test_the_command_of_an_edited_user_is_run_for_that_user(
+    target: Path, server: _FakeQbit, tmp_path: Path
+) -> None:
+    command = FakeCommand(tmp_path / "bin")
+    _saved_home(target, _address(server))
+    commanded = f'"{command.line()} ${{QBIT_HOME_USER}}"'
+    target.write_text(
+        target.read_text().replace(
+            f"QBIT_HOME_PASSWORD={PASSWORD}",
+            f"QBIT_HOME_PASSWORD={PASSWORD}\n"
+            f"QBIT_HOME_PASSWORD_COMMAND={commanded}",
+        )
+    )
+    shell, said = _edit(_address(server))
+    for _ in range(3):
+        shell.press_key("down")
+    _type(shell, "2")
+
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    assert ["'admin2'" in run for run in command.runs] == [True]
+    (warning,) = said[0][1].warnings
+    assert "QBIT_HOME_PASSWORD line was removed" in warning
+
+
+@pytest.mark.parametrize("source", ["file", "shell"])
+def test_the_first_run_takes_the_password_a_command_gives(
+    target: Path,
+    server: _FakeQbit,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+) -> None:
+    line = FakeCommand(tmp_path / "bin").line()
+    target.parent.mkdir(parents=True)
+    # No user: the settings are asked for.
+    commanded = f"QBIT_PASSWORD_COMMAND='{line}'\n"
+    if source == "shell":
+        monkeypatch.setenv("QBIT_PASSWORD_COMMAND", line)
+        commanded = ""
+    target.write_text(f"QBIT_HOST={_address(server)}\n{commanded}")
+    target.chmod(0o600)
+    shell, said = _welcome()
+    _fill(shell, _address(server), "")
+
+    shell.press_key("enter")
+    # The file exists: writing over it is confirmed.
+    assert "Replace" in screen(shell)
+    shell.press_key("enter")
+
+    assert said, screen(shell)
+    kept = target.read_text()
+    assert 'QBIT_USER="admin"' in kept
+    assert ("QBIT_PASSWORD_COMMAND=" in kept) is (source == "file")
+    assert "QBIT_PASSWORD=" not in kept and SECRET not in kept
+    assert any(SECRET.encode() in body for _, body, _ in server.seen)
 
 
 @pytest.mark.parametrize("name", ["home", "home2"])

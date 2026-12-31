@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md 8e21fec3b70e -->
+<!-- translates: docs/reference/connect.md 8e4a63375dcb -->
 
 # Connexion
 
@@ -89,8 +89,9 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
   aussi. Elle survit quand `SIGHUP` arrête qbit-ops, ou `SIGTERM` sauf dans le
   serveur MCP. Ce qu'elle a lancé n'est pas tué : dans un script, terminez par
   `exec`.
-- `qbit-ops init` et le formulaire de la TUI écrivent le mot de passe que vous
-  tapez, et disent quand la commande l'emporte encore.
+- `qbit-ops init` ne demande pas de mot de passe quand la commande le donne, et
+  le formulaire de la TUI accepte un champ vide. Aucun des deux ne l'écrit. Pour
+  un autre hôte, tapez le mot de passe : la commande du fichier est retirée.
 
 Sous Windows, une barre oblique inverse reste telle quelle. Mettez entre
 guillemets un chemin qui contient des espaces, et entourez d'apostrophes la
