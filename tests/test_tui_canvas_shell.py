@@ -596,6 +596,20 @@ def _needs(shell: Shell) -> list[tuple[str, str]]:
             {"connection_status": "disconnected"},
             [("qBittorrent is offline", "it reaches no peer")],
         ),
+        (
+            (_FAILING, _FAILING),
+            {
+                "connection_status": "disconnected",
+                "tracker_error_hashes": {f"{1:040x}"},
+            },
+            [("qBittorrent is offline", "it reaches no peer")],
+        ),
+        # An address without a host: no tracker is named, the seed is.
+        (
+            ({**_FAILING, "url": "tracker.example/announce"},),
+            {},
+            [("1 seed failing", "its announces fail")],
+        ),
     ],
 )
 def test_needs_you_says_what_the_trackers_say_and_no_more(

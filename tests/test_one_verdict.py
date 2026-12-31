@@ -27,15 +27,18 @@ _OWN = {
     "error": _ERROR,
     "missingFiles": _ERROR,
     "checkingUP": ("TORRENT_CHECKING", "info", ""),
+    "checkingResumeData": ("TORRENT_CHECKING", "info", ""),
     "moving": ("TORRENT_CHECKING", "info", ""),
     "queuedDL": ("TORRENT_QUEUED", "info", ""),
     "queuedUP": ("TORRENT_QUEUED", "info", ""),
     "stoppedDL": ("TORRENT_STOPPED", "info", ""),
     "stoppedUP": ("TORRENT_STOPPED", "info", ""),
+    "pausedUP": ("TORRENT_STOPPED", "info", ""),
     "inTheNextVersion": ("TORRENT_UNKNOWN_STATE", "unknown", "!"),
 }
 _RECEIVES = {
     "metaDL": ("TORRENT_FETCHING_METADATA", "info", ""),
+    "forcedMetaDL": ("TORRENT_FETCHING_METADATA", "info", ""),
     "stalledDL": ("TORRENT_STALLED_DL", "warning", "!"),
     "downloading": ("TORRENT_HEALTHY_DOWNLOADING", "info", ""),
     "forcedDL": ("TORRENT_HEALTHY_DOWNLOADING", "info", ""),
@@ -85,6 +88,45 @@ def _alarms(shell: Shell, page: str) -> str:
     wait(shell, 0.2)
     found = re.findall(r"([×!]) [FL]\w+", screen(shell, 160, 45))
     return "".join(found)
+
+
+@pytest.mark.parametrize(
+    ("answer", "leechers", "connection_status", "alone"),
+    [
+        # Heard from its tracker, then from a peer.
+        ("works", 0, "connected", True),
+        ("works", 2, "connected", True),
+        ("fails", 2, "connected", False),
+        ("works", 2, "disconnected", False),
+    ],
+)
+def test_the_overview_says_nobody_seeds_it_as_explain_proves_it(
+    answer: str, leechers: int, connection_status: str, alone: bool
+) -> None:
+    asked = torrent(
+        1,
+        state="stalledDL",
+        progress=0.4,
+        availability=0.7,
+        num_seeds=0,
+        num_complete=0,
+        num_leechs=leechers,
+    )
+    client = library_client(
+        torrents=[asked],
+        trackers_by_hash={asked["hash"]: [{"url": _URL, **_ANSWERS[answer]}]},
+        connection_status=connection_status,
+    )
+
+    report = explain_torrent(client, asked["hash"])
+    shell = shell_on(client)
+    controller = shell.stage.controller
+    controller.apply_trackers(controller.collect_trackers())
+    wait(shell, 0.2)
+
+    assert report is not None
+    assert ("no peer it can reach" in report.summary) is alone
+    assert ("nobody seeds it" in screen(shell, 160, 45)) is alone
 
 
 @pytest.mark.parametrize(("state", "answer"), product(_ALONE, _ANSWERS))

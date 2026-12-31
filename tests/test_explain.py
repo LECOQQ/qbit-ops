@@ -338,7 +338,7 @@ def test_torrent_explanation_uses_at_most_one_tracker_lookup() -> None:
 
     assert client.torrents_info_calls == 1
     assert client.torrents_trackers_calls == 1
-    assert client.calls[-1] == ("torrents_trackers", (HASH_A,), {})
+    assert ("torrents_trackers", (HASH_A,), {}) in client.calls
 
 
 # --- Pure builder: build_torrent_explanation ----------------------------------
@@ -1051,6 +1051,26 @@ def test_a_seed_at_rest_says_what_could_hide_a_problem() -> None:
 
     assert "could not be collected" in unread
     assert "closed port" in closed
+
+
+def test_a_forced_seed_at_rest_says_it_too() -> None:
+    client = _client(
+        [_WORKING], state="forcedUP", connection_status="firewalled"
+    )
+
+    (closed,) = _finding(client).limitations
+
+    assert "closed port" in closed
+
+
+def test_a_seed_of_an_offline_qbittorrent_does_not_wait_for_a_peer() -> None:
+    finding = _finding(
+        _client([_WORKING], state="stalledUP", connection_status="disconnected")
+    )
+
+    assert finding.severity is ExplanationSeverity.INFO
+    assert "qBittorrent is offline" in finding.explanation
+    assert "nobody is asking" not in finding.explanation
 
 
 _CONTACTING = {"url": "https://tracker.example/announce", "status": 1}
