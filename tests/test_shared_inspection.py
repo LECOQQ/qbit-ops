@@ -1,20 +1,19 @@
 """Test the INSPECT stage's call-budget optimization (`include_trackers`).
 
-`qbit_core.shared.inspection.inspect_trackers`/`select_and_inspect` can
-collect tracker data two ways: one bulk `torrents_info(include_trackers=
-True)` call, or one `torrents_trackers()` call per torrent. Which path
-ran must never be visible in the *result* -- only in the call count.
+`qbit_core.shared.inspection.select_and_inspect` can collect tracker
+data two ways: from one `torrents_info(include_trackers=True)` call, or
+by one `torrents_trackers()` call per torrent. Which path ran must never
+be visible in the *result* -- only in the call count.
 """
 
 import pytest
 
 from qbit_core.qbit.fields import get_field_as_string, get_raw_tracker_status
 from qbit_core.shared.inspection import (
-    inspect_trackers,
     read_trackers_with_discovery,
     select_and_inspect,
 )
-from qbit_core.shared.selection import SelectionRequest, select_from_items
+from qbit_core.shared.selection import SelectionRequest
 from tests.support import FakeQbitClient, make_torrent
 
 HASH_A = "a" * 40
@@ -111,41 +110,30 @@ def test_an_incapable_server_falls_back_to_one_call_per_torrent() -> None:
     }
 
 
-def test_inspect_trackers_bulk_probe_is_scoped_to_the_selection() -> None:
-    """`inspect_trackers` (unlike `select_and_inspect`) receives an
-    already-narrowed `Selection` -- its bulk probe must request only
-    those hashes, not the whole library."""
-    client = _client(include_trackers_supported=True)
-    narrowed = select_from_items(
-        client.torrents, SelectionRequest(torrent_hash=HASH_A)
+def test_only_the_selected_torrents_are_looked_up() -> None:
+    client = _client(include_trackers_supported=False)
+
+    inspection = select_and_inspect(
+        client, SelectionRequest(torrent_hash=HASH_A)
     )
 
-    inspect_trackers(client, narrowed)
-
-    call = next(call for call in client.calls if call[0] == "torrents_info")
-    assert call[2]["torrent_hashes"] == [HASH_A]
-
-
-# --- Bulk failure degrades to the legacy path, not to an error --------------
-
-
-def test_a_bulk_call_failure_falls_back_instead_of_raising() -> None:
-    client = _client(include_trackers_supported=True)
-
-    def _broken_torrents_info(*_args: object, **_kwargs: object) -> list:
-        raise RuntimeError("simulated transport failure")
-
-    client.torrents_info = _broken_torrents_info  # type: ignore[method-assign]
-
-    selection = select_from_items(
-        [make_torrent(hash=HASH_A, name="A")], SelectionRequest()
-    )
-    inspection = inspect_trackers(client, selection)
-
-    assert inspection.torrents[0].raw_trackers == tuple(
-        _TRACKERS_BY_HASH[HASH_A]
-    )
     assert client.torrents_trackers_calls == 1
+    assert _endpoint_shapes(inspection) == {
+        HASH_A: [("https://one.example/announce", 2)]
+    }
+
+
+def test_a_torrent_without_an_embedded_list_is_the_only_one_looked_up() -> None:
+    client = _client(include_trackers_supported=False)
+    client.torrents[0]["trackers"] = _TRACKERS_BY_HASH[HASH_A]
+    client.torrents[2]["trackers"] = []
+
+    inspection = select_and_inspect(client, SelectionRequest())
+
+    assert client.torrents_trackers_calls == 1
+    assert _endpoint_shapes(inspection)[HASH_B] == [
+        ("https://two.example/announce", 4)
+    ]
 
 
 # --- The qbittorrent-api trap this module's docstring warns about -----------

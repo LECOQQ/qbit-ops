@@ -21,7 +21,6 @@ from qbit_core.features.torrents import (
     resume_torrents_by_hash,
     search_torrents,
     select_torrents,
-    validate_torrent_selector,
 )
 from qbit_core.features.tracker_status import collect_tracker_status
 from qbit_core.shared.inspection import select_and_inspect
@@ -73,9 +72,9 @@ class FakeQbitClient:
 
         Never embeds a `"trackers"` field regardless of
         `include_trackers`: this double models a server that does not
-        support it, so `inspect_trackers`/`select_and_inspect` always
-        fall back to `torrents_trackers()` -- exactly what every
-        existing call-count assertion in this file expects.
+        support it, so `select_and_inspect` always falls back to
+        `torrents_trackers()` -- exactly what every existing call-count
+        assertion in this file expects.
         """
         self.torrents_info_calls += 1
         return self.torrents
@@ -490,47 +489,6 @@ def test_describe_torrent_filter_empty() -> None:
 
 
 # --- Bulk torrent selection / mutation planning -----------------------------
-
-
-def test_validate_torrent_selector_rejects_hash_with_filters() -> None:
-    with pytest.raises(ValueError, check=cli_says("Use --hash alone")):
-        validate_torrent_selector(
-            torrent_hash="abc123",
-            select_all=False,
-            filters=TorrentFilter(categories=("movies",)),
-        )
-
-
-def test_validate_torrent_selector_rejects_all_with_filters() -> None:
-    with pytest.raises(ValueError, check=cli_says("Use --all alone")):
-        validate_torrent_selector(
-            torrent_hash=None,
-            select_all=True,
-            filters=TorrentFilter(categories=("movies",)),
-        )
-
-
-def test_validate_torrent_selector_rejects_no_selector_at_all() -> None:
-    with pytest.raises(ValueError, check=cli_says("Provide --hash, --all")):
-        validate_torrent_selector(
-            torrent_hash=None, select_all=False, filters=TorrentFilter()
-        )
-
-
-def test_validate_torrent_selector_accepts_a_single_filter() -> None:
-    validate_torrent_selector(
-        torrent_hash=None,
-        select_all=False,
-        filters=TorrentFilter(categories=("movies",)),
-    )
-
-
-def test_validate_torrent_selector_accepts_combined_filters() -> None:
-    validate_torrent_selector(
-        torrent_hash=None,
-        select_all=False,
-        filters=TorrentFilter(categories=("movies",), states=("stalled",)),
-    )
 
 
 def test_plan_bulk_torrent_action_pauses_matching_category() -> None:

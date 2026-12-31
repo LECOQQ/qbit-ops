@@ -242,31 +242,6 @@ def _extract_bulk_trackers(items: Iterable[Any]) -> dict[str, tuple[Any, ...]]:
     return by_hash
 
 
-def _fetch_trackers_in_bulk(
-    reader: Any, hashes: Iterable[str]
-) -> dict[str, tuple[Any, ...]]:
-    """Attempt one `torrents_info(include_trackers=True)` call for `hashes`.
-
-    Bounded, one-shot overhead: if the server does not honor
-    `include_trackers` (or the call fails outright), this costs exactly
-    one wasted request against the per-torrent fallback that follows --
-    never a per-torrent one. `torrent_hashes` keeps the request scoped
-    to what was actually selected, rather than the whole library.
-    """
-    hash_list = list(hashes)
-    if not hash_list:
-        return {}
-    try:
-        items = list(
-            reader.torrents_info(
-                include_trackers=True, torrent_hashes=hash_list
-            )
-        )
-    except Exception:
-        return {}
-    return _extract_bulk_trackers(items)
-
-
 def _build_inspection(
     reader: Any,
     selection: Selection,
@@ -323,42 +298,6 @@ def _build_inspection(
         torrents=tuple(inspected),
         unread_torrents=unread,
         reading_stopped=cut_off,
-    )
-
-
-def inspect_trackers(
-    reader: Any,
-    selection: Selection,
-    *,
-    on_progress: Callable[[int, int], None] | None = None,
-    tolerate_lookup_errors: bool = False,
-) -> Inspection:
-    """Collect tracker data for every torrent in `selection`.
-
-    Tries one `torrents_info(include_trackers=True)` call covering the
-    whole selection first; a torrent whose item did not carry the
-    `"trackers"` field (server does not support or honor the parameter)
-    falls back to its own `torrents_trackers()` call.
-    `on_progress(completed, total)` fires once per torrent, in order,
-    regardless of which path served it.
-
-    `tolerate_lookup_errors` is a real policy difference between
-    callers, not a convenience: a status report must stay readable while
-    surfacing that some torrents could not be read (`lookup_failures`),
-    whereas a filtered listing must fail loudly rather than silently
-    omit torrents whose trackers could not be checked. Once a failure says
-    every lookup left would fail the same way (`ends_the_reading`), none is
-    sent and those torrents count as failed too.
-    """
-    bulk_trackers = _fetch_trackers_in_bulk(
-        reader, (snapshot.hash for snapshot in selection.matched)
-    )
-    return _build_inspection(
-        reader,
-        selection,
-        bulk_trackers,
-        on_progress=on_progress,
-        tolerate_lookup_errors=tolerate_lookup_errors,
     )
 
 

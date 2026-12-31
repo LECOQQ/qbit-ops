@@ -357,7 +357,7 @@ def test_turning_the_history_off_erases_nothing() -> None:
     controller.choose_history(False)
     controller.close_history()
     # What was read before the choice does not undo it.
-    controller.apply_history((Reading(), True, (), None))
+    controller.apply_history((Reading(), True, None))
 
     assert path.read_bytes() == written
     assert controller.state.history_recording is False

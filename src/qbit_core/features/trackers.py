@@ -1117,44 +1117,6 @@ def _compared_tracker_host(url: str) -> str | None:
     return normalized or None
 
 
-def list_tracker_usage(
-    client: Any,
-    match_mode: TrackerMatchMode = "exact",
-    on_progress: Callable[[int, int], None] | None = None,
-) -> dict[str, int]:
-    """List normalized-but-raw trackers and count torrents using each one.
-
-    Deliberately not safe for display: with `match_mode="exact"` a
-    result key can still carry a passkey. No command calls it: `backup
-    export` counts its `tracker_usage` field from the torrents it lists.
-    """
-    inspection = select_and_inspect(
-        client, SelectionRequest(), on_progress=on_progress
-    )
-    tracker_usage: dict[str, int] = {}
-
-    for inspected in inspection.torrents:
-        trackers = list(inspected.active_tracker_urls)
-        normalized_trackers = {
-            normalized_tracker
-            for tracker_url in trackers
-            if (
-                normalized_tracker := normalize_tracker_url(
-                    tracker_url,
-                    match_mode,
-                )
-            )
-            != ""
-        }
-
-        for normalized_tracker in normalized_trackers:
-            tracker_usage[normalized_tracker] = (
-                tracker_usage.get(normalized_tracker, 0) + 1
-            )
-
-    return dict(sorted(tracker_usage.items()))
-
-
 def inspect_tracker(
     client: Any,
     tracker: str,
@@ -2384,21 +2346,3 @@ def _resolve_disambiguated_source_matcher(
     return lambda trackers: [
         tracker_url for tracker_url in trackers if tracker_url == chosen_url
     ]
-
-
-def _get_torrent_hash(torrent: Any) -> str:
-    """Return the torrent hash, or raise `RuntimeError` when blank."""
-    torrent_hash = get_field_as_string(torrent, "hash")
-    if torrent_hash == "":
-        raise RuntimeError("Unable to read torrent hash from qBittorrent data.")
-
-    return torrent_hash
-
-
-def _get_torrent_name(torrent: Any) -> str:
-    """Return the torrent name, falling back to its hash when blank."""
-    torrent_name = get_field_as_string(torrent, "name")
-    if torrent_name == "":
-        return _get_torrent_hash(torrent)
-
-    return torrent_name
