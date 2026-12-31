@@ -740,9 +740,14 @@ def _lines(cell: str | list[str]) -> list[str]:
 
 
 def _hash_under_name(
-    columns: list[str], row: Sequence[str | list[str]], width: int
+    columns: list[str],
+    row: Sequence[str | list[str]],
+    width: int,
+    *,
+    cut: bool,
 ) -> list[str | list[str]]:
-    """The row with its hash, folded to `width`, under its name, cut to it."""
+    """The row with its hash, folded to `width`, under its name, which is
+    cut to it with `cut`."""
     at = columns.index("Name")
     (torrent_hash,) = _lines(row[at + 1])
     folded = [
@@ -750,13 +755,11 @@ def _hash_under_name(
         for start in range(0, len(torrent_hash), width)
     ]
     names = [literal(line) for line in _lines(row[at]) if line]
-    for name in names:
-        name.truncate(width, overflow="ellipsis")
-    return [
-        *row[:at],
-        [*(name.plain for name in names), *folded],
-        *row[at + 2 :],
-    ]
+    if cut:
+        for name in names:
+            name.truncate(width, overflow="ellipsis")
+    shown = [name.plain for name in names]
+    return [*row[:at], [*shown, *folded], *row[at + 2 :]]
 
 
 def _fit(
@@ -885,7 +888,13 @@ def print_table(
         )
     stacked = _fit(table, widths, floors, hash_width)
     if stacked:
-        rows = [_hash_under_name(columns, row, stacked) for row in rows]
+        cut = any(
+            column.width and column.overflow == "fold"
+            for column in table.columns
+        )
+        rows = [
+            _hash_under_name(columns, row, stacked, cut=cut) for row in rows
+        ]
 
     cells = [
         [
