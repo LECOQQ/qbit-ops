@@ -159,13 +159,19 @@ def test_the_package_is_built_by_a_backend_held_to_its_hashes() -> None:
         (REPO_ROOT / listed).read_text(encoding="utf-8")
     ).replace("\\\n", "")
 
-    assert re.findall(
-        r"^ +(?:run: )?(.*\b(?:install|poetry|pipx|uvx?)\b.*)$", build, re.M
-    ) == [
+    commands = [
         f"python -m pip install --require-hashes -r {listed}",
         'python -c "from poetry.core.masonry import api; '
         "api.build_sdist('dist'); api.build_wheel('dist')\"",
     ]
+    assert (
+        re.findall(
+            r"^ +(?:run: )?(.*\b(?:install|poetry|pipx|uvx?)\b.*)$", build, re.M
+        )
+        == commands
+    )
+    tried = _step_script("ci.yml", "Build the package as a release does")
+    assert [line for line in tried.splitlines() if line in commands] == commands
     for line in filter(None, map(str.strip, pins.splitlines())):
         assert re.fullmatch(
             r"[\w.-]+==[\w.]+(?: +--hash=sha256:[a-f0-9]{64})+", line
