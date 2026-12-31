@@ -501,8 +501,13 @@ class CanvasApp(SafeTraceApp):
     # -- workers -------------------------------------------------------------
 
     def _under_way(self, name: str, controller: TuiController | None) -> bool:
+        """Whether a read runs, or its answer is not taken in yet: the next
+        one would start from what stood before it."""
         worker = self._reads.get((controller, name))
-        return worker is not None and not worker.is_finished
+        return worker is not None and worker.state not in (
+            WorkerState.CANCELLED,
+            WorkerState.ERROR,
+        )
 
     def _start(
         self,
@@ -542,6 +547,7 @@ class CanvasApp(SafeTraceApp):
         assert event.worker.result is not None
         controller, generation, result, error = event.worker.result
         name = event.worker.name
+        self._reads.pop((controller, name), None)
         if controller is None:
             self._apply_instances(result, error)
             self.canvas.changed()
