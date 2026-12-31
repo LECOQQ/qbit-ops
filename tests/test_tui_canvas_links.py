@@ -24,6 +24,7 @@ from qbit_core.features.hardlinks import (
     LinkState,
     TorrentLinks,
 )
+from qbit_core.features.space import MAX_FREE_SPACE_READS
 from qbit_ops.cli.app import app
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.frame import Frame
@@ -1237,6 +1238,150 @@ def test_a_disk_read_by_two_instances_is_free_once(
             both.controllers[name].toggle_selection(_hash(number))
 
     assert _addition(both)[:2] == (free, "+ 7.0 GiB")
+
+
+def _under_the_default(root: Path, api_version: str) -> FakeQbitClient:
+    """A torrent under the default save path, the one folder whose free space
+    is known: 10 GiB."""
+    default = root / "downloads"
+    client = library_client(
+        torrents=[_held(root, 1, 4, folder="downloads/films")],
+        free_space=10 * GIB,
+        api_version=api_version,
+    )
+    client.default_save_path = str(default)
+    client.free_space_at = {str(default): 10 * GIB}
+    return client
+
+
+@pytest.mark.parametrize(
+    "api_version", ("2.11.4", "2.15.2"), ids=["never asked", "refused"]
+)
+def test_a_folder_without_a_figure_does_not_take_that_of_the_one_above(
+    api_version: str, tmp_path: Path
+) -> None:
+    shell = _space(_under_the_default(tmp_path, api_version))
+
+    assert _figure(shell, "Free now") == "unknown"
+    assert _figure(shell, "Free after") == "unknown"
+
+
+def test_a_folder_without_a_figure_adds_no_disk_to_the_others(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    attic = _under_the_default(tmp_path / "attic", "2.11.4")
+    both = _Together(home=_two_paths(tmp_path), attic=attic)
+    both.shell.stage.scan = run_now
+    _mapped(both)
+
+    for controller in both.controllers.values():
+        controller.toggle_selection(_hash(1))
+
+    assert _addition(both) == ("≥ 10.0 GiB", "+ 8.0 GiB", "≥ 18.0 GiB")
+
+
+def _many_paths(root: Path, named: str = "") -> FakeQbitClient:
+    """More save paths than are asked about: that of the first torrent is
+    not. 10 GiB are free on `srv/data`, 5 on `srv/ssd`. The paths begin with
+    `named`, or with `root`, where the files are."""
+    named = named or str(root)
+    free = {f"srv/data/{number:02}": 10 for number in range(40)}
+    free["srv/ssd/films"] = 5
+    torrents = [
+        _held(
+            root,
+            number,
+            4 if number == 1 else 1,
+            folder=folder,
+            save_path=f"{named}/{folder}",
+            content_path=f"{named}/{folder}/example-{number}.iso",
+        )
+        for number, folder in enumerate(("srv/data/zz", *free), start=1)
+    ]
+    client = library_client(torrents=torrents, api_version="2.15.2")
+    client.default_save_path = f"{named}/srv/data/00"
+    client.free_space_at = {
+        f"{named}/{folder}": gib * GIB for folder, gib in free.items()
+    }
+    return client
+
+
+def _asked_about(shell: Shell) -> int:
+    read = shell.stage.controller.state.free_space.value or ()
+    assert [one.over_limit for one in read if one.path.endswith("zz")] == [True]
+    return sum(not one.over_limit for one in read)
+
+
+def test_a_folder_not_asked_about_takes_the_figure_of_its_disk(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_many_paths(tmp_path), 1)
+
+    assert _asked_about(shell) == MAX_FREE_SPACE_READS
+    assert _figure(shell, "Free now") == "10.0 GiB"
+    assert _figure(shell, "Free after") == "14.0 GiB"
+
+
+@pytest.mark.parametrize(
+    ("beside", "free"),
+    [("films", "5.0 GiB"), ("nothing", "unknown")],
+    ids=["with a folder asked about", "alone"],
+)
+def test_the_disk_of_the_files_comes_before_the_name_of_their_folder(
+    beside: str, free: str, tmp_path: Path
+) -> None:
+    scan = _on_another_disk(("", _hash(1)), beside)
+
+    shell = _space(_many_paths(tmp_path), 1, scan=scan)
+
+    assert _figure(shell, "Free now") == free
+
+
+def test_the_name_of_a_folder_tells_its_disk_when_no_file_is_found(
+    tmp_path: Path,
+) -> None:
+    shell = _space(_many_paths(tmp_path, "/not-here"), 1)
+
+    assert _figure(shell, "Free now") == "10.0 GiB"
+
+
+def test_the_name_of_a_folder_says_nothing_of_files_gone_from_it(
+    tmp_path: Path,
+) -> None:
+    client = _many_paths(tmp_path)
+    os.remove(client.torrents[0]["content_path"])
+
+    shell = _space(client, 1)
+
+    assert _figure(shell, "Free now") == "unknown"
+
+
+def test_a_folder_not_asked_about_waits_for_its_files_to_be_read(
+    tmp_path: Path,
+) -> None:
+    scan = _Scan(held=True)
+    shell = _space(_many_paths(tmp_path), 1, scan=scan)
+    assert _figure(shell, "Free now") == "unknown"
+
+    scan.run(0)
+
+    assert _figure(shell, "Free now") == "10.0 GiB"
+
+
+def test_the_disk_of_a_folder_not_asked_about_is_free_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("QBIT_INSTANCES", "home,attic")
+    attic = _many_paths(tmp_path / "attic")
+    both = _Together(home=_two_paths(tmp_path), attic=attic)
+    both.shell.stage.scan = run_now
+    _mapped(both)
+
+    for controller in both.controllers.values():
+        controller.toggle_selection(_hash(1))
+
+    assert _addition(both) == ("10.0 GiB", "+ 8.0 GiB", "18.0 GiB")
 
 
 # -- after a delete, and what has changed since the read ----------------------
