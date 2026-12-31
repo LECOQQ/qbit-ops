@@ -95,6 +95,9 @@ _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
 _LIBRARY_KEY_VARIABLE = "QBITTORRENTAPI_API_KEY"
 _LOGIN_PATH = "/auth/login"
 _PROBED_PATH = "/api/v2/"
+# Seconds: a front end answers at once, and an API that does not is asked again
+# by the login.
+_PROBE_TIMEOUT = 3.0
 # What answered the login of the current thread: whether one is running,
 # whether the last answer is a page, whether it is a 401.
 _login_watch = threading.local()
@@ -409,18 +412,20 @@ def _watch_what_is_sent(
                 return send(request, **kwargs)
             request.headers.pop("Authorization", None)
             request.headers.pop("Cookie", None)
-            answer = send(request, **kwargs)
-            if (
-                kwargs.get("allow_redirects")
-                and answer.url.startswith("http:")
-                and guard.https_address is None
-            ):
-                # A server may send the API alone to HTTPS: ask there too.
-                api = request.copy()
-                api.url = f"{url.rstrip('/')}{_PROBED_PATH}"
-                with suppress(RequestException):
-                    answer = send(api, **kwargs)
-            return answer
+            try:
+                return send(request, **kwargs)
+            finally:
+                if (
+                    kwargs.get("allow_redirects")
+                    and url.startswith("http:")
+                    and guard.host is not None
+                    and not guard.api_seen
+                ):
+                    # `guard` reads where the API is from the answer.
+                    api = request.copy()
+                    api.url = f"{url.rstrip('/')}{_PROBED_PATH}"
+                    with suppress(RequestException):
+                        send(api, **kwargs | {"timeout": _PROBE_TIMEOUT})
 
         session.send = checked
 
@@ -952,7 +957,9 @@ class _RedirectGuard:
     fails. The requests after it are judged like any other.
 
     Whatever the request, `https_address` keeps the first `host[:port]` where
-    the configured host is seen to use HTTPS, and no other host.
+    the configured host, and no other, is seen to have its API over HTTPS.
+    Another page seen over HTTPS stands for the `configured` port only: `/`
+    may lead to a portal, which must not be sent a credential.
 
     One instance per client.
     """
@@ -960,10 +967,12 @@ class _RedirectGuard:
     probe_refusal: _RedirectRefused | None = None
     https_address: str | None = None
     host: str | None = None
+    configured: str | None = None
+    api_seen: bool = False
 
     def __call__(self, response: Any, *_: Any, **__: Any) -> Any:
         probe = getattr(response.request, "method", None) == "HEAD"
-        if self.https_address is None:
+        if not self.api_seen:
             self._look_for_https(response)
         try:
             return _check_redirect(response)
@@ -988,11 +997,18 @@ class _RedirectGuard:
             to = _destination(url)
             if to is None:
                 continue
+            parts = urlsplit(url)
+            address = parts.netloc.split("@")[-1]
             # The first answer always comes from the configured host.
-            self.host = self.host or to[1]
-            if to[0] == "https" and to[1] == self.host:
-                self.https_address = urlsplit(url).netloc.split("@")[-1]
+            if self.host is None:
+                self.host, self.configured = to[1], address
+            if to[0] != "https" or to[1] != self.host:
+                continue
+            self.api_seen = _PROBED_PATH in f"{parts.path}/"
+            if self.api_seen:
+                self.https_address = address
                 return
+            self.https_address = self.configured
 
 
 def _leads_to_https(response: Any) -> bool:

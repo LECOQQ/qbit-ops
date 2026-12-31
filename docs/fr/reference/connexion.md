@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md 0f4dd23ac8a2 -->
+<!-- translates: docs/reference/connect.md d6b969e51460 -->
 
 # Connexion
 
@@ -92,6 +92,7 @@ QBIT_PASSWORD_COMMAND=secret-tool lookup service qbittorrent
 - `qbit-ops init` ne demande pas de mot de passe quand la commande le donne, et
   le formulaire de la TUI accepte un champ vide. Aucun des deux ne l'écrit. Pour
   un autre hôte, tapez le mot de passe : la commande du fichier est retirée.
+  Retirez d'abord celle que votre shell exporte : elle répond pour tout hôte.
 
 Sous Windows, une barre oblique inverse reste telle quelle. Mettez entre
 guillemets un chemin qui contient des espaces, et entourez d'apostrophes la
