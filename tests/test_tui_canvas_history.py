@@ -47,6 +47,7 @@ from qbit_core.features.undo import (
 from qbit_core.shared.execution import MutationOperation
 from qbit_core.shared.inspection import select_and_inspect
 from qbit_core.shared.selection import SelectionRequest, TorrentFilter
+from qbit_core.shared.torrent_states import build_torrent_snapshot
 from qbit_ops import changes_store
 from qbit_ops.changes_store import (
     JournalEntry,
@@ -431,6 +432,26 @@ def test_arrivals_of_a_day_take_one_line_in_the_first_view_only() -> None:
 
     assert together.text == "2 torrents arrived"
     assert [fact.text for fact in alone] == ["two", "one"]
+
+
+@pytest.mark.parametrize(
+    ("size", "said"), [(2 * _GIB, "3.0 GiB"), (0, ""), (-1, "")]
+)
+def test_arrivals_with_one_of_unknown_size_say_no_size(
+    size: int, said: str
+) -> None:
+    library = [
+        build_torrent_snapshot(torrent(number, size=one, added_on=_at(2)))
+        for number, one in ((1, _GIB), (2, size))
+    ]
+    history = RecordedHistory(events=[_arrived(2, t.name) for t in library])
+
+    found = facts_of(report_of(history, _TODAY), None, (), library, time.time())
+    [together] = shown_facts(list(found), 0)
+
+    assert together.value == said
+    assert dict(together.figures).get("Size", "") == said
+    assert together.target == "Torrents"
 
 
 def test_an_event_of_a_kind_the_page_does_not_know_is_left_out() -> None:
