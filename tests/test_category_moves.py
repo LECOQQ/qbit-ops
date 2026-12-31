@@ -14,6 +14,7 @@ from qbit_core.features.category_moves import (
     describe_category_moves,
     describe_category_moves_in_one,
 )
+from qbit_core.features.torrent_import import plan_torrent_add
 from qbit_core.features.torrents import plan_bulk_torrent_action
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import ExitCode
@@ -166,14 +167,18 @@ def test_the_destination_follows_qbittorrent_folder_rules(
     subcategories: bool | None,
     destinations: tuple[str, ...],
 ) -> None:
-    preferences = dict(_PREFERENCES)
+    preferences = dict(_PREFERENCES, auto_tmm_enabled=True)
     if subcategories is not None:
         preferences["use_subcategories"] = subcategories
     client = _client(categories=categories, preferences=preferences)
 
     moves = _moves(client, category)
+    added = plan_torrent_add(client, (), category=category)
 
     assert moves.destinations == destinations
+    # An added torrent has one folder, told only when it is sure.
+    sure = destinations[0] if len(destinations) == 1 else None
+    assert added.save_path == sure
     if destinations:
         assert moves.moving == (_MOVES,)
     else:

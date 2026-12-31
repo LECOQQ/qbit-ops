@@ -520,7 +520,13 @@ CATEGORIES = {
         (AUTO, "own", ("/data/own", "category")),
         (AUTO, "relative", ("/downloads/sub", "category")),
         (AUTO, "plain", ("/downloads/plain", "category")),
-        (AUTO, "own/child", (None, "unknown")),
+        (AUTO, "own/child", ("/data/own/child", "category")),
+        (
+            AUTO | {"use_subcategories": True},
+            "own/child",
+            (None, "unknown"),
+        ),
+        (AUTO, "Sci: Fi", (None, "unknown")),
         (AUTO, None, ("/downloads", "automatic management")),
         (MANUAL, "own", ("/downloads", "default folder")),
         (
@@ -535,6 +541,8 @@ CATEGORIES = {
         "relative category path",
         "category without path",
         "inherited path",
+        "path that depends on the version",
+        "rewritten name",
         "no category",
         "manual ignores the category",
         "manual with category paths",

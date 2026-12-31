@@ -25,6 +25,7 @@ __all__ = [
     "CategoryMoves",
     "MoveDoubt",
     "UncertainMove",
+    "category_destinations",
     "describe_category_moves",
     "describe_category_moves_in_one",
     "judge_category_moves",
@@ -116,7 +117,7 @@ def judge_category_moves(
     if category and categories is None:
         categories = _read(client.torrents_categories)
     switches = (preferences or {}).get("torrent_changed_tmm_enabled")
-    found = _destinations(category, categories, preferences)
+    found = category_destinations(category, categories, preferences)
     destinations = tuple(path for path in found if path is not None)
     unproven = len(destinations) < len(found)
     own = None
@@ -191,7 +192,7 @@ def _elsewhere(torrent: TorrentSnapshot) -> bool:
     return not f"{_comparable(torrent.content_path)}/".startswith(f"{folder}/")
 
 
-def _destinations(
+def category_destinations(
     category: str,
     categories: Mapping[str, Any] | None,
     preferences: Mapping[str, Any] | None,
