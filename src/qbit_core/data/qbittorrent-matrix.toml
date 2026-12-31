@@ -4,8 +4,8 @@
 # `qbit_core.qbit.compatibility.load_compatibility_evidence()` (uses
 # `importlib.resources`, works from an installed wheel with no
 # repository checkout). Every consumer -- `tests/integration/_matrix.py`
-# (test-side adapter), the local `make test-qbit-matrix` / `make
-# test-qbit-version` / `make capture-qbit-fixtures` targets,
+# (test-side adapter), the local `make test-docker` / `make
+# capture-qbit-fixtures` targets,
 # `scripts/check_qbit_matrix_freshness.py`, and
 # `.github/workflows/qbittorrent-matrix.yml` -- reads this same packaged
 # file. Do not duplicate these entries anywhere else -- update this file

@@ -113,13 +113,12 @@ make test-docker QBIT_MATRIX_ID=<id>  # one exact version
 make test-docker                       # the full historical matrix
 ```
 
-`make test-qbit-version` and `make test-qbit-matrix` remain as aliases of
-`make test-docker`. Requires Docker: `make doctor` only reports it as
-optional, while `make test-docker` and `make demo-up` stop when it is
-missing. Starts a disposable container per entry (dedicated
-network, loopback-only published port) and runs read-only, mutation,
-and tracker-mutation scenarios against it. None of them read your real
-`.env` or contact a real qBittorrent instance.
+Requires Docker: `make doctor` only reports it as optional, while
+`make test-docker` and `make demo-up` stop when it is missing. Starts a
+disposable container per entry (dedicated network, loopback-only
+published port) and runs read-only, mutation, and tracker-mutation
+scenarios against it. None of them read your real `.env` or contact a
+real qBittorrent instance.
 
 ### 6. Fixture capture
 
