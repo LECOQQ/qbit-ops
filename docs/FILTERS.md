@@ -164,7 +164,8 @@ One hash, a list, everything or a search by name:
 ### Seeders
 
 - The count is what the trackers last reported, not a live count.
-- With no report, a torrent matches neither `--seeds-min` nor `--seeds-max`.
+- With no report, a torrent matches neither `--seeds-min` nor `--seeds-max`,
+  nor `seeds:` in the search of the TUI.
 - `torrents list --seeds-max 3 --sort seeds` shows what few others seed.
 
 ### Wasted data
