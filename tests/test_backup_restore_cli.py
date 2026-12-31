@@ -304,6 +304,28 @@ def test_restore_says_where_the_added_trackers_announce(
         }
 
 
+def test_restore_verbose_leaves_the_json_alone(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    export_file = _write_export(tmp_path, [_export_torrent()])
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[
+                {"hash": TORRENT_HASH, "name": "Torrent A", "category": ""}
+            ]
+        )
+    )
+
+    result = runner.invoke(
+        app,
+        ["backup", "restore", str(export_file), "--verbose"]
+        + ["--format", "json"],
+    )
+
+    assert result.exit_code == ExitCode.SUCCESS, result.output
+    json.loads(result.stdout)
+
+
 def test_restore_verbose_never_prints_raw_tracker_urls(
     runner: CliRunner,
     configure_qbit_backend,

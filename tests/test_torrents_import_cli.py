@@ -299,6 +299,24 @@ def test_import_skip_existing_silences_the_notice(
     assert "already present" not in quiet.stderr
 
 
+def test_an_import_preview_ends_on_how_to_apply_it(
+    runner: CliRunner, configure_qbit_backend, tmp_path: Path
+) -> None:
+    present = _build_torrent("present")
+    (tmp_path / "present.torrent").write_bytes(present)
+    _write_torrent(tmp_path, "new")
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[{"hash": decode_torrent(present).info_hash}]
+        )
+    )
+
+    result = runner.invoke(app, ["torrents", "import", str(tmp_path)])
+
+    assert "already present" in result.stderr
+    assert "--no-dry-run to apply" in result.output.splitlines()[-1]
+
+
 # --- API failure ------------------------------------------------------------
 
 

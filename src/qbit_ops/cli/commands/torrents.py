@@ -2941,6 +2941,10 @@ def import_torrents(
         )
         return result
 
+    def _tell_existing(_applied: bool) -> None:
+        if not skip_existing and plan.existing_hashes:
+            rendering.print_existing_notice(len(plan.existing_hashes))
+
     applied = run_mutation(
         operation=MutationOperation.TORRENTS_IMPORT,
         dry_run=dry_run,
@@ -2961,10 +2965,8 @@ def import_torrents(
         quiet=output_format == OutputFormat.json,
         incomplete=lambda: result is not None
         and bool(result.failed or result.pending_hashes),
+        then=_tell_existing,
     )
-
-    if not skip_existing and plan.existing_hashes:
-        rendering.print_existing_notice(len(plan.existing_hashes))
 
     if output_format == OutputFormat.json:
         fleet.emit_json(
