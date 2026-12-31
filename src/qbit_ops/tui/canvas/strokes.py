@@ -89,7 +89,7 @@ def wave(
     """
     recent = list(rates[-2 * width :])
     recent = [None] * (2 * width - len(recent)) + recent
-    top = max(floor, *(max(pair) for pair in recent if pair is not None))
+    top = max([floor, *(max(pair) for pair in recent if pair is not None)])
     ramps = (frame.palette.upload, frame.palette.download)
     for column in range(width):
         age = 0.3 + 0.7 * column / width

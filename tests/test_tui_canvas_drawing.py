@@ -156,6 +156,10 @@ def test_a_second_at_rest_is_not_drawn_as_one_nobody_measured() -> None:
     assert _wave([rest]).text().strip() == _wave([unknown, rest]).text().strip()
 
 
+def test_a_wave_nobody_measured_is_blank() -> None:
+    assert _wave([None] * 20).text().strip() == ""
+
+
 def test_the_smallest_traffic_shows() -> None:
     sending = _wave([(1, 0)] * 20)
     assert _inked(sending, 1) == 10
