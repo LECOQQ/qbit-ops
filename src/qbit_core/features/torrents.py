@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from difflib import get_close_matches
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.features.category_moves import (
@@ -1518,7 +1518,7 @@ class BulkHashActionResult:
 
 def _apply_bulk_action_to_hashes(
     client: Any,
-    action: TorrentBulkAction,
+    action: Literal["pause", "resume"],
     hashes: Collection[str],
 ) -> BulkHashActionResult:
     """Classify `hashes` from one `torrents_info()` call, then issue at
@@ -1634,7 +1634,7 @@ def _failed_action(action: TorrentBulkAction, error: Exception) -> str:
 
 def _call_bulk_torrent_action(
     client: QbitBulkTorrentMutator,
-    action: TorrentBulkAction,
+    action: Literal["pause", "resume", "start", "reannounce", "delete"],
     torrent_hashes: list[str],
     *,
     delete_files: bool = False,
@@ -1660,7 +1660,11 @@ def _call_bulk_torrent_action(
         )
         return
 
-    client.torrents_reannounce(torrent_hashes)
+    if action == "reannounce":
+        client.torrents_reannounce(torrent_hashes)
+        return
+
+    assert_never(action)
 
 
 def _bulk_action_skip_reason(
