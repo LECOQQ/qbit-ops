@@ -148,7 +148,7 @@ _FROZEN_SURFACE: dict[str, str] = {
         PartialDeleteError LinksChangedError
         apply_bulk_torrent_action build_bulk_action_plan_from_snapshot
         build_torrent_filter compute_torrent_tracker_health
-        get_peer_discovery_details
+        find_torrent get_peer_discovery_details
         get_safe_tracker_details inspect_filtered_torrents inspect_torrent
         known_tags list_category_usage list_torrent_snapshots
         pause_torrents_by_hash plan_bulk_torrent_action

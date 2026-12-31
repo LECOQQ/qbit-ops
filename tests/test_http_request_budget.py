@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
@@ -62,19 +62,25 @@ _REQUESTS: dict[str, list[str]] = {
 
 @dataclass
 class _Library:
+    """What the fake server holds, and the torrents of each listing sent."""
+
     torrents: list[dict[str, Any]]
+    listed: list[int] = field(default_factory=list)
 
     def info(self, asked: dict[str, str]) -> list[dict[str, Any]]:
         wanted = asked.get("hashes")
-        return [
+        found = [
             torrent
             for torrent in self.torrents
             if wanted is None or torrent["hash"] in wanted.split("|")
         ]
+        self.listed.append(len(found))
+        return found
 
     def maindata(self, asked: dict[str, str]) -> dict[str, Any]:
         if int(asked.get("rid", 0)):
             return {"rid": 2}
+        self.listed.append(len(self.torrents))
         return {
             "rid": 1,
             "full_update": True,
@@ -83,7 +89,7 @@ class _Library:
         }
 
 
-def _hold(web: FakeWebApi, torrents: int) -> None:
+def _hold(web: FakeWebApi, torrents: int) -> _Library:
     library = _Library(
         [
             make_torrent(
@@ -102,6 +108,7 @@ def _hold(web: FakeWebApi, torrents: int) -> None:
         "sync/maindata": library.maindata,
         "torrents/info": library.info,
     }
+    return library
 
 
 @pytest.fixture
@@ -222,3 +229,26 @@ def test_the_api_version_of_an_updated_server_is_asked_again(
         client.app_version()
 
     assert client.app_web_api_version() == "2.17.0"
+
+
+@pytest.mark.parametrize("command", ["torrents inspect", "explain torrent"])
+@pytest.mark.parametrize(
+    ("asked", "listed", "found"),
+    [
+        (_ONE, [1], True),
+        (_ONE.upper(), [1], True),
+        (_ONE[:2], [60], True),
+        ("f" * 40, [0, 60], False),
+        (_ONE + "0" * 24, [60], False),
+    ],
+    ids=["whole", "upper case", "prefix", "unknown", "v2"],
+)
+def test_a_whole_hash_reads_its_torrent_alone(
+    web: FakeWebApi, command: str, asked: str, listed: list[int], found: bool
+) -> None:
+    library = _hold(web, 60)
+
+    result = CliRunner().invoke(app, [*command.split(), "--hash", asked])
+
+    assert library.listed == listed
+    assert (result.exit_code == 0) is found, result.output
