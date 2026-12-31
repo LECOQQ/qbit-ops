@@ -46,6 +46,9 @@ The first source wins:
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | your certificate authority |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | turns the certificate check off |
 
+- qbit-ops stays on HTTPS once your server has sent it there. If HTTPS then
+  fails, write the `https://` address in `QBIT_HOST`.
+
 More than one qBittorrent: [Several instances](several-instances.md).
 
 ## 🔑 A password from a command

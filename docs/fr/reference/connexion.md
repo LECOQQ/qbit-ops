@@ -4,7 +4,7 @@ description: "Réglez la connexion avec qbit-ops init ou des variables d'environ
 lang: fr
 translation: reference/connect/
 ---
-<!-- translates: docs/reference/connect.md c44a3fb11675 -->
+<!-- translates: docs/reference/connect.md 5a8d97a2dd51 -->
 
 # Connexion
 
@@ -50,6 +50,9 @@ La première source l'emporte :
 | `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | un proxy |
 | `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` | votre autorité de certification |
 | `QBITTORRENTAPI_DO_NOT_VERIFY_WEBUI_CERTIFICATE` | désactive la vérification du certificat |
+
+- qbit-ops reste en HTTPS dès que votre serveur l'y a envoyé. Si HTTPS échoue
+  ensuite, écrivez l'adresse en `https://` dans `QBIT_HOST`.
 
 Plus d'un qBittorrent : voyez [Plusieurs instances](plusieurs-instances.md).
 
