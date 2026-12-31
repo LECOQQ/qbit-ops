@@ -176,8 +176,8 @@ One page per task, step by step, in the
 
 ## 🛡️ Safety by default
 
-- 🧪 **Preview first.** No torrent changes without `--no-dry-run`, or a yes in
-  the TUI. What you previewed is exactly what gets applied.
+- 🧪 **Preview first.** Nothing changes until you say so, and what you confirm
+  is **exactly** what gets applied.
 - 🚫 **No silent "all".** A bulk action needs a hash, a filter or `--all`.
 - ❔ **Unknown never matches.** A value qBittorrent did not report never widens
   a selection.
