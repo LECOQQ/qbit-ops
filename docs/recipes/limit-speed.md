@@ -43,8 +43,9 @@ not remember it.
 ## ⏰ For the torrents to come
 
 The limit covers the torrents you have now. To keep it on new ones, run the
-command regularly, for example every night with `cron`:
+command regularly, for example every night with `cron`, which needs the full
+path of `qbit-ops` (`command -v qbit-ops`):
 
 ```text
-0 3 * * * qbit-ops torrents throttle --category movies --up 500KB --no-dry-run
+0 3 * * * /path/to/qbit-ops torrents throttle --category movies --up 500KB --no-dry-run
 ```

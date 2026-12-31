@@ -44,8 +44,9 @@ la garde pas en mémoire.
 ## ⏰ Pour les prochains torrents
 
 La limite vaut pour les torrents présents. Pour la garder sur les nouveaux,
-lancez la commande régulièrement, par exemple chaque nuit avec `cron` :
+lancez la commande régulièrement, par exemple chaque nuit avec `cron`, qui a
+besoin du chemin complet de `qbit-ops` (`command -v qbit-ops`) :
 
 ```text
-0 3 * * * qbit-ops torrents throttle --category films --up 500KB --no-dry-run
+0 3 * * * /path/to/qbit-ops torrents throttle --category films --up 500KB --no-dry-run
 ```
