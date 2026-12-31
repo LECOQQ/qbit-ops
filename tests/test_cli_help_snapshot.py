@@ -189,9 +189,21 @@ def _assert_clean_help(result) -> None:
     assert "Usage:" in result.output
 
 
-def test_exit_code_table_covers_exactly_forty_six_commands() -> None:
-    """Lock the current command-tree size so a silent drop is visible."""
-    assert len(EXIT_CODE_TABLE) == 46
+def _leaves(command: Any, path: tuple[str, ...] = ()) -> set[str]:
+    children = getattr(command, "commands", None)
+    if children is None:
+        return {" ".join(path)}
+    return {
+        leaf
+        for name, child in children.items()
+        for leaf in _leaves(child, (*path, name))
+    }
+
+
+def test_every_command_of_the_application_has_its_help_checked() -> None:
+    """The tests below run on `EXIT_CODE_TABLE`: a command missing from it
+    would ship unchecked. One dropped from both is missing from the pages."""
+    assert _leaves(typer.main.get_command(app)) == set(EXIT_CODE_TABLE)
 
 
 @pytest.mark.parametrize(
