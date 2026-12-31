@@ -25,7 +25,13 @@ from qbit_core.features.trackers import (
     safe_server_text,
     sanitize_tracker_text,
 )
-from qbit_core.qbit.client import failure_text, send_once
+from qbit_core.qbit.client import (
+    failure_text,
+    is_failed_login,
+    is_refused_login,
+    send_once,
+    went_unanswered,
+)
 from qbit_core.qbit.fields import get_field_as_string
 from qbit_core.qbit.protocols import QbitTorrentImportMutator
 from qbit_core.shared.bencode import (
@@ -571,20 +577,38 @@ def _bounded_server_text(text: str) -> str:
     return safe
 
 
+def _named(error: Exception) -> str:
+    status = getattr(error, "http_status_code", None)
+    return type(error).__name__ if status is None else f"HTTP {status}"
+
+
+def _signed_out(error: Exception) -> bool:
+    """Whether the request was refused for want of a session, and the
+    sign-in it then needed failed: nothing was added."""
+    return is_failed_login(error) or is_refused_login(error)
+
+
 def _error_message(error: Exception, batch_size: int) -> str:
-    if getattr(error, "http_status_code", None) == 409:
-        return "qBittorrent added none of the torrents of this batch (409)"
-    if isinstance(error, OSError) and not hasattr(error, "http_status_code"):
-        # No answer from the server (cut connection, timeout): import
-        # reports the type only. An HTTP error is also an OSError, but it
-        # carries a status, which is said below.
-        message = f"qBittorrent could not be reached ({type(error).__name__})"
-    else:
-        message = _bounded_server_text(failure_text(error)) or (
-            f"qBittorrent refused the batch ({type(error).__name__})"
+    status = getattr(error, "http_status_code", None)
+    if went_unanswered(error):
+        them = "it" if batch_size == 1 else "the torrents of this batch"
+        return (
+            f"no answer from qBittorrent ({_named(error)}): {them} may or "
+            "may not have been added"
         )
-    if batch_size > 1:
-        message += "; torrents before the refused one may have been added"
+    if status == 409:
+        return "qBittorrent added none of the torrents of this batch (409)"
+    if isinstance(error, OSError) and status is None:
+        # Not sent, or not to qBittorrent. The type only is reported.
+        return f"qBittorrent could not be reached ({type(error).__name__})"
+    message = _bounded_server_text(failure_text(error)) or (
+        f"qBittorrent refused the batch ({type(error).__name__})"
+    )
+    if batch_size > 1 and not _signed_out(error):
+        message = (
+            f"{message.rstrip('.')}; torrents before the refused one may "
+            "have been added"
+        )
     return message
 
 
@@ -1023,16 +1047,18 @@ def plan_torrent_add(
 def _add_error(error: Exception) -> str:
     """Why a source was not added. Never the server's own text: it can quote
     what was sent."""
+    if went_unanswered(error):
+        return (
+            f"no answer from qBittorrent ({_named(error)}): it may or may "
+            "not have been added"
+        )
+    if _signed_out(error):
+        return f"not added: could not sign in again ({_named(error)})"
     status = getattr(error, "http_status_code", None)
     if status == 409:
         return "not added (HTTP 409): refused, or already there"
     if isinstance(status, int):
         return f"refused by qBittorrent (HTTP {status})"
-    if isinstance(error, OSError):
-        return (
-            f"no answer from qBittorrent ({type(error).__name__}): "
-            "it may or may not have been added"
-        )
     return f"not added ({type(error).__name__})"
 
 

@@ -368,6 +368,62 @@ def test_a_restore_sends_each_change_once_and_goes_on(
         assert entry.state == "unconfirmed"
 
 
+# What the add gets, then its sign-in -> whether it may have been added.
+_ADD_ANSWERS: dict[str, tuple[dict[str, list[int]], bool]] = {
+    "cut": ({"torrents/add": [0]}, True),
+    "gateway": ({"torrents/add": [503]}, True),
+    "server error": ({"torrents/add": [500]}, False),
+    "conflict": ({"torrents/add": [409]}, False),
+    "redirect": ({"torrents/add": [302]}, False),
+    "no session, sign-in lost": (
+        {"torrents/add": [403], "auth/login": [0, 0]},
+        False,
+    ),
+    "no session, sign-in unavailable": (
+        {"torrents/add": [403], "auth/login": [503, 503]},
+        False,
+    ),
+    "no session, sign-in refused": (
+        {"torrents/add": [403], "auth/login": [401]},
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("answer", _ADD_ANSWERS)
+def test_a_torrent_is_said_added_or_not_only_when_nobody_knows(
+    web: FakeWebApi, tmp_path: Path, answer: str
+) -> None:
+    failing, unknown = _ADD_ANSWERS[answer]
+    client = _client(web)
+    source = torrent_import.parse_add_source(f"magnet:?xt=urn:btih:{'c' * 40}")
+    plan = torrent_import.plan_torrent_add(client, (source,))
+    web.failing = {path: list(statuses) for path, statuses in failing.items()}
+
+    (outcome,) = torrent_import.apply_torrent_add(client, plan)
+
+    assert outcome.status == "failed"
+    assert ("may or may not" in outcome.message) is unknown, outcome.message
+    assert ("no answer" in outcome.message) is unknown
+
+    for name in ("one", "two"):
+        info = {"length": 3, "name": name, "piece length": 16384, "pieces": ""}
+        (tmp_path / f"{name}.torrent").write_bytes(bencode({"info": info}))
+    batch = torrent_import.plan_torrent_import(client, tmp_path)
+    web.failing = {path: list(statuses) for path, statuses in failing.items()}
+
+    with send_once(client):
+        failed = torrent_import.apply_torrent_import(client, batch).failed
+
+    assert len(failed) == 2
+    assert all(("may or may not" in f.message) is unknown for f in failed)
+    # A refusal in the middle of a batch leaves what came before it.
+    assert all(
+        ("before the refused one" in f.message) is (answer == "server error")
+        for f in failed
+    ), failed[0].message
+
+
 def test_an_import_sends_each_batch_once_and_goes_on(
     runner: CliRunner,
     web: FakeWebApi,
