@@ -155,11 +155,12 @@ def test_the_readme_pins_install_sh_to_the_current_release() -> None:
 
 def test_the_published_checksum_matches_the_script() -> None:
     digest = hashlib.sha256(INSTALL_SCRIPT.read_bytes()).hexdigest()
-    recorded = CHECKSUM_FILE.read_text(encoding="utf-8").split()[0]
+    recorded = CHECKSUM_FILE.read_text(encoding="utf-8").split()
 
-    assert digest == recorded, (
+    # The name as downloaded, with no folder: `sha256sum -c` opens it.
+    assert recorded == [digest, "install.sh"], (
         "scripts/install.sh.sha256 is stale. Regenerate it with: "
-        "sha256sum scripts/install.sh > scripts/install.sh.sha256"
+        "(cd scripts && sha256sum install.sh > install.sh.sha256)"
     )
 
 
