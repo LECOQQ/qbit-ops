@@ -12,7 +12,7 @@ from qbit_ops.tui.canvas.camera import MEMORY, PATIENCE, Camera
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.flow import Flow
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere, _seen_from
+from qbit_ops.tui.canvas.globe import TILT, TURN, Glow, Sphere, _seen_from
 from qbit_ops.tui.canvas.pages.overview import OverviewPage
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from tests.canvas_library import library_client, shell_on, wait
@@ -69,6 +69,35 @@ def test_the_sea_belongs_to_nobody(sphere: Sphere) -> None:
 
 
 # -- the image ---------------------------------------------------------------
+
+
+def test_the_globe_turns_a_few_dots_at_a_time(sphere: Sphere) -> None:
+    here, next_to = (_globe(sphere, 46, 10 + by) for by in (0, TURN))
+
+    cells = [
+        (was, now)
+        for old, new in zip(here.rows, next_to.rows, strict=True)
+        for was, now in zip(old, new, strict=True)
+        if was.glyph != " "
+    ]
+
+    assert 0 < sum(was != now for was, now in cells) < len(cells) / 12
+
+
+@pytest.mark.parametrize("radius", [0.1, 0.4, 0.7, 1, 2])
+def test_a_globe_of_hardly_a_dot_is_drawn(radius: float) -> None:
+    _globe(Sphere(radius, 3, 3, WORLD), 46, 10, {"FR": LIT, "SG": LIT})
+
+
+def test_an_image_owes_nothing_to_the_ones_before_it(sphere: Sphere) -> None:
+    lit = {"FR": LIT, "BE": Glow(1.0, 0.4, 0.5, 0.2, 0.9), "SG": LIT}
+    for latitude, longitude in ((46, 10), (46, 10.125), (20, 100), (46, 10)):
+        _globe(sphere, latitude, longitude)
+        used = _globe(sphere, latitude, longitude, lit)
+
+        new = Sphere(sphere.radius, sphere.centre_x, sphere.centre_y, WORLD)
+
+        assert used.rows == _globe(new, latitude, longitude, lit).rows
 
 
 def test_a_country_lights_its_own_cells_and_no_other(sphere: Sphere) -> None:
@@ -307,10 +336,10 @@ def test_the_drift_says_when_the_image_will_change() -> None:
     _watch(camera, 20, FR=1e6)
 
     for _ in range(50):
-        wait = min(camera.seconds_to_next(STEP), 0.5)
-        before = round(camera.latitude / STEP), round(camera.longitude / STEP)
+        wait = min(camera.seconds_to_next(TILT, TURN), 0.5)
+        before = round(camera.latitude / TILT), round(camera.longitude / TURN)
         camera.advance(0.8 * wait, {"FR": (1e6, 1)})
-        after = round(camera.latitude / STEP), round(camera.longitude / STEP)
+        after = round(camera.latitude / TILT), round(camera.longitude / TURN)
         assert before == after
         camera.advance(0.4 * wait, {"FR": (1e6, 1)})
 

@@ -10,7 +10,7 @@ from qbit_ops.tui.canvas.camera import Camera
 from qbit_ops.tui.canvas.chrome import Zone
 from qbit_ops.tui.canvas.colours import eased
 from qbit_ops.tui.canvas.frame import Frame
-from qbit_ops.tui.canvas.globe import STEP, Glow, Sphere
+from qbit_ops.tui.canvas.globe import TILT, TURN, Glow, Sphere
 from qbit_ops.tui.canvas.stage import DRIFTING, MOVING, STILL, Page, Stage
 from qbit_ops.tui.canvas.strokes import draw_name
 
@@ -41,7 +41,8 @@ class WelcomePage(Page):
             return STILL
         if self._age < _ARRIVED:
             return MOVING
-        return max(DRIFTING, min(STILL, self._camera.seconds_to_next(STEP)))
+        drift = self._camera.seconds_to_next(TILT, TURN)
+        return max(DRIFTING, min(STILL, drift))
 
     def draw(self, frame: Frame) -> list[Zone]:
         if self._size != (frame.width, frame.height):
