@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -46,6 +47,7 @@ __all__ = [
     "free_space_by_disk",
     "free_space_of",
     "read_free_space",
+    "read_free_space_lent",
     "split_smallest",
 ]
 
@@ -244,7 +246,26 @@ def read_free_space(
     login fails, no other is sent. A refused credential is raised. A failed
     request is never sent again (see `send_once`).
     """
-    answer, answering = _ask(client, client.app_default_save_path)
+    return read_free_space_lent(
+        lambda: nullcontext(client),
+        torrents,
+        api_version=api_version,
+        default_path_free=default_path_free,
+    )
+
+
+def read_free_space_lent(
+    lend: Callable[[], AbstractContextManager[QbitDiskSpaceReader]],
+    torrents: Iterable[Any],
+    *,
+    api_version: str | None,
+    default_path_free: int | None,
+) -> tuple[DiskFreeSpace, ...]:
+    """`read_free_space`, each request lent a client from `lend` for itself
+    alone, so that others go out between two. What `lend` raises ends the
+    reads and is raised."""
+    with lend() as client:
+        answer, answering = _ask(client, client.app_default_save_path)
     default = _trimmed(answer or "")
     used = {disk_path(torrent) for torrent in torrents}
     others = sorted(path for path in used if path and path != default)
@@ -265,9 +286,10 @@ def read_free_space(
     for path in paths[:MAX_FREE_SPACE_READS]:
         free = None
         if answering:
-            free, answering = _ask(
-                client, partial(client.app_get_free_space_at_path, path)
-            )
+            with lend() as client:
+                free, answering = _ask(
+                    client, partial(client.app_get_free_space_at_path, path)
+                )
         disks.append(DiskFreeSpace(path, _free_bytes(free)))
     disks += [
         DiskFreeSpace(path, None, over_limit=True)

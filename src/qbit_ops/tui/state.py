@@ -68,7 +68,7 @@ from qbit_core.features.space import (
     DiskFreeSpace,
     SpaceUsage,
     build_space_usage,
-    read_free_space,
+    read_free_space_lent,
 )
 from qbit_core.features.status import (
     EngineLoad,
@@ -859,6 +859,8 @@ class TuiController:
         # The client that read the listing on screen.
         self._listed_client_identity = 0
         self._remote_lock = threading.Lock()
+        # Held while waiting for `_remote_lock`, see `_remote_turn`.
+        self._next_in_line = threading.Lock()
         self._remote_in_flight = 0
         self._max_concurrent_remote = 0
         self._raw_torrents: list[Any] = []
@@ -1077,6 +1079,17 @@ class TuiController:
             self._remote_lock.release()
 
     @contextmanager
+    def _remote_turn(self) -> Iterator[None]:
+        """Hold `_remote_lock`, after whoever waited first: a read which
+        gives it back between two calls would else take it again at once."""
+        with self._next_in_line:
+            self._remote_lock.acquire()
+        try:
+            yield
+        finally:
+            self._remote_lock.release()
+
+    @contextmanager
     def _remote_operation(
         self, still_wanted: Callable[[], bool] | None = None
     ) -> Iterator[QbitClient]:
@@ -1088,7 +1101,7 @@ class TuiController:
         overlap, not a restatement of the lock's existence.
         `still_wanted` is asked once the lock is held, before any call.
         """
-        with self._remote_lock:
+        with self._remote_turn():
             self._remote_in_flight += 1
             self._max_concurrent_remote = max(
                 self._max_concurrent_remote, self._remote_in_flight
@@ -1541,22 +1554,21 @@ class TuiController:
     def collect_free_space(
         self, still_wanted: Callable[[], bool] = lambda: True
     ) -> tuple[DiskFreeSpace, ...] | None:
-        """The free space of each save path, as `status` reads it."""
-        torrents = self._raw_torrents
-        api_version = self._refresh_cache.api_version
+        """The free space of each save path, as `status` reads it, each path
+        on its own. `None` once `still_wanted` says no."""
         stats = self.state.instance_stats
         try:
-            with self._remote_operation(
-                lambda: self.may_read_data() and still_wanted()
-            ) as client:
-                return read_free_space(
-                    client,
-                    torrents,
-                    api_version=api_version,
-                    default_path_free=(
-                        None if stats is None else stats.free_space_bytes
-                    ),
-                )
+            return read_free_space_lent(
+                partial(
+                    self._remote_operation,
+                    lambda: self.may_read_data() and still_wanted(),
+                ),
+                self._raw_torrents,
+                api_version=self._refresh_cache.api_version,
+                default_path_free=(
+                    None if stats is None else stats.free_space_bytes
+                ),
+            )
         except _AbandonedReadError:
             return None
 

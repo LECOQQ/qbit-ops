@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from qbit_core.features.space import (
     free_space_by_disk,
     free_space_of,
     read_free_space,
+    read_free_space_lent,
     split_smallest,
 )
 from qbit_ops.cli.app import app
@@ -155,6 +158,32 @@ def test_each_path_in_use_is_asked_once_after_the_default(
     assert [name for name, _, _ in client.calls] == [
         "app_default_save_path",
         *["app_get_free_space_at_path"] * 3,
+    ]
+
+
+def test_each_request_is_lent_a_client_for_itself_alone() -> None:
+    client = FakeQbitClient()
+    client.free_space_at = {"/data": 5, "/ssd": 7}
+    asked = []
+
+    @contextmanager
+    def lend() -> Iterator[FakeQbitClient]:
+        client.calls.clear()
+        yield client
+        asked.append([name for name, *_ in client.calls])
+
+    disks = read_free_space_lent(
+        lend,
+        [_torrent("a", "/ssd", "")],
+        api_version="2.16.0",
+        default_path_free=None,
+    )
+
+    assert [disk.free_bytes for disk in disks] == [5, 7]
+    assert asked == [
+        ["app_default_save_path"],
+        ["app_get_free_space_at_path"],
+        ["app_get_free_space_at_path"],
     ]
 
 

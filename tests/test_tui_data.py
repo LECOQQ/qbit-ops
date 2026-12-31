@@ -7,6 +7,7 @@ the canvas reads them.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,6 +25,7 @@ from qbit_ops.history_store import (
     load_history,
 )
 from qbit_ops.tui.state import TuiController
+from tests.held import PATIENCE, Held, watched_turns
 from tests.support import FakeQbitClient, make_torrent
 
 pytestmark = pytest.mark.tui
@@ -137,6 +139,55 @@ def test_a_tracker_read_given_up_asks_nothing_more_and_says_nothing(
 
     assert controller.collect_trackers(wanted) is None
     assert client.torrents_trackers_calls == lookups_wanted
+
+
+@pytest.mark.parametrize("reads_wanted", [0, 1, 3])
+def test_a_free_space_read_given_up_asks_nothing_more_and_says_nothing(
+    reads_wanted: int,
+) -> None:
+    client = FakeQbitClient(
+        torrents=[
+            {**torrent, "save_path": f"/{number}"}
+            for number, torrent in enumerate(_TORRENTS)
+        ],
+        api_version="2.16.0",
+    )
+    controller = _controller(client)
+    controller.refresh()
+    listed = len(client.calls)
+
+    given_up = controller.collect_free_space(
+        lambda: len(client.calls) - listed < reads_wanted
+    )
+
+    assert given_up is None
+    assert len(client.calls) - listed == reads_wanted
+
+
+def test_what_waits_goes_out_between_two_free_space_reads() -> None:
+    client = FakeQbitClient(torrents=_TORRENTS, api_version="2.16.0")
+    controller = _controller(client)
+    controller.refresh()
+    waited = watched_turns(controller)
+    first = Held(client, "app_default_save_path")
+    client.calls.clear()
+
+    reads = threading.Thread(target=controller.collect_free_space)
+    refresh = threading.Thread(target=controller.collect_refresh)
+    reads.start()
+    assert first.entered.wait(PATIENCE)
+    refresh.start()
+    assert waited.wait(PATIENCE)
+    first.released.set()
+    for thread in (reads, refresh):
+        thread.join(PATIENCE)
+
+    assert [name for name, *_ in client.calls] == [
+        "app_default_save_path",
+        "transfer_info",
+        "sync_maindata",
+        "app_get_free_space_at_path",
+    ]
 
 
 def test_no_data_is_read_before_the_session_listed_the_library() -> None:
