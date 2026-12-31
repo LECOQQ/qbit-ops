@@ -20,7 +20,9 @@ Press `1` in `qbit-ops tui`.
 - **Needs you**, worst first: failed torrents, failing trackers, stalled
   downloads, unregistered torrents and the space they would free. Also a
   qBittorrent that is offline, or that nobody can reach.
-- **Arriving**: the next downloads to finish.
+- **Arriving**: the next downloads to finish. **Sending**, beside it: the
+  torrents which send the most, each with its share of your upload. It shows by
+  itself when nothing arrives.
 - **Library**: what you seed, sent and received, and your ratio.
 - **Disks**: the free space of each disk, named by the folder its torrents
   share.
@@ -40,7 +42,7 @@ switches them at once. `i` opens Statistics, with your most used tags.
 | Key | What it does |
 |---|---|
 | `↑` `↓` | Choose a country, or a line on the right |
-| `←` `→` | Turn the globe |
+| `←` `→` | Turn the globe, or switch between Arriving and Sending once you are there |
 | `tab` / `shift+tab` | Next or previous section |
 | `enter` | Open the line, or list the country's peers |
 | `esc` | Back to the traffic |

@@ -4,7 +4,7 @@ description: "L'Overview de qbit-ops tui montre ce que vous envoyez et recevez, 
 lang: fr
 translation: tui/overview/
 ---
-<!-- translates: docs/tui/overview.md 6692eb7f47cd -->
+<!-- translates: docs/tui/overview.md 0b2bf63f275f -->
 
 # Overview
 
@@ -20,7 +20,7 @@ Appuyez sur `1` dans `qbit-ops tui`.
 - À gauche : vos débits d'envoi et de réception, puis les pays de vos pairs.
 - Au milieu : le globe. Les pays allumés sont ceux avec qui vous échangez.
 - **Needs you**, le pire d'abord : torrents en échec, trackers en panne, téléchargements bloqués, torrents non enregistrés et la place qu'ils libéreraient. Aussi un qBittorrent hors ligne, ou que personne ne peut joindre.
-- **Arriving** : les prochains téléchargements à finir.
+- **Arriving** : les prochains téléchargements à finir. **Sending**, à côté : les torrents qui envoient le plus, chacun avec sa part de votre envoi. Il s'affiche de lui-même quand rien n'arrive.
 - **Library** : ce que vous partagez, envoyé et reçu, et votre ratio.
 - **Disks** : la place libre de chaque disque, nommé par le dossier que ses torrents partagent.
 
@@ -35,7 +35,7 @@ Vérifiez d'un coup d'œil que tout va bien. Allez sur une alerte et ouvrez-la 
 | Touche | Ce qu'elle fait |
 |---|---|
 | `↑` `↓` | Choisir un pays, ou une ligne à droite |
-| `←` `→` | Tourner le globe |
+| `←` `→` | Tourner le globe, ou passer d'Arriving à Sending une fois dessus |
 | `tab` / `shift+tab` | Section suivante ou précédente |
 | `enter` | Ouvrir la ligne, ou lister les pairs du pays |
 | `esc` | Revenir au trafic |

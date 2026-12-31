@@ -796,6 +796,163 @@ def test_a_free_space_the_server_does_not_know_is_not_shown() -> None:
     assert "Main disk" not in screen(shell_on(library_client(free_space=-1)))
 
 
+# -- what arrives and what is sent --------------------------------------------
+
+_BOTH_SIZES = pytest.mark.parametrize("size", [(120, 36), (80, 24)])
+
+
+def _sending(*rates: int, arriving: int = 0) -> Shell:
+    """A torrent sending at each of `rates`, then downloads on their way."""
+    sent = [
+        torrent(number, state="uploading", upspeed=rate)
+        for number, rate in enumerate(rates, start=1)
+    ]
+    coming = [
+        torrent(number, state="downloading", progress=0.5, dlspeed=10**6)
+        for number in range(11, 11 + arriving)
+    ]
+    return shell_on(library_client(torrents=[*sent, *coming]))
+
+
+def _side(shell: Shell, size: tuple[int, int]) -> tuple[str, list[str]]:
+    """The title lit of the two, and the torrents listed under them."""
+    frame = shell.draw(*size)
+    lines = frame.text().split("\n")
+    row = _line_of(lines, "Arriving  Sending")
+    column = lines[row].index("Arriving")
+    lit = [
+        name
+        for name, start in (("Arriving", column), ("Sending", column + 10))
+        if frame.rows[row][start].bold
+    ]
+    under = "\n".join(line[column:] for line in lines[row + 1 : row + 6])
+    return " ".join(lit), re.findall(r"example-\d+", under)
+
+
+def _to_the_sides(shell: Shell, size: tuple[int, int]) -> str:
+    """Put the cursor on what moves. Returns the footer."""
+    screen(shell, *size)
+    while "example-" not in _under_cursor(shell, size):
+        shell.press_key("tab")
+    return screen(shell, *size).split("\n")[-1]
+
+
+def _under_cursor(shell: Shell, size: tuple[int, int]) -> str:
+    said = screen(shell, *size).split("\n")
+    return next((line for line in said if "▎" in line), "")
+
+
+@_BOTH_SIZES
+def test_what_is_sent_shows_by_itself_when_nothing_arrives(
+    size: tuple[int, int],
+) -> None:
+    mib = 2**20
+
+    quiet = _side(_sending(mib, 6 * mib, 3 * mib), size)
+    busy = _side(_sending(mib, 6 * mib, arriving=1), size)
+
+    assert quiet == ("Sending", ["example-2", "example-3"])
+    assert busy == ("Arriving", ["example-11"])
+    assert _side(_sending(), size) == ("Arriving", [])
+
+
+@_BOTH_SIZES
+def test_a_torrent_sent_says_its_rate_and_its_part_of_them_all(
+    size: tuple[int, int],
+) -> None:
+    said = screen(_sending(2**20, 2 * 2**20, 5 * 2**20), *size)
+
+    lines = said.split("\n")
+    first = _line_of(lines, "example-3")
+    assert re.search(r"example-3\.iso .*5\.0 M", lines[first])
+    # Beside the name in a small window, under it otherwise.
+    (bar,) = re.findall(r"[━╾─]+", lines[first + (size[0] == 120)])
+    half = 2 * bar.count("━") + bar.count("╾")
+    assert half == round(5 / 8 * 2 * len(bar))
+
+
+@_BOTH_SIZES
+def test_the_arrows_switch_the_side_under_the_cursor(
+    size: tuple[int, int],
+) -> None:
+    shell = _sending(2**20, 2**21, arriving=1)
+    assert "←→ Switch" not in screen(shell, *size)
+
+    assert "←→ Switch" in _to_the_sides(shell, size)
+    shell.press_key("right")
+
+    assert _side(shell, size) == ("Sending", ["example-2", "example-1"])
+    shell.press_key("down")
+    assert "example-1.iso" in _under_cursor(shell, size)
+
+    shell.press_key("left")
+
+    # A single line there: the cursor is on it, not in the next section.
+    assert _side(shell, size) == ("Arriving", ["example-11"])
+    assert "example-11.iso" in _under_cursor(shell, size)
+
+
+def test_the_arrows_turn_the_globe_from_every_other_section(
+    shell: Shell,
+) -> None:
+    before = _side(shell, (120, 36))
+
+    shell.press_key("tab")
+    assert "stalled" in _under_cursor(shell, (120, 36))
+    shell.press_key("right")
+
+    assert _side(shell, (120, 36)) == before
+    assert "←→ Turn" in screen(shell).split("\n")[-1]
+
+
+@_BOTH_SIZES
+def test_a_click_on_a_title_shows_its_side(size: tuple[int, int]) -> None:
+    shell = _sending(2**20, arriving=1)
+    lines = screen(shell, *size).split("\n")
+    row = _line_of(lines, "Arriving  Sending")
+    column = lines[row].index("Arriving")
+
+    shell.press(column + 10, row)
+    assert _side(shell, size)[0] == "Sending"
+
+    shell.press(column + 7, row)
+    assert _side(shell, size)[0] == "Arriving"
+
+
+@_BOTH_SIZES
+def test_a_side_with_nothing_leaves_the_way_back(size: tuple[int, int]) -> None:
+    shell = _sending(2**20)
+    _to_the_sides(shell, size)
+
+    shell.press_key("left")
+
+    assert _side(shell, size) == ("Arriving", [])
+    assert "nothing" in _under_cursor(shell, size)
+
+    shell.press_key("right")
+
+    assert "example-1.iso" in _under_cursor(shell, size)
+
+    shell.press_key("left")
+    shell.press_key("enter")
+
+    assert shell.page.title == "Torrents"
+
+
+def test_the_side_asked_for_stays_when_a_download_starts() -> None:
+    shell = _sending(2**20)
+    _to_the_sides(shell, (120, 36))
+    shell.press_key("right")
+    client = shell.stage.controller._client
+    assert client is not None
+
+    client.torrents.append(torrent(11, state="downloading", dlspeed=10**6))
+    read_again(shell)
+    wait(shell, 1)
+
+    assert _side(shell, (120, 36)) == ("Sending", ["example-1"])
+
+
 # -- when qBittorrent does not answer ----------------------------------------
 
 
@@ -992,6 +1149,7 @@ _TAB_ORDERS = (
         ("Open", "enter"),
         ("Back to the Traffic", "esc"),
         None,
+        ("Arriving or Sending", "← →"),
         ("Alternative Limits", "space"),
     ),
     (
