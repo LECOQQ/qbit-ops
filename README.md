@@ -178,7 +178,7 @@ One page per task, step by step, in the
 
 - 🧪 **Preview first.** Nothing changes until you say so, and what you confirm
   is **exactly** what gets applied.
-- 🚫 **No silent "all".** A bulk action needs a hash, a filter or `--all`.
+- 🚫 **No silent "all".** A bulk action needs a selection, `--all` or your yes.
 - ❔ **Unknown never matches.** A value qBittorrent did not report never widens
   a selection.
 - ↩️ **Undo.** It puts back what a change altered, except a deletion, an added
