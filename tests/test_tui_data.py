@@ -279,7 +279,7 @@ def test_what_the_trackers_said_is_dropped_by_a_failed_refresh(
 
     history = controller.state.history.value
     assert history is not None and history.state is not None
-    assert history.state.unregistered == frozenset()
+    assert history.state.unregistered is None
 
 
 def test_a_source_the_visit_did_not_read_keeps_its_mark() -> None:

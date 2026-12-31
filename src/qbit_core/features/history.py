@@ -13,7 +13,7 @@ belongs to no day.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
@@ -124,12 +124,15 @@ class Silence:
     """A tracker or an instance that has not answered since `since`.
 
     `last` is the latest reading that said something about it, `watched`
-    that no two of them were more than `_IN_A_ROW_SECONDS` apart.
+    that no two of them were more than `_IN_A_ROW_SECONDS` apart, the last
+    answer before it included. `told` is `False` when it was never heard
+    answering before: no event says when it began, nor how long it lasted.
     """
 
     since: int
     last: int
     watched: bool = True
+    told: bool = True
 
 
 @dataclass(frozen=True)
@@ -139,18 +142,19 @@ class RecorderState:
     `counted_at` is the last reading the library answered, the start of
     the next amount; `seen_at` is the last reading of any kind.
     `newest_added` is the latest addition ever listed, by the clock of the
-    server, which may not be this machine's.
+    server, which may not be this machine's. `unregistered` is `None` until
+    a reading says something about it.
     """
 
     seen_at: int
     counted_at: int | None = None
     counters: Mapping[str, Counter] = field(default_factory=dict)
     silent_trackers: Mapping[str, Silence] = field(default_factory=dict)
-    unregistered: frozenset[str] = frozenset()
+    unregistered: frozenset[str] | None = None
     silence: Silence | None = None
     newest_added: int | None = None
-    #: When each tracker was last heard answering, kept while it can still
-    #: say when a silence began.
+    #: When each tracker was last heard answering, kept while a torrent has
+    #: it: one never heard cannot be said to stop.
     answered: Mapping[str, int] = field(default_factory=dict)
 
     def saw_start(self, host: str) -> bool:
@@ -181,9 +185,10 @@ class HistoryEvent:
     `kind` is `arrived`, `removed`, `unregistered`, `tracker_silent`,
     `tracker_back`, `instance_silent` or `instance_back`. `seconds` is how
     long a silence lasted; `observed` is `False` when nothing was read
-    about it for part of that time. An `unregistered` torrent also says
-    its `size` and the `host` of the tracker that no longer registers it,
-    when they are known.
+    about it for part of that time, or just before it. An `unregistered`
+    torrent also says its `size` and the `host` of the tracker that no
+    longer registers it, when they are known. What was already so when
+    first read makes no event.
     """
 
     at: int
@@ -783,9 +788,17 @@ def advance(
             _with_known_trackers(torrent, previous.counters.get(torrent.hash))
             for torrent in reading.torrents
         )
+    carried: dict[str, int] = {}
+    for one in previous.counters.values() if torrents is None else torrents:
+        for host in one.trackers:
+            carried[host] = carried.get(host, 0) + 1
     silent_trackers = dict(previous.silent_trackers)
-    events = _tracker_events(reading, torrents or (), at, silent_trackers)
-    answered = _last_answers(previous.answered, reading, at, silent_trackers)
+    events = _tracker_events(
+        reading, carried, at, silent_trackers, previous.answered
+    )
+    answered = _last_answers(
+        previous.answered, reading, at, {*silent_trackers, *carried}
+    )
 
     silence = previous.silence
     if silence is not None:
@@ -793,8 +806,9 @@ def advance(
 
     if torrents is None:
         if silence is None:
-            events.append(HistoryEvent(at=at, kind="instance_silent"))
-            silence = Silence(at, at)
+            silence = _begun(at, previous.counted_at)
+            if silence.told:
+                events.append(HistoryEvent(at=at, kind="instance_silent"))
         return Step(
             state=RecorderState(
                 seen_at=at,
@@ -809,7 +823,7 @@ def advance(
             events=tuple(events),
         )
 
-    if silence is not None:
+    if silence is not None and silence.told:
         events.append(_back("instance_back", at, silence))
 
     counted_at = previous.counted_at
@@ -854,7 +868,8 @@ def advance(
     unregistered = previous.unregistered
     if reading.unregistered is not None:
         unregistered = reading.unregistered
-        new = unregistered - previous.unregistered
+        known = previous.unregistered
+        new = frozenset() if known is None else unregistered - known
         events.extend(
             HistoryEvent(
                 at=at,
@@ -957,7 +972,14 @@ def _arrived(
 def _heard(silence: Silence, at: int) -> Silence:
     """`silence` once a reading at `at` says something about it."""
     watched = silence.watched and _in_a_row(silence.last, at)
-    return Silence(silence.since, at, watched)
+    return replace(silence, last=at, watched=watched)
+
+
+def _begun(at: int, answered: int | None) -> Silence:
+    """The silence first read at `at`, after the last answer at `answered`."""
+    if answered is None:
+        return Silence(at, at, watched=False, told=False)
+    return Silence(at, at, watched=_in_a_row(answered, at))
 
 
 def _back(
@@ -975,36 +997,33 @@ def _back(
 
 def _tracker_events(
     reading: LibraryReading,
-    torrents: tuple[TorrentReading, ...],
+    carried: Mapping[str, int],
     at: int,
     silent: dict[str, Silence],
+    answered: Mapping[str, int],
 ) -> list[HistoryEvent]:
     """Name the trackers that stopped or resumed, updating `silent`."""
-    if not reading.tracker_answers:
-        return []
-    carried: dict[str, int] = {}
-    for torrent in torrents:
-        for host in torrent.trackers:
-            carried[host] = carried.get(host, 0) + 1
     events: list[HistoryEvent] = []
     for host, answers in sorted(reading.tracker_answers.items()):
         silence = silent.get(host)
         if silence is not None:
             silence = silent[host] = _heard(silence, at)
+        count = carried.get(host, 0)
         if answers is False and silence is None:
-            silent[host] = Silence(at, at)
-            events.append(
-                HistoryEvent(
-                    at=at,
-                    kind="tracker_silent",
-                    subject=host,
-                    torrents=carried.get(host, 0),
+            silence = silent[host] = _begun(at, answered.get(host))
+            if silence.told:
+                events.append(
+                    HistoryEvent(
+                        at=at,
+                        kind="tracker_silent",
+                        subject=host,
+                        torrents=count,
+                    )
                 )
-            )
         elif answers is True and silence is not None:
             del silent[host]
-            count = carried.get(host, 0)
-            events.append(_back("tracker_back", at, silence, host, count))
+            if silence.told:
+                events.append(_back("tracker_back", at, silence, host, count))
     return events
 
 
@@ -1012,10 +1031,10 @@ def _last_answers(
     before: Mapping[str, int],
     reading: LibraryReading,
     at: int,
-    silent: Mapping[str, Silence],
+    kept: Container[str],
 ) -> dict[str, int]:
     """When each tracker was last heard answering, once `reading` is heard:
-    kept for one silent since, else only while it is recent.
+    those `kept` and the recent ones.
     """
     heard = dict(before)
     for host, answers in reading.tracker_answers.items():
@@ -1024,7 +1043,7 @@ def _last_answers(
     return {
         host: when
         for host, when in heard.items()
-        if host in silent or _in_a_row(when, at)
+        if host in kept or _in_a_row(when, at)
     }
 
 

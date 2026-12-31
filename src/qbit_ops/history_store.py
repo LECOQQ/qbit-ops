@@ -25,7 +25,7 @@ import secrets
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import astuple, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from pathlib import Path
@@ -896,6 +896,9 @@ def _state_shape(
         for key, c in state.counters.items()
         if c.name != written.get(key, "")
     }
+    # The hosts of the silences no event told, "" for the instance.
+    silences = {**state.silent_trackers, "": state.silence}
+    untold = [key for key, one in silences.items() if one and not one.told]
     return {
         "seen_at": state.seen_at,
         "counted_at": state.counted_at,
@@ -904,15 +907,23 @@ def _state_shape(
             for key, c in state.counters.items()
         },
         "silent_trackers": {
-            key: astuple(value) for key, value in state.silent_trackers.items()
+            key: _silence_shape(value)
+            for key, value in state.silent_trackers.items()
         },
-        "unregistered": sorted(state.unregistered),
-        "silence": state.silence and astuple(state.silence),
+        "unregistered": sorted(state.unregistered or ()),
+        "silence": state.silence and _silence_shape(state.silence),
         "newest_added": state.newest_added,
     } | (
+        # What an earlier version does not know stays beside what it reads.
         ({"titles": titles} if titles else {})
         | ({"answered": dict(state.answered)} if state.answered else {})
+        | ({"untold": untold} if untold else {})
+        | ({"registered_unread": True} if state.unregistered is None else {})
     )
+
+
+def _silence_shape(silence: Silence) -> list[Any]:
+    return [silence.since, silence.last, silence.watched]
 
 
 def _decode(found: Any) -> RecordedHistory:
@@ -967,6 +978,8 @@ def _decode_state(
 ) -> RecorderState:
     written = names or {}
     titles = saved.get("titles", {})
+    untold = _texts(saved.get("untold", []))
+    unregistered = frozenset(_texts(saved["unregistered"]))
     return RecorderState(
         seen_at=_moment(saved["seen_at"]),
         counted_at=(
@@ -985,12 +998,16 @@ def _decode_state(
             for key, (up, down, added, trackers) in saved["counters"].items()
         },
         silent_trackers={
-            key: _silence(value)
+            key: _silence(value, told=key not in untold)
             for key, value in saved["silent_trackers"].items()
         },
-        unregistered=frozenset(_texts(saved["unregistered"])),
+        unregistered=(
+            None if saved.get("registered_unread") is True else unregistered
+        ),
         silence=(
-            None if saved["silence"] is None else _silence(saved["silence"])
+            None
+            if saved["silence"] is None
+            else _silence(saved["silence"], told="" not in untold)
         ),
         newest_added=_optional(saved["newest_added"]),
         answered={
@@ -1056,9 +1073,9 @@ def _event(
     )
 
 
-def _silence(found: Any) -> Silence:
+def _silence(found: Any, *, told: bool) -> Silence:
     since, last, watched = found
-    return Silence(_moment(since), _moment(last), watched is True)
+    return Silence(_moment(since), _moment(last), watched is True, told)
 
 
 def _amounts(found: Any) -> dict[str, list[int]]:

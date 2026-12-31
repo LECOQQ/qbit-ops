@@ -220,8 +220,13 @@ def test_a_date_that_was_ahead_hides_no_arrival_after_a_restart() -> None:
 
 
 def test_a_hole_in_a_silence_outlives_a_restart() -> None:
-    # Down, closed for two days, down again, back five seconds later.
-    for seconds, answers in ((0, False), (172_800, False), (172_805, True)):
+    # Up, down, closed for two days, down again, back five seconds later.
+    for seconds, answers in (
+        (-60, True),
+        (0, False),
+        (172_800, False),
+        (172_805, True),
+    ):
         recorder = _recorder()
         recorder.observe(
             library_reading(
@@ -239,6 +244,74 @@ def test_a_hole_in_a_silence_outlives_a_restart() -> None:
         "instance_back": False,
         "tracker_back": False,
     }
+
+
+def _refused_and_silent(minute: int, silent: bool) -> LibraryReading:
+    reading = replace(
+        _read(NOON + timedelta(minutes=minute), _torrent()),
+        tracker_answers={"one.example": not silent},
+    )
+    gone = {f"{1:040x}"} if silent else ()
+    return replace(reading, unregistered=frozenset(gone))
+
+
+@pytest.mark.parametrize("journaled", [False, True])
+def test_what_failed_at_the_first_reading_outlives_a_restart(
+    journaled: bool,
+) -> None:
+    path = history_path(HOST)
+    recorder = _recorder()
+    recorder.observe(library_reading(None, at=NOON))
+    first = json.loads(path.read_text())["state"]
+    for minute, silent in ((2, True), (4, True), (6, False)):
+        if not journaled:
+            recorder = _recorder()
+        recorder.observe(_refused_and_silent(minute, silent))
+        if minute == 4 and not journaled:
+            second = json.loads(path.read_text())["state"]
+            assert [len(s) for s in second["silent_trackers"].values()] == [3]
+    assert load_history(path).events == []
+
+    _recorder().observe(_refused_and_silent(8, True))
+
+    # As an earlier qbit-ops expects them: a silence of three values, a list.
+    assert (len(first["silence"]), first["unregistered"]) == (3, [])
+    assert [event.kind for event in load_history(path).events] == [
+        "tracker_silent",
+        "unregistered",
+    ]
+
+
+def test_a_history_begun_by_an_earlier_version_goes_on_as_it_did() -> None:
+    """That version told as events what already failed when first read."""
+    path = history_path(HOST)
+    _recorder().observe(_refused_and_silent(0, True))
+    found = json.loads(path.read_text())
+    at = int(NOON.timestamp())
+    del found["state"]["untold"]
+    found["events"] = [[at, "tracker_silent", "one.example", 1, None, True]]
+    path.write_text(json.dumps(found))
+
+    _recorder().observe(_refused_and_silent(30, False))
+
+    events = load_history(path).events
+    assert [(event.kind, event.seconds) for event in events] == [
+        ("tracker_silent", None),
+        ("tracker_back", 1800),
+    ]
+
+
+def test_a_refusal_after_a_file_of_an_earlier_version_is_told() -> None:
+    path = history_path(HOST)
+    _recorder().observe(_read(NOON, _torrent()))
+    found = json.loads(path.read_text())
+    del found["state"]["registered_unread"]
+    path.write_text(json.dumps(found))
+
+    _recorder().observe(_refused(2, 1))
+
+    kinds = [event.kind for event in load_history(path).events]
+    assert kinds == ["unregistered"]
 
 
 @pytest.mark.parametrize(
@@ -327,7 +400,7 @@ def _later(milliseconds: int) -> datetime:
 
 def test_a_change_in_the_second_of_the_last_write_is_written() -> None:
     recorder = _recorder()
-    recorder.observe(_read(NOON, _torrent()))
+    recorder.observe(replace(_read(NOON, _torrent()), unregistered=frozenset()))
 
     recorder.observe(library_reading(None, at=_later(200)))
     recorder.observe(_read(_later(400), _torrent()))
@@ -1252,7 +1325,7 @@ def _hosts_and_sizes(path: Path) -> list[tuple[str, int | None]]:
 def test_the_host_and_size_of_a_refused_torrent_outlive_a_restart() -> None:
     path = history_path(HOST)
     recorder = _recorder()
-    recorder.observe(_read(NOON, _torrent(1)))
+    recorder.observe(_read(NOON, _torrent(1, trackers=[])))
     recorder.observe(_refused(1, 1))
 
     # In the journal, then in the file the next recorder writes whole.
@@ -1271,7 +1344,7 @@ def test_the_last_answer_and_what_a_refusal_left_share_a_file() -> None:
     """
     path = history_path(HOST)
     recorder = _recorder()
-    recorder.observe(_read(NOON, _torrent(1)))
+    recorder.observe(_read(NOON, _torrent(1, trackers=[])))
     for minute, answers in ((4, True), (8, False)):
         heard = {"one.example": answers}
         recorder.observe(
@@ -1297,7 +1370,7 @@ def test_the_last_answer_and_what_a_refusal_left_share_a_file() -> None:
 def _with_gone_from(gone_from: list[Any]) -> Path:
     path = history_path(HOST)
     recorder = _recorder()
-    recorder.observe(_read(NOON, _torrent(1)))
+    recorder.observe(_read(NOON, _torrent(1, trackers=[])))
     recorder.observe(_refused(1, 1))
     _see(_recorder(), 2)
     found = json.loads(path.read_text())
