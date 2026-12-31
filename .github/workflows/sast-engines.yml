@@ -1,0 +1,50 @@
+name: SAST engines
+
+# Semgrep and Opengrep give the same findings on a fixed example: compared
+# again when a pull request changes one of the files they read, and each week
+# for what moves outside the repository. The scan of the code is in
+# security.yml.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/sast-engines.yml
+      - .sast/**
+      - scripts/sast.sh
+      - tests/fixtures/sast/**
+      - tests/scanner_versions.py
+      - tests/test_sast_engines.py
+  schedule:
+    - cron: "30 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  engines:
+    name: Both engines agree
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install both engines
+        run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          SAST_ENGINE=opengrep scripts/sast.sh --exclude='*' >/dev/null
+          SAST_ENGINE=semgrep scripts/sast.sh --exclude='*' >/dev/null
+          version="$(sed -n 's/^OPENGREP_VERSION="\(.*\)"/\1/p' scripts/sast.sh)"
+          echo "OPENGREP_BIN=$HOME/.cache/sast/${version}/opengrep" >> "$GITHUB_ENV"
+
+      - name: Compare findings
+        run: uvx pytest --noconftest tests/test_sast_engines.py -q

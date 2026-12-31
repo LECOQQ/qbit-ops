@@ -1,0 +1,29 @@
+name: New dependencies
+
+# The vulnerabilities a pull request brings in, with Google's official action:
+# it scans the lock of the base, then the one of the pull request, and fails on
+# the difference. An unchanged lock has none, so nothing runs. The complete
+# scans of main and of each week are in security.yml.
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - poetry.lock
+      - .github/workflows/osv-pr.yml
+
+permissions:
+  contents: read
+
+jobs:
+  scan-pr:
+    name: Scan (new in this PR)
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      scan-args: |-
+        --lockfile=poetry.lock
+      upload-sarif: true

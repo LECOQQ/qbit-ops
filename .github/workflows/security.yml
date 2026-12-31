@@ -1,8 +1,8 @@
 name: Security
 
 # Known vulnerabilities in the locked dependencies, with Google's
-# official action: a pull request fails only on vulnerabilities it
-# introduces; pushes to main and the weekly run report everything.
+# official action: every push to main and the weekly run report
+# everything. What a pull request brings in is scanned by osv-pr.yml.
 #
 # Static analysis of the code itself, with the rule sources pinned in
 # .sast/sources and the rules in .sast/rules. Report-only: findings
@@ -31,19 +31,6 @@ jobs:
     name: Scan (full)
     if: github.event_name == 'push' || github.event_name == 'schedule'
     uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    with:
-      scan-args: |-
-        --lockfile=poetry.lock
-      upload-sarif: true
-
-  scan-pr:
-    name: Scan (new in this PR)
-    if: github.event_name == 'pull_request'
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
     permissions:
       actions: read
       contents: read
@@ -124,30 +111,3 @@ jobs:
         with:
           sarif_file: sast.sarif
           category: sast
-
-  engines:
-    name: Both engines agree
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Install both engines
-        run: |
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:$PATH"
-          SAST_ENGINE=opengrep scripts/sast.sh --exclude='*' >/dev/null
-          SAST_ENGINE=semgrep scripts/sast.sh --exclude='*' >/dev/null
-          version="$(sed -n 's/^OPENGREP_VERSION="\(.*\)"/\1/p' scripts/sast.sh)"
-          echo "OPENGREP_BIN=$HOME/.cache/sast/${version}/opengrep" >> "$GITHUB_ENV"
-
-      - name: Compare findings
-        run: uvx pytest --noconftest tests/test_sast_engines.py -q
