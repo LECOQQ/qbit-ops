@@ -1008,6 +1008,41 @@ def test_the_facts_are_read_for_the_tab_shown_and_not_again_for_a_view(
     assert shown("5") == 2
 
 
+@pytest.mark.parametrize("events", [300, 1200])
+@pytest.mark.parametrize("page", ["2"], ids=["torrents"])
+def test_a_refresh_with_nothing_new_reads_no_event(
+    page: str, events: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[HistoryEvent] = []
+
+    def counting(event: HistoryEvent, name: str) -> Any:
+        if name == "at":
+            read.append(event)
+        return object.__getattribute__(event, name)
+
+    monkeypatch.setattr(HistoryEvent, "__getattribute__", counting)
+    history = _still_silent(_at(0, 9, 58))
+    history.events += [
+        _arrived(1 + n % 300, f"example-{n}.iso") for n in range(events)
+    ]
+    shell = _shell(history)
+    screen(shell)
+    assert len(read) >= events
+    shell.press_key(page)
+    read.clear()
+
+    shell.stage.controller.refresh()
+    wait(shell, 0.1)
+    screen(shell)
+    # The recorder gives a copy after each reading.
+    recorded = replace(history, events=list(history.events))
+    shell.stage.controller.state.history = Reading(recorded)
+    wait(shell, 0.1)
+    screen(shell)
+
+    assert read == []
+
+
 # -- undoing -----------------------------------------------------------------
 
 
