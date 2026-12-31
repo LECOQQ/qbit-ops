@@ -156,7 +156,7 @@ def test_the_wheel_declares_the_console_script(
         parser = configparser.ConfigParser()
         parser.read_string(archive.read(name).decode("utf-8"))
 
-    assert parser["console_scripts"]["qbit-ops"] == "qbit_ops.cli.app:app"
+    assert parser["console_scripts"]["qbit-ops"] == "qbit_ops.cli.__main__:main"
 
 
 def test_the_wheel_declares_the_optional_tui_extra(
