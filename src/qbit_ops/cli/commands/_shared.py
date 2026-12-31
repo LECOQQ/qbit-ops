@@ -148,7 +148,8 @@ def run_mutation(
     plan no longer holds. `then(applied)` is what the command does once the
     plan is settled. Over several instances nothing is applied here: the
     step is kept, `targets` saying how many torrents it would change, for
-    one confirmation of them all, which `question_start` opens.
+    one confirmation of them all, which `question_start` opens. A preview
+    ends on how to apply it.
     """
     policy = ExecutionPolicy(
         dry_run=dry_run,
@@ -207,6 +208,14 @@ def run_mutation(
     applied = _apply_now(step, status, prepare, quiet)
     if then is not None:
         then(applied)
+    # `undo` names the change in the command it gives.
+    if (
+        policy.decide() is ExecutionDecision.PREVIEW_ONLY
+        and status is MutationStatus.PREVIEW
+        and operation is not MutationOperation.UNDO
+        and not quiet
+    ):
+        rendering.print_how_to_apply()
     return applied
 
 

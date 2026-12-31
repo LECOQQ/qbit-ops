@@ -550,6 +550,10 @@ def print_cancelled() -> None:
     console.print("Operation cancelled.")
 
 
+def print_how_to_apply() -> None:
+    console.print("Nothing was changed. Run again with --no-dry-run to apply.")
+
+
 def print_applied() -> None:
     console.print("[bold green]Applied.[/bold green]")
 
