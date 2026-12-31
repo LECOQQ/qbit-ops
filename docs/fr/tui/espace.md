@@ -4,7 +4,7 @@ description: "La page Space de qbit-ops tui dessine chaque torrent à sa taille,
 lang: fr
 translation: tui/space/
 ---
-<!-- translates: docs/tui/space.md 18374ba3e656 -->
+<!-- translates: docs/tui/space.md 20e3be954d49 -->
 
 # Space
 
@@ -53,7 +53,7 @@ qBittorrent et cet ordinateur peuvent nommer le même disque différemment. Quan
 - qBittorrent tourne sur un autre ordinateur, un NAS par exemple : le dossier où son disque est monté ici, comme `/Volumes/films` sur un Mac.
 - Le disque n'est pas sur cet ordinateur : laissez la ligne vide. Ses torrents restent « unknown ».
 
-Save cherche un de vos torrents dans chaque dossier et garde les dossiers où il en trouve un. Les autres lignes disent que rien n'a été trouvé. Un dossier déjà dans vos réglages est rempli d'avance : videz sa ligne pour l'en retirer.
+Save cherche un de vos torrents dans chaque dossier et garde les dossiers où il en trouve un. Les autres lignes disent que rien n'a été trouvé, ou que le dossier n'a pas répondu. Un dossier déjà dans vos réglages est rempli d'avance : videz sa ligne pour l'en retirer.
 
 Sur un partage réseau, les liens durs peuvent rester « unknown » une fois les fichiers trouvés : macOS compte un seul lien pour chaque fichier d'un partage SMB.
 

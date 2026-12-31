@@ -1344,13 +1344,13 @@ def test_a_folder_holds_a_known_torrent_when_one_is_found_in_it(
         _torrent("film", "/downloads/films/film.mkv"),
     ]
 
-    def holds(there: str, here: Path) -> bool:
+    def holds(there: str, here: Path) -> bool | None:
         return holds_known_torrent(torrents, there, str(here))
 
     assert holds("/downloads", tmp_path / "here")
-    assert not holds("/downloads", tmp_path / "empty")
-    assert not holds("/downloads", tmp_path / "absent")
-    assert not holds("/other", tmp_path / "here")
+    assert holds("/downloads", tmp_path / "empty") is False
+    assert holds("/downloads", tmp_path / "absent") is False
+    assert holds("/other", tmp_path / "here") is False
     with pytest.raises(InvalidInputError):
         holds_known_torrent(torrents, "/downloads", "relative")
 
@@ -1361,9 +1361,57 @@ def test_a_file_of_another_size_is_not_the_known_torrent(
     _write(tmp_path / "here/film.mkv", MOVIE + 1)
     torrents = [_torrent("film", "/downloads/film.mkv")]
 
-    assert not holds_known_torrent(
-        torrents, "/downloads", str(tmp_path / "here")
+    here = str(tmp_path / "here")
+    assert holds_known_torrent(torrents, "/downloads", here) is False
+
+
+def test_a_folder_which_does_not_answer_keeps_no_other_from_being_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answers, real, asked = threading.Event(), os.lstat, []
+
+    def lstat(path: Any, **options: Any) -> os.stat_result:
+        if "mute" in str(path):
+            asked.append(path)
+            answers.wait(30)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    _write(tmp_path / "here/film.mkv")
+    torrents = [_torrent("film", "/downloads/film.mkv")]
+
+    def holds(name: str) -> bool | None:
+        here = str(tmp_path / name)
+        return holds_known_torrent(torrents, "/downloads", here, time_limit=0.2)
+
+    try:
+        assert [holds(f"mute{number}") for number in range(4)] == [None] * 4
+        assert holds("here") is True
+        assert holds("nowhere") is False
+        # Readers do not pile up in one folder.
+        assert [holds("mute0") for _ in range(5)] == [None] * 5
+        assert sum("mute0" in str(path) for path in asked) == 2
+    finally:
+        answers.set()
+
+
+def test_a_folder_too_slow_to_be_read_whole_did_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = os.lstat
+
+    def slow(path: Any, **options: Any) -> os.stat_result:
+        time.sleep(0.05)
+        return real(path, **options)
+
+    monkeypatch.setattr(os, "lstat", slow)
+    torrents = [_torrent(str(n), f"/downloads/{n}.mkv") for n in range(50)]
+
+    found = holds_known_torrent(
+        torrents, "/downloads", str(tmp_path), time_limit=0.2
     )
+
+    assert found is None
 
 
 def test_ten_thousand_files_are_read_within_the_limit(tmp_path: Path) -> None:

@@ -69,8 +69,9 @@ at most. Type where it is on this computer:
   "unknown".
 
 Save looks for one of your torrents in each folder, and keeps the folders where
-it finds one. The other lines say that nothing was found. A folder already in
-your settings comes filled in: empty its line to take it out.
+it finds one. The other lines say that nothing was found, or that the folder did
+not answer. A folder already in your settings comes filled in: empty its line to
+take it out.
 
 On a network share, hardlinks can stay "unknown" once the files are found:
 macOS counts a single link for every file of an SMB share.
