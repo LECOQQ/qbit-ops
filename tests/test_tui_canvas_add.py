@@ -412,9 +412,11 @@ def test_nothing_is_added_to_an_instance_the_page_does_not_show() -> None:
     controller.reset_connection(HOST)
     shell.paste(MAGNET)
     wait(shell, 1)
-    _press(shell, "enter")
     assert len(asked) == 1
-    assert "Reading the library" in screen(shell)
+    assert "The connection changed" in screen(shell)
+    _press(shell, "enter")
+    wait(shell, 1)
+    assert len(asked) == 2
 
     fresh = controller.collect_add_plan(MAGNET, None, None)
     assert (
@@ -426,8 +428,48 @@ def test_nothing_is_added_to_an_instance_the_page_does_not_show() -> None:
     assert _sent(second) == []
 
     controller.refresh()
+    wait(shell, 1)
     _press(shell, "enter")
     assert (len(_sent(first)), len(_sent(second))) == (0, 1)
+
+
+def test_an_add_does_not_wait_for_a_page_which_is_not_read_again() -> None:
+    clients = [library_client(), library_client()]
+    waiting = iter(clients)
+    controller = TuiController(client_factory=lambda: next(waiting), host=HOST)
+    shell = Shell(controller)
+    controller.refresh()
+    controller.reset_connection(HOST)
+    shell.paste(MAGNET)
+    wait(shell, 60)
+
+    assert "The connection changed" in screen(shell)
+    assert "Try Again" in screen(shell)
+
+    controller.refresh()
+    wait(shell, 1)
+    assert "The connection changed" not in screen(shell)
+    _press(shell, "enter")
+    assert [len(_sent(client)) for client in clients] == [0, 1]
+
+
+def test_an_add_under_way_is_not_to_be_tried_again() -> None:
+    clients = iter([library_client(), library_client()])
+    later = Later()
+    controller = TuiController(client_factory=lambda: next(clients), host=HOST)
+    shell = Shell(controller, run=later)
+    controller.refresh()
+    shell.paste(MAGNET)
+    later.end()
+    wait(shell, 1)
+    later.end()
+    _press(shell, "enter")
+
+    controller.reset_connection(HOST)
+    controller.refresh()
+
+    said = screen(shell)
+    assert "Adding…" in said and "Try Again" not in said
 
 
 def test_a_sheet_survives_a_connection_cut_for_a_moment() -> None:
@@ -1135,6 +1177,21 @@ def test_what_is_sent_is_what_was_read(
 
     (sent,) = _sent(client)
     assert sent["torrent_files"] == list(TWO.values())
+
+
+def test_a_read_under_way_is_said_of_one_source_too(
+    client: FakeQbitClient,
+) -> None:
+    later = Later()
+    shell = shell_on(client, run=later)
+    _press(shell, "+")
+    later.end()
+    shell.paste(MAGNET)
+    wait(shell, 60)
+
+    assert "Reading the library…" in _noted(shell)
+    later.end()
+    assert "Reading" not in _noted(shell)
 
 
 @pytest.mark.parametrize("given_up", ["escape", "another source", "leaving"])
