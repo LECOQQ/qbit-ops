@@ -1,5 +1,6 @@
 """The canonical root Typer application: the CLI composition root."""
 
+from copy import copy
 from typing import Annotated
 
 import typer
@@ -113,6 +114,22 @@ def main(
     if ctx.invoked_subcommand is None:
         typer.echo(_project_identity())
         raise typer.Exit(code=ExitCode.SUCCESS)
+
+
+def reduced_to(word: str) -> typer.Typer:
+    """The application with the groups a line that starts with `word` can
+    use: one, none for `--version` or a command of the root, all in doubt.
+    Typer builds every command it is given, whichever is run."""
+    groups = [group for group in app.registered_groups if group.name == word]
+    groupless = {"--version"} | {
+        command.name or getattr(command.callback, "__name__", "")
+        for command in app.registered_commands
+    }
+    if not groups and word not in groupless:
+        return app
+    reduced = copy(app)
+    reduced.registered_groups = groups
+    return reduced
 
 
 if __name__ == "__main__":

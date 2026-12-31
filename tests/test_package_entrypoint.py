@@ -20,6 +20,12 @@ import sys
 from pathlib import Path
 
 import pytest
+import typer
+from typer.testing import CliRunner
+
+from qbit_ops.cli.__main__ import main
+from qbit_ops.cli.app import app, reduced_to
+from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -153,6 +159,7 @@ def test_non_tui_command_invocation_never_imports_textual() -> None:
     assert "ok" in result.stdout
 
 
+_GROUPS = {group.name for group in app.registered_groups}
 _START = """
 import atexit, sys
 
@@ -205,8 +212,60 @@ def test_a_completion_loads_no_http_stack(typed: str, offered: str) -> None:
     assert printed == [offered, "[]"]
 
 
+@pytest.mark.parametrize(
+    ("args", "line", "built"),
+    [
+        (["history", "record"], {}, {"history"}),
+        (["status"], {}, set()),
+        (["--version"], {}, set()),
+        (["--help"], {}, _GROUPS),
+        (["histori"], {}, _GROUPS),
+        ([], {}, _GROUPS),
+        ([], {"_TYPER_COMPLETE_ARGS": "qbit-ops history"}, _GROUPS),
+        ([], {"_TYPER_COMPLETE_ARGS": "qbit-ops history "}, {"history"}),
+        ([], {"_TYPER_COMPLETE_ARGS": "qbit-ops --version "}, _GROUPS),
+        ([], {"COMP_WORDS": "qbit-ops\nhistory\nrec"}, {"history"}),
+    ],
+)
+def test_a_start_builds_the_group_it_needs(
+    args: list[str],
+    line: dict[str, str],
+    built: set[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[typer.Typer] = []
+    monkeypatch.setattr(
+        typer.Typer, "__call__", lambda one: started.append(one)
+    )
+    monkeypatch.setattr(sys, "argv", ["qbit-ops", *args])
+    for name, value in line.items():
+        monkeypatch.setenv(name, value)
+
+    main()
+
+    assert [
+        {group.name for group in each.registered_groups} for each in started
+    ] == [built]
+
+
+@pytest.mark.parametrize("word", sorted(EXIT_CODE_TABLE))
+def test_a_command_answers_as_in_the_whole_application(word: str) -> None:
+    reduced = reduced_to(word.split()[0])
+    assert reduced is not app
+
+    for args in ([*word.split(), "--help"], [*word.split(), "--unknown"]):
+        alone, whole = (
+            CliRunner().invoke(each, args, prog_name="qbit-ops")
+            for each in (reduced, app)
+        )
+        assert (alone.exit_code, alone.output) == (
+            whole.exit_code,
+            whole.output,
+        )
+
+
 def test_a_command_that_connects_loads_the_http_stack() -> None:
-    """The witness of the two tests above."""
+    """The witness of the two tests on what loads none."""
     *_, loaded = _start("connection", "check")
 
     assert loaded == "['qbittorrentapi', 'requests', 'urllib3']"
