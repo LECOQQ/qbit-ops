@@ -44,6 +44,31 @@ def test_only_the_application_dispatches_workers() -> None:
     assert sites == [TUI_PACKAGE_DIR / "canvas" / "app.py"]
 
 
+#: What a page writes by `spelled` alone: an instance, a folder, a source.
+_NOT_TORRENTS = {
+    *("each", "member", "one", "typed", "_owners[key]"),
+    *("folder", "self", "source"),
+}
+
+
+def test_every_page_writes_a_torrent_name_by_torrent_name() -> None:
+    """`torrent_name` hides an announce key, `spelled` does not."""
+    raw = []
+    for path in production_python_files(TUI_PACKAGE_DIR / "canvas"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and ast.unparse(node.func) == "spelled"
+                and isinstance(named := node.args[0], ast.Attribute)
+                and named.attr in ("name", "subject", "identity")
+                and ast.unparse(named.value).rpartition(".")[2]
+                not in _NOT_TORRENTS
+            ):
+                raw.append(f"{path.name}: {ast.unparse(node)}")
+
+    assert raw == []
+
+
 def test_no_application_module_imports_qbit_ops_tui() -> None:
     """Only `qbit_ops.cli.commands.tui` (deferred, inside the command
     body) and `qbit_ops.tui` itself may ever reference `qbit_ops.tui` --

@@ -28,7 +28,13 @@ from qbit_ops.tui.canvas.figures import (
     short_rate,
     time_left,
 )
-from qbit_ops.tui.canvas.frame import clipped, spelled, width_of
+from qbit_ops.tui.canvas.frame import (
+    clipped,
+    spelled,
+    torrent_name,
+    tracker_host,
+    width_of,
+)
 from qbit_ops.tui.canvas.pages.history_data import (
     local_today,
     today_together,
@@ -263,13 +269,13 @@ def read_country(
         instance, torrent_hash = split(one.torrent_hash)
         held.setdefault(instance, set()).add(torrent_hash)
     names = {
-        key(source.instance, torrent.hash): spelled(torrent.name)
+        key(source.instance, torrent.hash): torrent_name(torrent.name)
         for source in sources
         for torrent in source.library
         if torrent.hash in held[source.instance]
     }
     trackers = Counter(
-        spelled(host)
+        tracker_host(host)
         for source in sources
         if (reading := source.state.trackers.current) is not None
         for torrent_hash in held[source.instance]
@@ -396,7 +402,7 @@ def _silent_trackers(
     title = f"{plural(len(silent), 'tracker')} failing"
     detail, brief = "their announces fail", ""
     if len(silent) == 1:
-        title = clipped(spelled(first), _ATTENTION_WIDTH)
+        title = clipped(tracker_host(first), _ATTENTION_WIDTH)
         detail = _how_silent(first, silent[first])
         brief = "no answer" if detail.startswith("no answer") else "failing"
     return [
@@ -484,7 +490,7 @@ def _arriving(
     return tuple(
         Moving(
             name,
-            spelled(torrent.name),
+            torrent_name(torrent.name),
             "limited" if stats.alternative_limits_enabled else time_left(left),
             torrent.progress,
         )
@@ -508,7 +514,7 @@ def _sending(
     return tuple(
         Moving(
             name,
-            spelled(torrent.name),
+            torrent_name(torrent.name),
             rate_words(torrent.upload_rate),
             torrent.upload_rate / every,
         )

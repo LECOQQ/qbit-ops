@@ -2210,6 +2210,37 @@ def test_the_torrents_one_reading_missed_take_one_line() -> None:
     assert "3 torrents removed" in screen(shell)
 
 
+def test_no_row_shows_an_announce_key() -> None:
+    key = "0a1b2c3d" * 4
+    history = _recorded(d0=4, d1=2)
+    history.events = [
+        _silent(2, f"{key}.tracker.example", torrents=2),
+        _arrived(1, f"One apikey={key}"),
+        _seen("removed", 9, f"Two https://tracker.example/{key}/announce"),
+        replace(
+            _refused(3, f"{key}.gone.example", _GIB),
+            subject=f"Three passkey={key}",
+        ),
+    ]
+    moved = _replaced(
+        (
+            f"https://{key}.old.example/announce",
+            f"https://{key}.new.example/announce",
+        )
+    )
+    shell = _shell(history, moved)
+
+    drawn = [screen(shell, 160, 45)]
+    for _ in range(6):
+        shell.press_key("down")
+        drawn.append(screen(shell, 160, 45))
+
+    assert key[:8] not in "".join(drawn)
+    for host in ("tracker", "gone", "old", "new"):
+        assert f"<key>.{host}.example" in "".join(drawn)
+    assert "<redacted>" in "".join(drawn)
+
+
 # Written by the release before the journal and the history said more: a
 # change of category, a removal with its files, then two readings.
 _OLD_ENTRY = {

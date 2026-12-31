@@ -1862,6 +1862,15 @@ def test_a_delete_names_what_it_breaks_over_the_whole_line() -> None:
     assert note in screen(shell)
 
 
+def test_a_torrent_that_shares_its_files_shows_no_announce_key() -> None:
+    client = _files_client()
+    _carried_out(client, 3, name=f"Pack passkey={'0a1b2c3d' * 4}")
+
+    shell, window = _asked_to_delete(client, 2)
+
+    assert _notes(window)["shared"].endswith(", breaks <redacted>")
+
+
 def test_a_long_name_is_cut_before_the_count_of_the_others() -> None:
     client = library_client(
         torrents=[_on_disk(number, "shared.iso") for number in (1, 2, 3)]

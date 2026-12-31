@@ -9,7 +9,7 @@ from qbit_core.features.peers import ConnectedPeer, PeerTraffic
 from qbit_ops.tui.canvas import narrow, together
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.figures import counted
-from qbit_ops.tui.canvas.frame import Frame, clipped, spelled
+from qbit_ops.tui.canvas.frame import Frame, clipped, spelled, torrent_name
 from qbit_ops.tui.canvas.pages.overview_data import FOUND_BY, rate_words
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.strokes import figure
@@ -119,7 +119,7 @@ class PeersWindow(Window):
             faded = palette.soft if rate else palette.faint
             client = spelled(peer.client) or "Unknown"
             frame.write(left, line, clipped(client, 14), ink)
-            name = spelled(names.get(peer.torrent_hash, "unknown"))
+            name = torrent_name(names.get(peer.torrent_hash, "unknown"))
             frame.write(left + 15, line, clipped(name, columns.name), faded)
             has = "?"
             if peer.progress is not None:

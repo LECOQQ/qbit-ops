@@ -23,6 +23,7 @@ from qbit_ops.tui.canvas.frame import (
     clipped,
     spelled,
     tail_of,
+    torrent_name,
     width_of,
 )
 from qbit_ops.tui.canvas.mosaic import Tile
@@ -839,7 +840,7 @@ class SpacePage(Page):
             block = self._plan.blocks[number]
             if counts.get(block.zone, 0) < most:
                 counts[block.zone] = counts.get(block.zone, 0) + 1
-                found[number] = spelled(block.torrents[0].name)
+                found[number] = torrent_name(block.torrents[0].name)
         return found
 
     def _draw_block(
@@ -925,7 +926,7 @@ class SpacePage(Page):
             elif block.size is None:
                 name = f"{count} of unknown size"
         else:
-            name = spelled(block.torrents[0].name)
+            name = torrent_name(block.torrents[0].name)
         place = min(4, height - 2)
         short = telling_part(name, shared)
         lines, margin = ["…"], 0
@@ -960,7 +961,7 @@ class SpacePage(Page):
         if block.rest:
             name = plural(len(block.torrents), "smaller torrent")
         else:
-            name = clipped(spelled(block.torrents[0].name), 40)
+            name = clipped(torrent_name(block.torrents[0].name), 40)
         size = measured(block.size, block.unknown)
         length = width_of(name) + width_of(size) + 4
         x = max(2, min(x - 1, frame.width - 2 - length))

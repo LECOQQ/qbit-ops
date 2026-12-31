@@ -333,3 +333,78 @@ def test_no_figure_of_the_server_closes_a_screen(
     read_trackers(shell)
 
     assert screen(shell, *size).strip()
+
+
+_KEY = "0a1b2c3d" * 4
+
+
+@pytest.mark.parametrize("size", [(160, 45), (80, 24)], ids=["wide", "small"])
+@pytest.mark.parametrize(
+    ("name", "host"),
+    [
+        (f"https://tracker.example/{_KEY}/announce", "alpha.example"),
+        (f"One apikey={_KEY}", "alpha.example"),
+        ("One", f"{_KEY}.alpha.example"),
+    ],
+    ids=["address", "named key", "host"],
+)
+def test_no_page_shows_an_announce_key(
+    name: str, host: str, size: tuple[int, int]
+) -> None:
+    url = f"https://{host}/announce"
+    library = [
+        torrent(1, state="uploading", upspeed=900_000, tracker=url),
+        torrent(2, state="downloading", progress=0.5, dlspeed=900_000),
+        torrent(3, state="stalledDL", progress=0.2, tracker=url),
+    ]
+    client = library_client(
+        torrents=[
+            one | {"name": name, "save_path": "/data"} for one in library
+        ],
+        trackers_by_hash={
+            one["hash"]: [{"url": url, "status": 4, "msg": "down"}]
+            for one in library
+        },
+    )
+    client.peers_by_hash[f"{1:040x}"] = [
+        {"country_code": "us", "up_speed": 900_000, "dl_speed": 0}
+    ]
+    shell = shell_on(client)
+    read_trackers(shell)
+
+    drawn = []
+    for keys in (
+        ("1",),
+        ("down",),
+        ("enter",),
+        ("escape", "2"),
+        ("enter",),
+        ("escape", "a"),
+        ("c",),
+        ("escape", "escape", "a", "d"),
+        ("escape", "escape", "a", "p", "enter"),
+        ("escape", "p"),
+        ("escape", "f"),
+        ("escape", "/", *"tracker:"),
+        ("tab",),
+        ("escape", "escape", "3"),
+        ("enter",),
+        ("escape", "a"),
+        ("r",),
+    ):
+        _keys(shell, *keys)
+        wait(shell, 1.2)
+        drawn.append((keys, screen(shell, *size)))
+
+    assert [keys for keys, text in drawn if _KEY[:8] in text] == []
+    hidden = "<key>.alpha" if host != "alpha.example" else "<redacted>"
+    assert hidden in "".join(text for _, text in drawn[:5])
+
+
+def test_a_pasted_host_that_holds_a_key_is_left_out_of_the_search() -> None:
+    shell = shell_on(library_client())
+    _keys(shell, "2", "/")
+    shell.paste(f"tracker:https://{_KEY}.alpha.example/announce")
+    wait(shell, 1)
+
+    assert _KEY[:8] not in screen(shell, 160, 45)
