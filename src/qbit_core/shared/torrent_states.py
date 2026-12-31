@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any, Literal
 
 from qbit_core.qbit.fields import (
@@ -25,10 +26,13 @@ from qbit_core.qbit.fields import (
 
 __all__ = [
     "TorrentSnapshot",
+    "TorrentVerdict",
     "build_torrent_snapshot",
     "classify_torrent_state",
     "describe_torrent_state_label",
     "is_stopped_state",
+    "judge_torrent",
+    "lacks_a_seed",
 ]
 
 TorrentStateGroup = Literal[
@@ -77,32 +81,6 @@ def is_stopped_state(state: str) -> bool:
 def is_completed_torrent(torrent: Any) -> bool:
     """Return whether qBittorrent reports a torrent as completed."""
     return get_field_as_float(torrent, "progress") >= 1.0
-
-
-def is_stalled_up_without_network_load(
-    state: str, downloaded: int | None, progress: float
-) -> bool:
-    """Whether a `stalledUP` torrent was completed from local data alone.
-
-    `downloaded == 0` and `progress == 1` is an arithmetic contradiction,
-    not an inference: the torrent is complete but the network delivered
-    nothing, so every byte was already on disk before the transfer
-    started. Scoped to `stalledUP` only -- a `stoppedUP` torrent
-    satisfying the same arithmetic reflects an operator decision, not a
-    diagnostic, and keeps its own finding.
-
-    Shared by `qbit_core.features.status`'s health computation and
-    `qbit_core.features.explain`'s per-torrent findings so the two
-    surfaces read the same arithmetic (mirrors
-    `qbit_core.features.torrents.compute_torrent_tracker_health`'s role
-    for tracker health). `explain` reads trackers, which `status` does
-    not: it reports a torrent whose every tracker fails as stalled.
-
-    Known false positive: a torrent whose transfer counters were reset
-    presents the same arithmetic. Callers must surface this as a
-    limitation, not silently trust the verdict.
-    """
-    return state == "stalledUP" and downloaded == 0 and progress >= 1.0
 
 
 def classify_torrent_state(state: str) -> TorrentStateGroup:
@@ -396,6 +374,96 @@ def build_torrent_snapshot(torrent: Any) -> TorrentSnapshot:
         ),
         availability=_availability(torrent),
         wasted=wasted_byte_count(torrent),
+    )
+
+
+class TorrentVerdict(Enum):
+    """How a torrent is doing: the code `explain` gives it, and how much it
+    matters."""
+
+    ERROR = ("TORRENT_ERROR_STATE", "critical")
+    CHECKING = ("TORRENT_CHECKING", "info")
+    STOPPED = ("TORRENT_STOPPED", "info")
+    UNKNOWN = ("TORRENT_UNKNOWN_STATE", "unknown")
+    QUEUED = ("TORRENT_QUEUED", "info")
+    UNREGISTERED = ("TORRENT_UNREGISTERED", "warning")
+    FETCHING_METADATA = ("TORRENT_FETCHING_METADATA", "info")
+    STALLED = ("TORRENT_STALLED_DL", "warning")
+    DOWNLOADING = ("TORRENT_HEALTHY_DOWNLOADING", "info")
+    #: Of a seed only: a download shows by itself whether it moves.
+    TRACKERS_FAILING = ("TORRENT_TRACKERS_FAILING", "warning")
+    #: Whole, and nobody asks for it: not a problem.
+    IDLE = ("TORRENT_STALLED_UP", "info")
+    SEEDING = ("TORRENT_HEALTHY_SEEDING", "info")
+
+    def __init__(
+        self,
+        code: str,
+        severity: Literal["info", "warning", "critical", "unknown"],
+    ) -> None:
+        self.code = code
+        self.severity = severity
+
+    @property
+    def needs_a_look(self) -> bool:
+        return self.severity != "info"
+
+
+def judge_torrent(
+    torrent: TorrentSnapshot,
+    *,
+    failing: bool = False,
+    unregistered: bool = False,
+) -> TorrentVerdict:
+    """The one answer to how `torrent` is doing: the first rule that holds.
+
+    `failing` says that every tracker it uses fails, `unregistered` that they
+    all answer that it is not registered. Neither hides an error of the
+    torrent itself, nor says anything of one that does not announce.
+    """
+    state, group = torrent.state, torrent.state_group
+    if group == "errored":
+        return TorrentVerdict.ERROR
+    if group == "checking":
+        return TorrentVerdict.CHECKING
+    if group == "stopped":
+        return TorrentVerdict.STOPPED
+    if group == "unknown":
+        return TorrentVerdict.UNKNOWN
+    if state in ("queuedDL", "queuedUP"):
+        return TorrentVerdict.QUEUED
+    if unregistered:
+        return TorrentVerdict.UNREGISTERED
+    if state in ("metaDL", "forcedMetaDL"):
+        return TorrentVerdict.FETCHING_METADATA
+    if state == "stalledDL":
+        return TorrentVerdict.STALLED
+    if group == "downloading":
+        return TorrentVerdict.DOWNLOADING
+    if failing:
+        return TorrentVerdict.TRACKERS_FAILING
+    # By its rate: a forced seed never reads as stalled.
+    return (
+        TorrentVerdict.SEEDING if torrent.upload_rate else TorrentVerdict.IDLE
+    )
+
+
+def lacks_a_seed(
+    torrent: TorrentSnapshot, *, heard: bool, connection_status: str | None
+) -> bool:
+    """Whether the peers it reaches lack a part of it, and none is a seed.
+
+    An absent figure proves nothing: both seed counts must be reported as
+    zero, by a client that is not cut off and that has heard a peer or a
+    tracker. `heard` says that one of its trackers works.
+    """
+    return (
+        torrent.availability is not None
+        and torrent.availability < 1
+        and torrent.connected_seeds == 0
+        and torrent.swarm_seeds == 0
+        and (heard or bool(torrent.connected_leechers))
+        and (connection_status or "").lower() != "disconnected"
     )
 
 

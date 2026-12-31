@@ -36,9 +36,18 @@ echo $?    # 0 healthy, 1 warning, 2 critical, 3 unreachable, 4 bad setup
 connection, login or configuration: they print `offline` on stdout and nothing
 on stderr.
 
-`explain torrent` exits `1` when every enabled tracker says the torrent is not
-registered while it is seeding, downloading, stalled or fetching metadata. A
-stopped, queued, checking, moving or errored torrent keeps the code of its
+A finished torrent nobody asks for is no problem: `status` counts it among
+the stalled ones and exits `0`, and so does `explain torrent`. A stalled
+download is a warning for both.
+
+`explain torrent` also reads the trackers, which `status` does not. It exits
+`1` when every enabled one:
+
+- says the torrent is not registered, while it is seeding, downloading, stalled
+  or fetching metadata;
+- fails while the torrent is seeding: no tracker sends it peers any more.
+
+A stopped, queued, checking, moving or errored torrent keeps the code of its
 state.
 
 ## 🚫 Refused before any change
