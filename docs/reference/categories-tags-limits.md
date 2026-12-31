@@ -28,6 +28,9 @@ already has the value.
 
 A comma separates tags, as in qBittorrent: `keep,linux` is two of them.
 
+A link is refused as a new category or tag, and in the filters that name one.
+`torrents tag remove` takes any tag, a link too, to clean up after a mistake.
+
 ## 📁 A category change can move files
 
 With Automatic Torrent Management, a torrent follows its category's folder.

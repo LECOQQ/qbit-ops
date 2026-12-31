@@ -633,6 +633,7 @@ _UNBOUNDED_OR_FOREIGN: dict[str, dict[str, Any]] = {
         }
         for what, tag in {
             "an address": "https://tracker.example/x",
+            "a magnet link": f"magnet:?xt=urn:btih:{_FIRST}",
             "a key": f"passkey={_SECRET}-0001",
             "a login": "user:pw@host",
             "a filler": "old\u3164",
@@ -948,6 +949,30 @@ def test_a_tag_is_shown_in_full(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert _run(use, user=user) == [tag]
     assert f'Tags: "{tag}"' in user.asked[0].split("\n")
+
+
+def test_a_tag_to_remove_may_be_a_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    link = f"https://tracker.example/{_SECRET}/announce?{'x' * 64}"
+    fake = _serve(
+        monkeypatch,
+        FakeQbitClient(
+            torrents=[make_torrent(hash=_FIRST, name="First", tags=link)]
+        ),
+    )
+    user = _User()
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(
+            client, action="tag_remove", name_contains="first", tags=[link]
+        )
+        applied = await _apply(client, previewed["plan_id"])
+        return previewed, applied.structured_content["status"]
+
+    previewed, status = _run(use, user=user)
+
+    assert status == "sent"
+    assert [tags for _, tags in fake.removed_tags] == [[link]]
+    assert _SECRET not in str(previewed) + user.asked[0]
 
 
 def test_a_comma_separates_the_tags_of_a_change(
