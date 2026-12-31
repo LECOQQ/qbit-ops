@@ -246,10 +246,13 @@ class HardlinkScan:
 
     def missed(self, instance: str, torrents: Iterable[Any]) -> bool:
         """Whether no file of `torrents`, of `instance`, was read, those of
-        one at least not being where its path says."""
+        one at least not being where its path says. A scan cut short does not
+        tell."""
         reads = self._reads_of(instance, torrents)
-        return not any(read.files for read in reads) and any(
-            read.because is UnknownLinks.NOT_FOUND for read in reads
+        return (
+            self.complete
+            and not any(read.files for read in reads)
+            and any(read.because is UnknownLinks.NOT_FOUND for read in reads)
         )
 
     def _reads_of(self, instance: str, torrents: Iterable[Any]) -> list[_Read]:
@@ -1049,14 +1052,14 @@ def _as_reported(folder: _Segments) -> str:
     return f"{'' if head == '/' else head}/{'/'.join(rest)}"
 
 
-def _holder[Top](
-    folder: _Segments, tops: Mapping[_Segments, Top], deepest: int
-) -> Top | None:
+def _holder(
+    folder: _Segments, tops: Collection[_Segments], deepest: int
+) -> _Segments | None:
     """The deepest of `tops`, by their folded parts, `deepest` at most, which
     holds `folder`."""
     folded = _folded(folder)
     for parts in range(min(len(folded), deepest), 0, -1):
-        if (top := tops.get(folded[:parts])) is not None:
+        if (top := folded[:parts]) in tops:
             return top
     return None
 
@@ -1074,7 +1077,7 @@ def _told_disks(free_space: Iterable[DiskFreeSpace]) -> dict[_Segments, str]:
             continue
         top = _holder(folder, tops, len(folder))
         # The name of a disk does not always hold every path of it.
-        if top is None or len(free_space_by_disk((top, one))) > 1:
+        if top is None or len(free_space_by_disk((tops[top], one))) > 1:
             tops[_folded(folder)] = one
     return {parts: one.path for parts, one in tops.items()}
 
@@ -1110,14 +1113,16 @@ def qbittorrent_folders(
     *,
     free_space: Sequence[DiskFreeSpace] = (),
     placed: Iterable[str] = (),
+    missed: Callable[[list[Any]], bool] = lambda torrents: False,
 ) -> dict[str, list[Any]]:
     """The folders of qBittorrent to find here, one per disk, each with the
     torrents saved under it, those with the most torrents first.
 
     `free_space` is what `read_free_space` read: `free_space_by_disk` says
     which paths are on one disk. For the others, their paths alone do.
-    `placed` are the folders a path map names: each is taken as it is, and
-    what it holds is in no other.
+    `placed` are the folders a path map names: each is taken as it is, with
+    all it holds. A disk told inside one is given too when `missed` says that
+    none of its torrents is found here: the map does not say where it is.
     """
     saved: dict[_Segments, list[Any]] = {}
     for item in torrents:
@@ -1130,18 +1135,21 @@ def qbittorrent_folders(
     }
     used = filter(None, (_server_segments(one.path) for one in free_space))
     # Of every folder: a disk keeps its name once those beside it are placed.
-    tops = [
+    told = _told_disks(free_space)
+    ranked = [
         (each, max(map(len, each), default=0))
-        for each in (
-            named,
-            _told_disks(free_space),
-            _guessed_disks(saved, used),
-        )
+        for each in (named, told, _guessed_disks(saved, used))
     ]
     found: dict[str, list[Any]] = {}
+    inside: dict[str, list[Any]] = {}
     for folder, held in saved.items():
-        top = next(filter(None, (_holder(folder, *each) for each in tops)))
-        found.setdefault(top, []).extend(held)
+        holders = [(each[0], _holder(folder, *each)) for each in ranked]
+        name = next(tops[top] for tops, top in holders if top)
+        found.setdefault(name, []).extend(held)
+        (_, place), (_, disk), _ = holders
+        if place and disk and len(disk) > len(place):
+            inside.setdefault(told[disk], []).extend(held)
+    found |= {disk: held for disk, held in inside.items() if missed(held)}
     return dict(
         sorted(found.items(), key=lambda each: (-len(each[1]), each[0]))
     )

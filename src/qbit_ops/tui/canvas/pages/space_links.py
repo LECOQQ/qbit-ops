@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any, NamedTuple
 
 from qbit_core.features.hardlinks import (
@@ -63,15 +64,16 @@ def _misses_a_folder(
     library: LinkLibrary,
     free_space: tuple[DiskFreeSpace, ...],
 ) -> bool:
-    if not scan.complete or not scan.found(library.instance):
+    missed = partial(scan.missed, library.instance)
+    if not scan.found(library.instance):
         return False
     folders = qbittorrent_folders(
         library.torrents,
         free_space=free_space,
         placed=[there for there, _ in library.path_map.pairs],
+        missed=missed,
     )
-    asked = list(folders.values())[:MOST_FOLDERS]
-    return any(scan.missed(library.instance, torrents) for torrents in asked)
+    return any(map(missed, list(folders.values())[:MOST_FOLDERS]))
 
 
 def read(sources: Sequence[Source]) -> Found:

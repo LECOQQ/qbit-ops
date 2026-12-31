@@ -20,6 +20,8 @@ from qbit_ops.tui.state import TuiController
 from tests.canvas_library import library_client, screen, shell_on, torrent
 from tests.support import FakeQbitClient
 from tests.test_tui_canvas_add import Later
+from tests.test_tui_canvas_links import _held as _held_at
+from tests.test_tui_canvas_links import _of, _space
 
 pytestmark = pytest.mark.tui
 
@@ -623,6 +625,82 @@ def test_a_folder_found_where_qbittorrent_says_needs_no_setting(
     _enter(shell, two)
 
     assert done == [(None, "/data/b", str(two)), "read"]
+
+
+_SOME = "some not found here"
+
+
+def _disk_inside(tmp_path: Path) -> FakeQbitClient:
+    """A disk qBittorrent names `/there`, held at `one`, and another it names
+    `/there/shows`, held at `two`."""
+    places = {"films": "one/films", "series": "one/series", "shows": "two"}
+    torrents = []
+    for number, (name, folder) in enumerate(places.items()):
+        # Linked, as a library is.
+        held = _held_at(tmp_path, number, 0.001, linked=True, folder=folder)
+        file = Path(held["content_path"]).name
+        held["save_path"] = f"/there/{name}"
+        held["content_path"] = f"/there/{name}/{file}"
+        torrents.append(held)
+    client = _of(*torrents)
+    client.api_version = "2.15.2"
+    client.free_space_at = {
+        "/there/films": 9 * 2**30,
+        "/there/series": 9 * 2**30,
+        "/there/shows": 7 * 2**30,
+    }
+    return client
+
+
+@pytest.mark.parametrize("already", (False, True))
+def test_a_disk_inside_a_folder_filled_in_is_still_asked_for(
+    already: bool, tmp_path: Path, settings: Path
+) -> None:
+    one, two = tmp_path / "one", tmp_path / "two"
+    client = _disk_inside(tmp_path)
+    if already:
+        settings.write_text(f"{_ONE}QBIT_PATH_MAP=/there={one}\n")
+    shell = _space(client)
+    if not already:
+        _press(shell, "f")
+        assert "files not found here" in screen(shell)
+        _press(shell, "enter")
+        asked = [each.there for each in _folder_fields(shell)]
+        assert asked == ["/there", "/there/shows"]
+        _enter(shell, one)
+        assert shell.stage.window is None
+
+    _press(shell, "f")
+    assert _SOME in screen(shell)
+    _press(shell, "down", "enter")
+    assert [(each.there, each.here) for each in _folder_fields(shell)] == [
+        ("/there", str(one)),
+        ("/there/shows", ""),
+    ]
+    _enter(shell, two)
+
+    assert dict(load_path_map().pairs) == {
+        "/there": str(one),
+        "/there/shows": str(two),
+    }
+    _press(shell, "f")
+    assert "not found here" not in screen(shell)
+
+
+def test_a_folder_filled_in_which_finds_every_disk_is_alone(
+    tmp_path: Path, settings: Path
+) -> None:
+    client = _disk_inside(tmp_path)
+    # Mounted here as it is there.
+    (tmp_path / "two").rename(tmp_path / "one/shows")
+    settings.write_text(f"{_ONE}QBIT_PATH_MAP=/there={tmp_path / 'one'}\n")
+
+    shell = _space(client)
+    _press(shell, "f")
+    assert "not found here" not in screen(shell)
+
+    shell.stage.show(FindFilesWindow(shell.stage, ""))
+    assert [each.there for each in _folder_fields(shell)] == ["/there"]
 
 
 def _folder_fields(shell: Shell) -> list[find_files.FolderField]:
