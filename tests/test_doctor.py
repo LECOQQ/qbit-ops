@@ -672,6 +672,21 @@ def test_an_unread_engine_load_fails_the_check(answer: Any) -> None:
     assert check.status == CheckStatus.FAIL
     assert "secret-password" not in (check.detail or "")
     assert doctor_exit_code(report.overall_status) == 2
+    # The library it would have given is read from the listing.
+    assert client.torrents_info_calls == 1
+
+
+def test_the_torrents_of_the_engine_load_answer_are_checked() -> None:
+    client = FakeQbitClient(
+        api_version="2.16.0",
+        torrents=[make_torrent(state="unheard-of")],
+    )
+
+    checks = _checks_by_code(_engine_load_report(client))
+
+    assert client.torrents_info_calls == 0
+    assert checks["RUNTIME001"].status == CheckStatus.PASS
+    assert "unheard-of" in checks["RUNTIME003"].message
 
 
 def test_connection_error_detail_redacts_embedded_password() -> None:

@@ -1238,12 +1238,13 @@ def test_status_reads_free_space_once_per_path_and_bounded(
 
 @pytest.mark.parametrize("torrents", [3, 60])
 @pytest.mark.parametrize(
-    ("api_version", "load_reads"), [("2.15.2", 0), ("2.16.0", 1)]
+    ("api_version", "library_read"),
+    [("2.15.2", "torrents_info"), ("2.16.0", "sync_maindata")],
 )
-def test_doctor_reads_the_engine_load_once_from_web_api_2_16(
+def test_doctor_reads_the_library_once(
     configure_qbit_backend,
     api_version: str,
-    load_reads: int,
+    library_read: str,
     torrents: int,
 ) -> None:
     client = _library(torrents=torrents, embeds_trackers=True)
@@ -1256,10 +1257,9 @@ def test_doctor_reads_the_engine_load_once_from_web_api_2_16(
         [
             "app_version",
             "app_web_api_version",
-            "torrents_info",
             "transfer_info",
+            library_read,
         ]
-        + ["sync_maindata"] * load_reads
     )
 
 
