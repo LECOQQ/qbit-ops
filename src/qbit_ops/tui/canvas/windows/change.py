@@ -68,6 +68,7 @@ _UNDOES = {
 UNCONFIRMED = (
     "Not confirmed: qBittorrent did not answer. It was not sent again."
 )
+_DIFFERS = "The library changed: nothing was sent. Check again."
 #: Why a torrent is left out of a plan, after its number.
 _LEFT_OUT = {
     "already_stopped": "already stopped",
@@ -691,7 +692,7 @@ class Sending[Asked, Shown: Preview, Sent: Outcome]:
             self._fail(f"Nothing was sent{why}.")
         elif outcome.differs:
             self._shown = outcome.fresh
-            self._fail("The library changed: nothing was sent. Check again.")
+            self._fail(_DIFFERS)
         else:
             self._sent(outcome, instance)
 
@@ -848,6 +849,20 @@ class Replies[Asked, Fresh: Preview, Sent: Outcome]:
                 for reply in self.replies
             )
         )
+
+
+def unsent[Asked, Fresh: Preview, Sent: Outcome](
+    reply: Reply[Asked, Fresh, Sent],
+) -> str:
+    """Why nothing was sent to an instance which was read and was to get
+    something. Empty for any other."""
+    if reply.error:
+        return f"Nothing sent: {reply.error}"
+    if not reply.due:
+        return ""
+    if reply.outcome is None:
+        return "Nothing was sent: the connection changed."
+    return _DIFFERS if reply.outcome.differs else ""
 
 
 class Grouped[Asked, Fresh: Preview, Sent: Outcome](
@@ -1039,16 +1054,12 @@ def _replied(
     if reply.part.unread:
         # Its line is said apart, as the preview says it.
         return [], False, ()
-    if reply.error:
-        return [f"Nothing sent: {reply.error}"], False, ()
-    if not reply.due:
-        return [], True, ()
+    why = unsent(reply)
+    if why:
+        return [why], False, ()
     outcome = reply.outcome
     if outcome is None:
-        return ["Nothing was sent: the connection changed."], False, ()
-    if outcome.differs:
-        said = "The library changed: nothing was sent. Check again."
-        return [said], False, ()
+        return [], True, ()
     if outcome.left:
         return [_part_sent(outcome)], False, outcome.sent
     return [f"{done(plan)}." for plan in outcome.sent], True, outcome.sent
