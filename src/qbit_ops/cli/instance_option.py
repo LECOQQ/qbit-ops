@@ -36,15 +36,17 @@ def new_instance_name(ctx: typer.Context, value: str | None) -> str | None:
         ) from None
 
 
-def _select(ctx: typer.Context, value: str | None) -> str | None:
-    """Have the command read the instance `value`, `None` for the default
-    one. A name that cannot be is refused here, before anything is sent."""
+def _select(ctx: typer.Context, given: list[str] | None) -> list[str] | None:
+    """Have the command read the instance `given`, the default one without
+    any. The option given twice names two, as a comma does. A name that
+    cannot be is refused here, before anything is sent."""
     # Shell completion parses the line too: it follows the default instance.
     if ctx.resilient_parsing:
-        return value
+        return given
+    value = ",".join(given) if given else None
     if value is not None and (value == RESERVED_INSTANCE_NAME or "," in value):
         _select_several(ctx, value)
-        return value
+        return given
     select_instance(value)
     try:
         check_selected_instance()
@@ -54,7 +56,7 @@ def _select(ctx: typer.Context, value: str | None) -> str | None:
         ) from None
     except ConfigError:
         pass  # the command reports it, as it does without the option
-    return value
+    return given
 
 
 def reads_several(command: Any) -> bool:
@@ -87,7 +89,7 @@ def instance_option(several: bool = False) -> Any:
         wording += ", 'all', or names separated by commas"
 
     def declare(
-        instance: str = typer.Option(
+        instance: list[str] = typer.Option(
             None,
             "--instance",
             metavar="NAME",
