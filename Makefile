@@ -95,7 +95,11 @@ lock: ## dev: Create or refresh poetry.lock when missing or out of step with pyp
 
 # Copier exits 0 on a merge conflict, so the recipe looks for the conflict
 # itself. The marker is assembled so that this file never matches it.
-template-update: ## dev: Apply a newer version of the project template (VCS_REF=<tag> to choose it; clean tree required)
+template-update: ## dev: Apply a newer version of the project template (VCS_REF=<tag> to choose it; clean tree and .copier-answers.yml required)
+	@if [ ! -f .copier-answers.yml ]; then \
+		printf 'ERROR: no .copier-answers.yml here: this checkout does not know which template it came from.\n' >&2; \
+		exit 1; \
+	fi
 	@if [ -n "$$(git status --porcelain)" ]; then \
 		printf 'ERROR: the working tree is not clean; commit or stash first.\n' >&2; \
 		exit 1; \
