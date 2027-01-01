@@ -73,10 +73,6 @@ from qbit_core.features.trackers import (
     has_tracker_host,
     sanitize_tracker_text,
 )
-from qbit_core.features.transfer import (
-    read_transfer_settings,
-    set_alternative_mode,
-)
 from qbit_core.qbit.client import is_refused_login
 from qbit_core.qbit.protocols import QbitClient
 from qbit_core.shared.query import Query
@@ -757,29 +753,6 @@ class TuiController:
             self._client is not None
             and self._client_generation == self._connection_generation
         )
-
-    def switch_alternative_limits(
-        self, enabled: bool, still_wanted: Callable[[], bool] | None = None
-    ) -> bool | None:
-        """Ask for the alternative limits on or off, and return the mode
-        read back afterwards. Worker threads only. `None`: nothing was
-        sent."""
-        self.refuse_halted()
-
-        def wanted() -> bool:
-            if still_wanted is not None and not still_wanted():
-                raise AbandonedReadError
-            self.refuse_halted()
-            return True
-
-        try:
-            with self.remote_operation(still_wanted) as client:
-                # A limit change reaches no delta at once.
-                self.library_owed = True
-                set_alternative_mode(client, enabled, still_wanted=wanted)
-                return read_transfer_settings(client).alternative_mode
-        except AbandonedReadError:
-            return None
 
     def collect_queue(
         self, still_wanted: Callable[[], bool] | None = None

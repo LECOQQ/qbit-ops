@@ -63,5 +63,8 @@ def switch_limits(
         stage.refresh()
 
     stage.run(
-        partial(controller.switch_alternative_limits, enabled, wanted), done
+        partial(
+            controller.mutations.switch_alternative_limits, enabled, wanted
+        ),
+        done,
     )

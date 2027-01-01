@@ -61,6 +61,10 @@ from qbit_core.features.trackers import (
     plan_tracker_removal,
     plan_tracker_replacement,
 )
+from qbit_core.features.transfer import (
+    read_transfer_settings,
+    set_alternative_mode,
+)
 from qbit_core.features.undo import UndoPlan, apply_undo, plan_undo
 from qbit_core.qbit.client import went_unanswered
 from qbit_core.qbit.fields import get_field_as_string
@@ -1058,6 +1062,31 @@ class Mutations:
                         time.time(), read_changes(instance_keys(client))
                     ),
                 )
+        except AbandonedReadError:
+            return None
+
+    # -- the alternative limits ------------------------------------------------
+
+    def switch_alternative_limits(
+        self, enabled: bool, still_wanted: Callable[[], bool] | None = None
+    ) -> bool | None:
+        """Ask for the alternative limits on or off, and return the mode
+        read back afterwards. Worker threads only. `None`: nothing was
+        sent."""
+        self._controller.refuse_halted()
+
+        def wanted() -> bool:
+            if still_wanted is not None and not still_wanted():
+                raise AbandonedReadError
+            self._controller.refuse_halted()
+            return True
+
+        try:
+            with self._controller.remote_operation(still_wanted) as client:
+                # A limit change reaches no delta at once.
+                self._controller.library_owed = True
+                set_alternative_mode(client, enabled, still_wanted=wanted)
+                return read_transfer_settings(client).alternative_mode
         except AbandonedReadError:
             return None
 
