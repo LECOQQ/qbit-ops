@@ -4,7 +4,7 @@ description: "Midnight, Dusk, Aurora, Catppuccin, Ember, Graphite et Paper : ch
 lang: fr
 translation: THEMES/
 ---
-<!-- translates: docs/THEMES.md e8190b51eb95 -->
+<!-- translates: docs/THEMES.md 867557979427 -->
 
 # Les thèmes
 
@@ -87,4 +87,5 @@ COLORTERM=truecolor qbit-ops tui
 ```
 
 Pour le garder, ajoutez `export COLORTERM=truecolor` au `~/.bashrc` ou au
-`~/.zshrc` du serveur.
+`~/.zshrc` du serveur. Ne le faites pas dans `screen` 4, qui n'affiche pas ces
+couleurs.
