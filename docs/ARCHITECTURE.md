@@ -264,6 +264,13 @@ again, another application version or 60 seconds, whichever comes first. The
 TUI asks both versions again every 60 seconds too: a server updated between
 two refreshes breaks no request.
 
+That library also builds an object of its own from each answer, which takes
+longer than reading it. The commands, the TUI and the MCP server do without:
+`app_services.create_qbit_client` has its client hand over the dictionaries
+and lists qBittorrent sent. A client taken from `qbit_core` gives the objects,
+which a program may read by attribute. The core works with both, since it
+reads a field by its key.
+
 ### 🧪 Compatibility evidence
 
 Exact qBittorrent test evidence is packaged in:
