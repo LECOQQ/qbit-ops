@@ -40,6 +40,8 @@ from qbit_core.features.undo import apply_undo, describe_change, plan_undo
 from qbit_core.qbit.client import (
     create_qbit_client,
     is_error_answer,
+    is_qbit_error,
+    is_refused_login,
     send_once,
     went_unanswered,
 )
@@ -607,6 +609,23 @@ def test_a_program_sends_a_change_once_without_asking_for_it(
 
     assert went_unanswered(raised.value)
     assert _sent(web) == [path]
+    cause = raised.value.__cause__
+    if write == "passkey":  # Its text could hold a key.
+        assert cause is None
+    else:
+        assert isinstance(cause, Exception) and is_qbit_error(cause)
+
+
+def test_a_program_reads_a_refused_login_in_the_cause(web: FakeWebApi) -> None:
+    client = _client(web)
+    plan = _bulk("tag_add", tags=["iso"])(client)
+    web.failing = {"torrents/addTags": [403], "auth/login": [401]}
+
+    with pytest.raises(RuntimeError) as raised:
+        apply_bulk_torrent_action(client, plan)
+
+    cause = raised.value.__cause__
+    assert isinstance(cause, Exception) and is_refused_login(cause)
 
 
 def test_a_program_sends_an_undo_once_without_asking_for_it(

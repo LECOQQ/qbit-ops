@@ -25,25 +25,37 @@ listed here.
 | `qbit_core.errors` | what a refusal is about (`RefusalCode`) |
 | `qbit_core.instances` | read the instances from the environment (`instances_from_environment`, `QbitInstance`, `declared_instances`, `default_instance`, `validate_instance_name`) and tell their variables (`instance_variables`, `InstanceVariables`, `is_instance_variable`) |
 | `qbit_core.features.transfer` | read the speeds and the limits (`read_transfer_info`, `TransferInfo`, `read_transfer_settings`, `TransferSettings`), change them (`set_global_limits`, `set_alternative_limits`, `SpeedLimits`, `set_alternative_mode`), give back what was changed (`restore_transfer_settings`, `TransferChanges`, `TransferRestoreResult`, `RestoreOutcome`) |
-| `qbit_core.features.torrents` | list (`list_torrent_snapshots`), select (`build_torrent_filter`, `select_torrents`), search (`search_torrents`), inspect (`inspect_torrent`, `inspect_filtered_torrents`), read the declared categories and tags (`known_categories`, `known_tags`), plan and apply a bulk action (`plan_bulk_torrent_action`, `TorrentBulkAction`, `BulkTorrentActionPlan`, `apply_bulk_torrent_action`, `PartialDeleteError`), pause and resume by hash (`pause_torrents_by_hash`, `resume_torrents_by_hash`, `BulkHashActionResult`, `HashActionOutcome`, `HashActionStatus`) |
+| `qbit_core.features.torrents` | list (`list_torrent_snapshots`, or `read_torrent_items` as qBittorrent answers), select (`build_torrent_filter`, `select_torrents`), search (`search_torrents`), inspect (`inspect_torrent`, `inspect_filtered_torrents`), read the declared categories and tags (`known_categories`, `known_tags`), plan and apply a bulk action (`plan_bulk_torrent_action`, `TorrentBulkAction`, `BulkTorrentActionPlan`, `apply_bulk_torrent_action`, `PartialDeleteError`), pause and resume by hash (`pause_torrents_by_hash`, `resume_torrents_by_hash`, `BulkHashActionResult`, `HashActionOutcome`, `HashActionStatus`) |
 | `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan a tracker change (`plan_tracker_addition`, `TrackerAdditionPlan`, `plan_tracker_removal`, `TrackerRemovalPlan`, `plan_tracker_replacement`, `TrackerReplacementPlan`, `plan_tracker_passkey_replacement`, `PasskeyReplacementPlan`, `TrackerMatchMode`, `AmbiguousSourceError`), apply it (`apply_tracker_addition`, `apply_tracker_removal`, `apply_tracker_replacement`, `apply_tracker_passkey_replacement`), redact an announce URL (`redact_tracker_identity`) |
 | `qbit_core.features.undo` | describe what a change alters before applying it (`describe_change`, `ChangeRecord`, `RecordedTorrent`, `ValueChange`), plan and apply its undo (`plan_undo`, `UndoPlan`, `apply_undo`, `QbitUndoClient`); the caller keeps the records |
 | `qbit_core.features.status` | read a snapshot of the instance (`collect_status_snapshot`, `StatusSnapshot`), watch it (`watch_status`), render it (`snapshot_to_json_dict`, `snapshot_to_csv_rows`) |
 | `qbit_core.features.explain` | explain the state of a torrent or a tracker (`explain_torrent_by_hash`, `explain_torrent`, `explain_tracker`, `ExplanationReport`) as findings with their evidence and what to do next (`NextAction`) |
 | `qbit_core.features.history` | turn two readings of a library into the amounts sent and received and dated events (`library_reading`, `LibraryReading`, `advance`, `RecorderState`, `Step`), keep them in memory (`RecordedHistory`, `record`) and report them (`report_history`, `HistoryGrouping`, `HistoryReport`, `history_report_to_dict`, `history_report_to_csv`); it keeps no file |
-| `qbit_core.qbit.client` | tell an error of qBittorrent from another (`is_qbit_error`), and a refused login from a refused request (`is_refused_login`) |
+| `qbit_core.qbit.client` | tell an error of qBittorrent from another (`is_qbit_error`), a refused login from a refused request (`is_refused_login`), and a change that may still have been made (`went_unanswered`) |
 | `qbit_core.qbit.protocols` | the client the functions above are typed against (`QbitTransferReader`, `QbitTransferSettingsReader`, `QbitTransferSettingsMutator`, `QbitBulkTorrentMutator`, `QbitTrackerMutator`) |
 | `qbit_core.shared.inspection` | read the trackers a tracker change is planned from (`select_and_inspect`, `Inspection`) |
 | `qbit_core.shared.search` | how a search matches and what it found (`SearchMode`, `SearchResults`) |
-| `qbit_core.shared.selection` | which torrents to take (`TorrentFilter`, `Range`, `SelectionRequest`) and which were (`Selection`) |
+| `qbit_core.shared.selection` | which torrents to take (`TorrentFilter`, `Range`, `SelectionRequest`), which were (`Selection`), and what a hash that names no single torrent raises (`TorrentSelectorError`, `AmbiguousTorrentHashError`) |
 | `qbit_core.shared.torrent_states` | one torrent as listed (`TorrentSnapshot`) |
 
 The public attributes of a listed class are part of it. An attribute may
-hold a type that is not listed: read it there, do not import it.
+hold a type that is not listed: read it there, do not import it. Of
+`RecorderState`, `RecordedHistory` and `Step`, only the way from one
+function to the next is part of it: `RecordedHistory()` starts empty, its
+`state` is what `advance` takes, `record` adds the `Step` to it. What else
+they hold may change in any release. `library_reading` takes what
+`read_torrent_items` returns, not snapshots.
 
-Three parameters serve the commands of qbit-ops alone, and stay internal:
-`not_hardlinked` of `build_torrent_filter`, `listed` of
-`plan_bulk_torrent_action` and `on_unread` of `explain_tracker`.
+After its first parameter, call a function with the parameters by name:
+their order may change.
+
+These serve the commands of qbit-ops alone, and stay internal:
+
+- `not_hardlinked` of `build_torrent_filter` and of `TorrentFilter`;
+- `listed` of `plan_bulk_torrent_action` and of `SelectionRequest`;
+- `send_while` and `sign_in_timeout` of `create_qbit_client`;
+- `target_templated` of `plan_tracker_replacement`;
+- `on_unread` of `explain_tracker`.
 
 `tests/test_qbit_core_public_surface.py` fails when a listed name is no
 longer in its module, and when the signature of a listed function holds a
@@ -59,11 +71,28 @@ to word in its own terms, and `next_commands` is left empty.
 ## 🔒 Stability
 
 - Versions follow the qbit-ops releases (SemVer): from 1.0, a listed name
-  leaves only in a major release, which announces it.
+  leaves only in a major release, which announces it. A minor release may
+  add an attribute to a listed class, or a value to a listed enumeration:
+  expect one you do not know.
 - Before 1.0, a minor release may change the public surface; the
   changelog says so under its breaking-change heading.
 - Support claims name exact qBittorrent versions
   ([docs/COMPATIBILITY.md](COMPATIBILITY.md)), never a range.
+
+## 🚨 Errors
+
+A request that fails raises an error that `is_qbit_error` recognises, or a
+`QbitCoreError`. An `apply_*` function raises a `RuntimeError` instead, and
+its `__cause__` is the error that `is_qbit_error` and `is_refused_login`
+read. `apply_undo` and `apply_tracker_passkey_replacement` leave no cause:
+its text could hold a key.
+
+`went_unanswered` reads any of them as raised. When it is true, the change
+may still have been made: look before sending it again.
+
+`pause_torrents_by_hash`, `resume_torrents_by_hash` and
+`restore_transfer_settings` do not raise when their change fails: what they
+return says so.
 
 ## ⚡ Example: throttle, then give the settings back
 
@@ -86,8 +115,8 @@ client = create_qbit_client(instance.config)
 
 before = read_transfer_settings(client)  # before touching anything
 throttle = SpeedLimits(download=1024, upload=1024)
-set_alternative_limits(client, throttle)
-set_alternative_mode(client, True)
+set_alternative_limits(client, limits=throttle)
+set_alternative_mode(client, enabled=True)
 ...  # playback happens
 
 result = restore_transfer_settings(
