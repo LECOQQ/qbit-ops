@@ -88,7 +88,9 @@ read. `apply_undo` and `apply_tracker_passkey_replacement` leave no cause:
 its text could hold a key.
 
 `went_unanswered` reads any of them as raised. When it is true, the change
-may still have been made: look before sending it again.
+may still have been made: look before sending it again. When it is false,
+qBittorrent refused the request or never got it. Any request before it went
+through: a change of several torrents, or of two limits, may be half made.
 
 `pause_torrents_by_hash`, `resume_torrents_by_hash` and
 `restore_transfer_settings` do not raise when their change fails: what they

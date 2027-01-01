@@ -13,6 +13,7 @@ from requests.exceptions import ConnectTimeout, ReadTimeout
 from typer.testing import CliRunner
 
 from qbit_core.config import QbitConfig
+from qbit_core.errors import QbitConnectionError
 from qbit_core.features import torrent_import, transfer
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
@@ -626,6 +627,55 @@ def test_a_program_reads_a_refused_login_in_the_cause(web: FakeWebApi) -> None:
 
     cause = raised.value.__cause__
     assert isinstance(cause, Exception) and is_refused_login(cause)
+
+
+# What reads before it changes anything -> the read.
+_READ_FIRST: dict[str, tuple[Callable[[Any], object], str]] = {
+    "plan": (_bulk("tag_add", tags=["iso"]), "torrents/info"),
+    "pause by hash": (
+        lambda client: pause_torrents_by_hash(client, hashes=[_FIRST]),
+        "torrents/info",
+    ),
+    "mode": (
+        lambda client: transfer.set_alternative_mode(client, enabled=True),
+        "transfer/speedLimitsMode",
+    ),
+}
+
+
+@pytest.mark.parametrize("status", [0, 503])
+@pytest.mark.parametrize("read", _READ_FIRST)
+def test_a_read_with_no_answer_is_not_a_change_in_doubt(
+    web: FakeWebApi, read: str, status: int
+) -> None:
+    change, path = _READ_FIRST[read]
+    client = _client(web)  # It has sent no change yet.
+    web.failing[path] = [status] * 5
+
+    with pytest.raises(Exception) as raised:
+        change(client)
+
+    assert is_qbit_error(raised.value) and not went_unanswered(raised.value)
+    assert _sent(web) == []
+
+
+@pytest.mark.parametrize("status", [0, 503])
+@pytest.mark.parametrize("credential", ["password", "key"])
+def test_a_sign_in_with_no_answer_is_not_a_change_in_doubt(
+    web: FakeWebApi, credential: str, status: int
+) -> None:
+    config = QbitConfig(host=web.host, username="o", password="p")
+    if credential == "key":
+        config = QbitConfig(host=web.host, api_key="qbt_" + "a" * 28)
+    web.failing = {
+        path: [status] * 5
+        for path in ("auth/login", "app/version", "app/webapiVersion")
+    }
+
+    with pytest.raises(QbitConnectionError) as raised:
+        create_qbit_client(config)
+
+    assert not went_unanswered(raised.value)
 
 
 def test_a_program_sends_an_undo_once_without_asking_for_it(
