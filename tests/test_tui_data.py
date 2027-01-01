@@ -342,6 +342,50 @@ def _files(path: Path) -> tuple[bytes, ...]:
     return tuple(each.read_bytes() for each in (path, journal) if each.exists())
 
 
+def test_a_torrent_just_unregistered_is_written_within_the_minute(
+    own_state: Path,
+) -> None:
+    client = _with_trackers(_WORKING, _WORKING)
+    controller = _controller(client)
+    now = datetime.now(UTC)
+    _record_at(controller, now)
+    controller.apply_trackers(controller.collect_trackers())
+    _record_at(controller, now + timedelta(seconds=5))
+    lost, _ = (torrent["hash"] for torrent in client.torrents)
+    client.trackers_by_hash[lost] = [{"url": _ANNOUNCE, **_REFUSED}]
+
+    # The tracker still answers for the other one: nothing else changed.
+    controller.apply_trackers(controller.collect_trackers())
+    _record_at(controller, now + timedelta(seconds=10))
+
+    state = load_history(history_path(HOST)).state
+    assert state is not None and state.unregistered == {lost}
+
+
+def test_a_reading_that_fails_does_not_hold_back_the_next_instance(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller = _controller(_with_trackers(_WORKING))
+    now = datetime.now(UTC)
+    held = now + timedelta(seconds=5)
+
+    def build(*args: Any, at: datetime, **kwargs: Any) -> LibraryReading:
+        if at == held:
+            raise KeyError
+        return library_reading(*args, at=at, **kwargs)
+
+    monkeypatch.setattr(tui_state, "library_reading", build)
+    _record_at(controller, now)
+    _record_at(controller, held)
+    elsewhere = replace(controller.collect_refresh(), host="http://y")
+    with pytest.raises(KeyError):
+        controller.history_job(elsewhere)()
+
+    controller.history_job(elsewhere)()
+
+    assert history_path("http://y").exists()
+
+
 def test_what_is_held_back_is_written_as_it_was_read(
     own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
