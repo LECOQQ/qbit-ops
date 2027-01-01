@@ -558,7 +558,7 @@ def test_every_kind_of_torrent_has_its_line_in_the_frame(others: int) -> None:
     assert _under_cursor(shell) == "alpha.example"
     for said in states.values():
         assert [one for one in lines if said in one and one.count("│") == 4]
-    assert any("Flow" in line for line in lines)
+    assert [line for line in lines if line[3:7] == "Flow"]
 
 
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (80, 24)])
