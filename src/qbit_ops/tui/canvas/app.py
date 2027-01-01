@@ -10,6 +10,7 @@ that asked for it: what an instance answers never reaches another's state.
 from __future__ import annotations
 
 import asyncio
+import gc
 import math
 import threading
 import time
@@ -1015,6 +1016,9 @@ def run_canvas(
     first_run: bool = False,
 ) -> None:
     """Run the canvas TUI until the operator quits."""
+    # The program itself is never freed. Left to the garbage collector, each
+    # full pass goes through it again, and the next image comes late.
+    gc.freeze()
     app = CanvasApp(
         client_factory=client_factory,
         host=host,

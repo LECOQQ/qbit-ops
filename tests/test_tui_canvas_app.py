@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import os
 import re
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import replace
 from datetime import timedelta
@@ -969,8 +970,36 @@ async def test_the_history_is_recorded_and_written_on_the_way_out(
     assert last.state.seen_at > first.state.seen_at
 
 
+@pytest.fixture
+def collected_again() -> Iterator[None]:
+    """What `run_canvas` hides from the garbage collector is shown again."""
+    yield
+    gc.unfreeze()
+
+
+def test_the_garbage_collector_does_not_go_through_the_program(
+    collected_again: None, own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[tuple[bool, bool]] = []
+
+    def run(app: CanvasApp) -> None:
+        objects = gc.get_objects()
+        seen.append(
+            (
+                any(each is CanvasApp for each in objects),
+                any(each is app for each in objects),
+            )
+        )
+
+    monkeypatch.setattr(CanvasApp, "run", run)
+    run_canvas(client_factory=library_client, host=HOST, refresh_interval=60)
+
+    # What it holds of the instance still is.
+    assert seen == [(False, True)]
+
+
 def test_leaving_the_canvas_writes_the_reading_held_back(
-    own_state: Path, monkeypatch: pytest.MonkeyPatch
+    collected_again: None, own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     held: list[int] = []
 
