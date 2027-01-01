@@ -27,6 +27,7 @@ from textual import events
 from textual._compositor import CompositorUpdate
 from textual.pilot import Pilot
 from textual.screen import Screen
+from textual.strip import Strip
 from typer.testing import CliRunner, Result
 
 from qbit_core.features.history import LibraryReading
@@ -50,6 +51,7 @@ from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
 from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
+from tests.canvas_app import settled
 from tests.canvas_app import until as _until
 from tests.canvas_exit_probe import LOCAL
 from tests.canvas_library import HOST, library_client, torrent
@@ -973,6 +975,7 @@ async def test_the_history_is_recorded_and_written_on_the_way_out(
 @pytest.fixture
 def collected_again() -> Iterator[None]:
     """What `run_canvas` hides from the garbage collector is shown again."""
+    gc.unfreeze()
     yield
     gc.unfreeze()
 
@@ -996,6 +999,29 @@ def test_the_garbage_collector_does_not_go_through_the_program(
 
     # What it holds of the instance still is.
     assert seen == [(False, True)]
+
+
+async def test_a_line_is_freed_as_soon_as_another_replaces_it() -> None:
+    """Without a pass of the garbage collector, which would stop the
+    drawing to look for it."""
+
+    def lines() -> int:
+        return sum(isinstance(each, Strip) for each in gc.get_objects())
+
+    app = _app(library_client())
+    async with app.run_test(size=(120, 36)) as pilot:
+        await settled(pilot, app)
+        gc.collect()
+        gc.disable()
+        try:
+            before = lines()
+            for _ in range(5):
+                await pilot.press("left")
+                await pilot.pause(0.1)
+            # One image at most is on its way out.
+            assert lines() <= before + 36
+        finally:
+            gc.enable()
 
 
 def test_leaving_the_canvas_writes_the_reading_held_back(

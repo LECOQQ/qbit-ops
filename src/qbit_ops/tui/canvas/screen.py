@@ -3,7 +3,7 @@ what changed of each line."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 
 from rich.color import Color
@@ -30,6 +30,21 @@ def _style(ink: Colour, bold: bool, paper: Colour) -> Style:
     return Style(
         color=Color.from_rgb(*ink), bgcolor=Color.from_rgb(*paper), bold=bold
     )
+
+
+class _Line(Strip):
+    """A line freed as soon as the next image replaces it.
+
+    Textual cuts each line where widgets meet, and a `Strip` remembers its
+    cuts. Cut to its whole width, it remembers itself: only the garbage
+    collector frees it, and the drawing waits meanwhile.
+    """
+
+    __slots__ = ()
+
+    def divide(self, cuts: Iterable[int]) -> Sequence[Strip]:
+        cuts = list(cuts)
+        return [self] if cuts == [self.cell_length] else super().divide(cuts)
 
 
 def strip_of(row: list[Cell]) -> Strip:
@@ -112,6 +127,10 @@ class CanvasScreen(Widget, can_focus=True):
             self.refresh(*lines.values())
         if self.shell.finished:
             self.app.exit()
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        return [_Line(line, line.cell_length) for line in lines]
 
     def render_line(self, y: int) -> Strip:
         if self._frame is None or y >= self._frame.height:
