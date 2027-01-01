@@ -4,7 +4,7 @@ description: "Midnight, Dusk, Aurora, Catppuccin, Ember, Graphite et Paper : ch
 lang: fr
 translation: THEMES/
 ---
-<!-- translates: docs/THEMES.md 4e8ed8459733 -->
+<!-- translates: docs/THEMES.md e8190b51eb95 -->
 
 # Les thèmes
 
@@ -75,10 +75,12 @@ réglages. Vous pouvez aussi choisir un thème dans les réglages : touche `,`.
 
 ## 🌈 Garder toutes les couleurs par SSH
 
-Par SSH, iTerm2, Ghostty, kitty, Alacritty et foot sont reconnus à leur nom et
-gardent toutes leurs couleurs. Dans un autre terminal, un thème peut paraître
-plus grossier que sur cette page : la connexion ne dit pas quelles couleurs
-il affiche, et `qbit-ops tui` s'en tient alors à 256 ou moins. Dites-le-lui :
+Par SSH, Ghostty, kitty, Alacritty et foot sont reconnus à leur nom et gardent
+toutes leurs couleurs. iTerm2 aussi, sur un serveur qui accepte les variables
+`LC_*`, comme le font Debian et Ubuntu. Ailleurs, un thème peut paraître plus
+grossier que sur cette page : la connexion ne dit pas quelles couleurs le
+terminal affiche, et `qbit-ops tui` s'en tient alors à 256 ou moins.
+Dites-le-lui :
 
 ```bash
 COLORTERM=truecolor qbit-ops tui
