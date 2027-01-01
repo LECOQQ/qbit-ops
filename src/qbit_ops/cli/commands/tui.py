@@ -64,10 +64,15 @@ def has_terminal() -> bool:
 
 
 def draws_full_colour(environ: Mapping[str, str]) -> bool:
-    """Whether `TERM` alone tells that the terminal draws 24-bit colour.
+    """Whether the name of the terminal tells that it draws 24-bit colour.
     Textual gives 16 colours to most of those it does not know."""
     term = environ.get("TERM", "").strip().lower()
-    return term in _FULL_COLOUR or term.endswith("-direct")
+    if term in _FULL_COLOUR or term.endswith("-direct"):
+        return True
+    # iTerm2 has the `TERM` of many, and gives its name in a variable that
+    # SSH passes. In a `tmux`, which says so in `TERM`, it is not the one
+    # that draws.
+    return term.startswith("xterm") and environ.get("LC_TERMINAL") == "iTerm2"
 
 
 def may_draw_more_colours(environ: Mapping[str, str]) -> bool:
