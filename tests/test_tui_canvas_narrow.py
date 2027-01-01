@@ -15,6 +15,7 @@ from qbit_ops import __version__, changes_store
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
 from qbit_ops.tui.canvas.frame import Frame, width_of
+from qbit_ops.tui.canvas.pages import trackers
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
@@ -221,6 +222,23 @@ def test_nothing_is_written_over_the_boxes_of_a_page(
             boxes += frame.text().count("╭")
 
     assert boxes > 0
+
+
+def test_what_is_said_of_a_tracker_stops_before_its_button(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    said = trackers.verdict
+    monkeypatch.setattr(
+        trackers,
+        "verdict",
+        lambda *args: said(*args)._replace(phrase="not answering " * 20),
+    )
+    shell = _trackers()
+
+    for size in ((120, 36), (200, 50)):
+        lines = screen(shell, *size).splitlines()
+        row = next(line for line in lines if "× not answering" in line)
+        assert re.search(r"…  │ +Replace… +│$", row), row
 
 
 @pytest.mark.parametrize("size", [(79, 30), (100, 23), (40, 10)])
