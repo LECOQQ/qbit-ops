@@ -221,10 +221,10 @@ def capture_matrix_fixtures(
 
     written: list[Path] = []
 
-    complete_torrent = next(
-        dict(t)
-        for t in client.torrents_info()
-        if t.hash == corpus.complete.info_hash_hex
+    # As sent: the objects of the library name `reannounce` otherwise.
+    listed: Any = client.torrents_info(SIMPLE_RESPONSES=True)
+    complete_torrent: dict[str, Any] = next(
+        t for t in listed if t["hash"] == corpus.complete.info_hash_hex
     )
     normalized_torrent = normalize_volatile_torrent_fields(complete_torrent)
     normalized_field_names = sorted(
