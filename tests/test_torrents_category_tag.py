@@ -7,12 +7,15 @@ commands, all routed through `_run_bulk_torrent_action` exactly like
 """
 
 import json
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
+from qbit_core.errors import InvalidInputError
 from qbit_core.features.torrents import (
     apply_bulk_torrent_action,
+    build_bulk_action_plan_from_snapshot,
     plan_bulk_torrent_action,
     resolve_category_availability,
 )
@@ -54,6 +57,27 @@ def test_resolve_category_availability_false_when_already_registered() -> None:
     assert (
         resolve_category_availability(client, "movies", create=False) is False
     )
+
+
+@pytest.mark.parametrize(
+    ("action", "named"),
+    [
+        ("tag_add", {}),
+        ("tag_add", {"tags": [" , "]}),
+        ("tag_remove", {}),
+        ("tag_remove", {"tags": ["  "]}),
+        ("category_set", {}),
+        ("category_set", {"category": "  "}),
+    ],
+)
+def test_a_tag_or_category_change_which_names_none_is_refused_unread(
+    action: Any, named: dict[str, Any]
+) -> None:
+    # With no client, a request would raise something else.
+    with pytest.raises(InvalidInputError):
+        plan_bulk_torrent_action(None, action, select_all=True, **named)
+    with pytest.raises(InvalidInputError):
+        build_bulk_action_plan_from_snapshot([], action, [], **named)
 
 
 # --- plan/apply: category_set -----------------------------------------------
