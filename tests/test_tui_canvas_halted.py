@@ -244,7 +244,7 @@ def _controller(client: FakeQbitClient) -> TuiController:
 #: read.
 _SENDS: dict[str, Callable[[TuiController], object]] = {
     "limits": lambda one: one.switch_alternative_limits(True),
-    "restore": lambda one: one.apply_restore(Mock()),
+    "restore": lambda one: one.backups.apply_restore(Mock()),
     "bulk": lambda one: one.mutations.apply_bulk_plan(Mock(action="pause")),
     "actions": lambda one: one.mutations.apply_action_plans(Mock(), ()),
     "delete": lambda one: one.mutations.apply_delete_plan(Mock(), "files"),

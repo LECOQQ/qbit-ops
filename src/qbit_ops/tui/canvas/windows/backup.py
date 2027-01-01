@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from qbit_core.features.trackers import sanitize_tracker_text
+from qbit_ops.tui.backup import (
+    BackupRestoreResult,
+    RestorePreview,
+    last_backup,
+    note_last_backup,
+)
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.chrome import Hint
 from qbit_ops.tui.canvas.colours import Colour
@@ -27,13 +33,7 @@ from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow, TextField
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Value, capped
 from qbit_ops.tui.canvas.windows import restore_small
-from qbit_ops.tui.state import (
-    BackupRestoreResult,
-    RestorePreview,
-    TuiController,
-    last_backup,
-    note_last_backup,
-)
+from qbit_ops.tui.state import TuiController
 
 _KEYS_WARNING = "It holds your tracker keys: keep it like a password."
 #: What `read_restore_preview` says of a file that is no backup.
@@ -126,7 +126,9 @@ class BackUpWindow(_WarnedSheet):
     def advance(self) -> None:
         if not self._counting:
             self._counting = self.stage.read(
-                partial(self._controller.read_rss_rule_count, self._wanted),
+                partial(
+                    self._controller.backups.read_rss_rule_count, self._wanted
+                ),
                 self._take_count,
             )
 
@@ -183,7 +185,7 @@ class BackUpWindow(_WarnedSheet):
         self._sending = True
         if not self.stage.run(
             partial(
-                self._controller.write_backup,
+                self._controller.backups.write_backup,
                 path,
                 self._wanted,
                 shown_by=self._shown_by,
@@ -293,7 +295,7 @@ class RestoreWindow(_WarnedSheet):
             return
         self._asked, self._listing, self._shown = typed, listing, None
         read = partial(
-            self._controller.read_restore_preview,
+            self._controller.backups.read_restore_preview,
             path,
             partial(self._wanted_of, typed),
         )
@@ -491,7 +493,9 @@ class RestoreWindow(_WarnedSheet):
         # Whatever comes back has to be read before it can be sent.
         self._arming.reset()
         if not self.stage.run(
-            partial(self._controller.apply_restore, preview, self._wanted),
+            partial(
+                self._controller.backups.apply_restore, preview, self._wanted
+            ),
             partial(self._take_answer, self._typed()),
         ):
             self._sending = False

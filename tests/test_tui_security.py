@@ -25,6 +25,7 @@ import pytest
 
 import qbit_core.qbit.protocols
 import qbit_ops.tui
+import qbit_ops.tui.backup
 import qbit_ops.tui.mutations
 import qbit_ops.tui.state
 from qbit_core.features.torrents import read_torrent_items
@@ -37,6 +38,12 @@ from qbit_ops.tui.mutations import TuiBulkAction
 from tests.support import production_python_files
 
 TUI_PACKAGE_DIR = Path(qbit_ops.tui.__file__).parent
+
+#: What holds the state and sends the changes, without a terminal.
+_WITHOUT_TEXTUAL = (
+    *("state.py", "data.py", "client_guard.py"),
+    *("mutations.py", "backup.py"),
+)
 
 _ALLOWED_TORRENTS_MUTATION_NAMES = {
     "apply_bulk_torrent_action",
@@ -68,7 +75,7 @@ _TRACKER_CHANGE_NAMES = {
     "apply_tracker_replacement",
     "apply_tracker_passkey_replacement",
 }
-#: What the TUI takes from the backup module, in `tui/state.py` alone.
+#: What the TUI takes from the backup module, in `tui/backup.py` alone.
 _BACKUP_NAMES = {
     "BackupExportError",
     "BackupRestorePlan",
@@ -254,10 +261,10 @@ def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
 
 
 def test_a_restore_passes_by_its_reread_preview_and_confirmation() -> None:
-    state = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    source = Path(qbit_ops.tui.backup.__file__).read_text(encoding="utf-8")
     naming = {
         function.name
-        for function in ast.walk(ast.parse(state))
+        for function in ast.walk(ast.parse(source))
         if isinstance(function, ast.FunctionDef)
         for node in ast.walk(function)
         if isinstance(node, ast.Name) and node.id == "apply_backup_restore"
@@ -390,7 +397,7 @@ def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
         "from qbit_ops.tui.state import set_alternative_mode",
         "state.set_global_limits(client, limits)",
         "client.transfer_set_speed_limits_mode(intended_state=True)",
-        "from qbit_ops.tui.state import write_export_file",
+        "from qbit_ops.tui.backup import write_export_file",
         "state.apply_backup_restore(client, plan)",
     ],
 )
@@ -398,14 +405,14 @@ def test_a_way_around_the_imported_names_is_seen(source: str) -> None:
     assert _ways_around(source)
 
 
-def test_the_tui_reaches_a_backup_from_its_state_only() -> None:
-    """A backup holds raw tracker keys: only the state reads or writes it."""
-    state = Path(qbit_ops.tui.state.__file__)
+def test_the_tui_reaches_a_backup_from_its_backup_module_only() -> None:
+    """A backup holds raw tracker keys: only one module reads or writes it."""
+    backup = Path(qbit_ops.tui.backup.__file__)
     found: set[str] = set()
     for path in _tui_module_files():
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
         names = imports.get("qbit_core.features.backup", set())
-        if path == state:
+        if path == backup:
             found = names
             names = names - _BACKUP_NAMES
         assert not names, f"{path} imports from the backup module: {names}"
@@ -431,9 +438,9 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     anything that looks like a planner or an applier must be one of the
     sanctioned functions: the bulk pair, the pair that adds a torrent,
     the pair that undoes a change, in `tui/mutations.py` alone the tracker
-    changes, and in `tui/state.py` alone the mode and the restore.
-    `inspected` is asserted non-zero so a module filter that stops matching
-    anything cannot pass this vacuously."""
+    changes, in `tui/backup.py` alone the restore, and in `tui/state.py`
+    alone the mode. `inspected` is asserted non-zero so a module filter that
+    stops matching anything cannot pass this vacuously."""
     allowed = {
         "qbit_core.features.torrents.apply_bulk_torrent_action",
         "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
@@ -454,11 +461,11 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
             "qbit_core.features.trackers.apply_tracker_passkey_replacement",
             "qbit_core.features.torrent_import.apply_torrent_import",
         },
-        "state.py": {
-            "qbit_core.features.transfer.set_alternative_mode",
+        "backup.py": {
             "qbit_core.features.backup.plan_backup_restore",
             "qbit_core.features.backup.apply_backup_restore",
         },
+        "state.py": {"qbit_core.features.transfer.set_alternative_mode"},
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
@@ -575,7 +582,7 @@ def test_tui_state_module_never_imports_textual() -> None:
     """Must stay importable and testable without a terminal, unlike
     `app.py`, and so must what it is made of."""
     # The files themselves name no textual import, even inside a function.
-    for name in ("state.py", "mutations.py", "client_guard.py", "data.py"):
+    for name in _WITHOUT_TEXTUAL:
         source = (TUI_PACKAGE_DIR / name).read_text(encoding="utf-8")
         imports = _imported_names_by_module(source)
         assert not any(
