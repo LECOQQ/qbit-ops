@@ -44,6 +44,42 @@ def test_only_the_application_dispatches_workers() -> None:
     assert sites == [TUI_PACKAGE_DIR / "canvas" / "app.py"]
 
 
+#: What sends a change, lent the client by the controller.
+_SENDING = {"mutations.py", "backup.py"}
+
+
+def _taken_from(path: Path, owner: str) -> set[str]:
+    """Every attribute `path` reads of what it calls `owner`."""
+    return {
+        node.attr
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Attribute)
+        and ast.unparse(node.value).rpartition(".")[2].strip("_") == owner
+    }
+
+
+def test_what_sends_a_change_takes_nothing_private_from_the_controller() -> (
+    None
+):
+    for name in _SENDING:
+        taken = _taken_from(TUI_PACKAGE_DIR / name, "controller")
+        assert "remote_operation" in taken
+        assert not {one for one in taken if one.startswith("_")}, name
+
+
+def test_only_the_state_and_what_sends_borrow_the_client() -> None:
+    """A page or a window asks the controller, never qBittorrent."""
+    borrowing = {
+        path.relative_to(TUI_PACKAGE_DIR).as_posix()
+        for path in production_python_files(TUI_PACKAGE_DIR)
+        if any(
+            isinstance(node, ast.Attribute) and node.attr == "remote_operation"
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        )
+    }
+    assert borrowing == {"state.py", *_SENDING}
+
+
 #: What a page writes by `spelled` alone: an instance, a folder, a source.
 _NOT_TORRENTS = {
     *("each", "member", "one", "typed", "_owners[key]"),
