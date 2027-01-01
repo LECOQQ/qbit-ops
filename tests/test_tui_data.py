@@ -362,8 +362,9 @@ def test_a_torrent_just_unregistered_is_written_within_the_minute(
     assert state is not None and state.unregistered == {lost}
 
 
+@pytest.mark.parametrize("answers", [True, False])
 def test_a_reading_that_fails_does_not_hold_back_the_next_instance(
-    own_state: Path, monkeypatch: pytest.MonkeyPatch
+    answers: bool, own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     controller = _controller(_with_trackers(_WORKING))
     now = datetime.now(UTC)
@@ -380,10 +381,12 @@ def test_a_reading_that_fails_does_not_hold_back_the_next_instance(
     elsewhere = replace(controller.collect_refresh(), host="http://y")
     with pytest.raises(KeyError):
         controller.history_job(elsewhere)()
+    former = _files(history_path(HOST))
 
-    controller.history_job(elsewhere)()
+    controller.history_job(elsewhere if answers else None)()
 
     assert history_path("http://y").exists()
+    assert _files(history_path(HOST)) == former
 
 
 def test_what_is_held_back_is_written_as_it_was_read(
