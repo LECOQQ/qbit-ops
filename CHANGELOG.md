@@ -3,6 +3,72 @@
 All notable changes will be documented here, using the [Keep A Changelog](https://keepachangelog.com/en/1.0.0/) formalism,
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
+## [1.0.0](https://github.com/LECOQQ/qbit-ops/compare/v0.11.1...v1.0.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* leave explain and history out of the library ([#430](https://github.com/LECOQQ/qbit-ops/issues/430))
+* when qBittorrent refuses the second half of a `torrents delete --with-data`, `unconfirmed_hashes` in its JSON and `PartialDeleteError.unconfirmed` are empty. Those torrents are still there: `PartialDeleteError.refused` names them, and in the JSON they are the `hashes` that are not in `removed_hashes`.
+* **core:** for a program that imports `qbit_core`, `plan_bulk_torrent_action` raises `InvalidInputError` for a `category_set` with an empty name, which cleared the category (use `category_clear`), and for a `tag_add` or `tag_remove` with no tag. The tracker plans raise it too, where they raised `RuntimeError`, for a template they cannot read, a target that is the source and a `source_index` out of range.
+* for a program that imports `qbit_core`, `describe_change` and `foretold_notes` no longer take `operation`, which they read from the plan. `collect_instance_stats`, `collect_instance_stats_delta` and `ENV_FILE_MODE` are gone. Any name docs/LIBRARY.md does not list, `QbitClient` and `CategoryNotFoundError` among them, still imports but may change in any release.
+* the MCP tool `apply_action` answers `not_applied`, with a `reason`, when qBittorrent refuses a change or never gets it. It answered `unknown`, which now says only that the change may have been made.
+
+### Bug Fixes
+
+* ask for a qbittorrent-api that reads free space ([#467](https://github.com/LECOQQ/qbit-ops/issues/467)) ([5803048](https://github.com/LECOQQ/qbit-ops/commit/5803048165414f7534ee5b91cf140caa51c90798))
+* **core:** refuse a tag or category change that names none ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([0ea7aad](https://github.com/LECOQQ/qbit-ops/commit/0ea7aad5cb7f66a9115b7b4d42dd87210e7f6f60))
+* **core:** refuse a tracker plan with InvalidInputError ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([14bbb4c](https://github.com/LECOQQ/qbit-ops/commit/14bbb4c1310cc9869941c8fb1b052da03c815e66))
+* **core:** send a change once whoever calls the library ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([889d497](https://github.com/LECOQQ/qbit-ops/commit/889d497bae09f88ff70afd436e8baf892cf2e335))
+* **history:** remember no name that holds a link ([#461](https://github.com/LECOQQ/qbit-ops/issues/461)) ([d27a720](https://github.com/LECOQQ/qbit-ops/commit/d27a7205794f2cdcdb30fe11b456f8024b61c494))
+* **history:** remember no tracker address without a scheme ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([14a7b2a](https://github.com/LECOQQ/qbit-ops/commit/14a7b2a122848ae7d3573397d8240dc38cb6f652))
+* **mcp:** tell a refused change from one with no answer ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([d4a32a7](https://github.com/LECOQQ/qbit-ops/commit/d4a32a741ec6a740ba40409ef7a46b27a418c54a))
+* **mcp:** tell which of two limits was refused ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([1d63177](https://github.com/LECOQQ/qbit-ops/commit/1d63177b24ef5d2f154e889234841444b723b5fe))
+* never call a read with no answer a change in doubt ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([2fe8c61](https://github.com/LECOQQ/qbit-ops/commit/2fe8c61eb649fa9423f5bcb3662ad317d405e246))
+* read a gateway that gave up as no answer ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([4b54694](https://github.com/LECOQQ/qbit-ops/commit/4b54694c0c99155ccbd29a905d0cef0f9c455192))
+* refuse a link as a category or a tag name ([#417](https://github.com/LECOQQ/qbit-ops/issues/417)) ([4028254](https://github.com/LECOQQ/qbit-ops/commit/4028254a0783ac765d3eebcc2aac7645f7ee0d64))
+* say a refused delete kept its torrents, not in doubt ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([335f5cf](https://github.com/LECOQQ/qbit-ops/commit/335f5cf6650af19d96649c7a56abe69b7654af47))
+* say whether a torrent that failed to add may be there ([#416](https://github.com/LECOQQ/qbit-ops/issues/416)) ([b305cb9](https://github.com/LECOQQ/qbit-ops/commit/b305cb9c215c34a59e35de3fad65d76802081e0a))
+* **tui:** close the history of every instance on the way out ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([8376a4b](https://github.com/LECOQQ/qbit-ops/commit/8376a4b8e608a0f05a95fb996e8a18f12b7b6255))
+* **tui:** cut the long name of a tracker before its button ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([ff37aa3](https://github.com/LECOQQ/qbit-ops/commit/ff37aa35d2197a5e80cef34c43cb351173c7b8c5))
+* **tui:** cut what is said of a tracker before its button ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([6f3e47e](https://github.com/LECOQQ/qbit-ops/commit/6f3e47e354dee34b61044a4ab33edc72e2142a9c))
+* **tui:** file a silence under the last address that answered ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([21f2f1a](https://github.com/LECOQQ/qbit-ops/commit/21f2f1adfb503081353b3b83c3f69e58954c83a6))
+* **tui:** give no advice on colours inside screen ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([3b414d7](https://github.com/LECOQQ/qbit-ops/commit/3b414d74ddf785f9ba4f541463c0631a3ae79ac4))
+* **tui:** keep the colours of a screen shown in iTerm2 ([#463](https://github.com/LECOQQ/qbit-ops/issues/463)) ([91e6400](https://github.com/LECOQQ/qbit-ops/commit/91e640083054e6e21e2255566a369b17556c4682))
+* **tui:** name the same instance in the way to every colour ([#463](https://github.com/LECOQQ/qbit-ops/issues/463)) ([533d917](https://github.com/LECOQQ/qbit-ops/commit/533d917719a93d382dc8b48e4565c059060b3dbd))
+* **tui:** open in full colour over SSH ([#463](https://github.com/LECOQQ/qbit-ops/issues/463)) ([1b605f6](https://github.com/LECOQQ/qbit-ops/commit/1b605f6285a058ec3eea74c3161d569a225223c3))
+* **tui:** open in full colour over SSH from iTerm2 ([#463](https://github.com/LECOQQ/qbit-ops/issues/463)) ([edc7c92](https://github.com/LECOQQ/qbit-ops/commit/edc7c921045c689f6f2492e435dedda85237ada3))
+* **tui:** record the next instance after a reading that fails ([#461](https://github.com/LECOQQ/qbit-ops/issues/461)) ([c42819c](https://github.com/LECOQQ/qbit-ops/commit/c42819cb26bfd8ca2bd6a06d3f4d0cf97e29fcf2))
+* **tui:** write the history of the first instance first ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([a93c5e7](https://github.com/LECOQQ/qbit-ops/commit/a93c5e70450764708220b08e4f98e3936c0b5d68))
+
+
+### Performance Improvements
+
+* **history:** read a tracker address once per listing ([#461](https://github.com/LECOQQ/qbit-ops/issues/461)) ([de04458](https://github.com/LECOQQ/qbit-ops/commit/de0445857a3b437d5bfaed3d477f67f0e9603e03))
+* read the answers of qBittorrent as they come ([#462](https://github.com/LECOQQ/qbit-ops/issues/462)) ([9e6cb17](https://github.com/LECOQQ/qbit-ops/commit/9e6cb177c5404a586f9a24da23dbd7d76d705886))
+* **tui:** build a history reading only when it is written ([#461](https://github.com/LECOQQ/qbit-ops/issues/461)) ([a7437e3](https://github.com/LECOQQ/qbit-ops/commit/a7437e34ebc1984e7fc42f577e50f1936593285b))
+* **tui:** draw without a stop on a large library ([#473](https://github.com/LECOQQ/qbit-ops/issues/473)) ([ce39337](https://github.com/LECOQQ/qbit-ops/commit/ce393370b9bf71496cece1770261d51b1564e450))
+* **tui:** free a line as soon as another replaces it ([#473](https://github.com/LECOQQ/qbit-ops/issues/473)) ([f4580aa](https://github.com/LECOQQ/qbit-ops/commit/f4580aad2198609fe5177ad47560701b74e694e8))
+
+
+### Documentation
+
+* add a tour of the TUI to the assets ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([911ca90](https://github.com/LECOQQ/qbit-ops/commit/911ca9049b6c339f1510dba3df8721bf39fe4898))
+* leave explain and history out of the library ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([58b764e](https://github.com/LECOQQ/qbit-ops/commit/58b764e36ebe26558be0ab2815ee8e6388edb49d))
+* list each name the library promises, and no other ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([d4e073d](https://github.com/LECOQQ/qbit-ops/commit/d4e073d79faa08fc8379be9af485bdd382bf3d24))
+* say how far the library page promises each name ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([908f38d](https://github.com/LECOQQ/qbit-ops/commit/908f38de8e00c272a1327e23bff8de1488894222))
+* say that one added torrent has no list read again ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([02a525d](https://github.com/LECOQQ/qbit-ops/commit/02a525dcba64f2a31e5980379f643fdacf880391))
+* say that screen 4 shows no 24-bit colour ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([69f6104](https://github.com/LECOQQ/qbit-ops/commit/69f61045aca53a79cc9ce18bcfcfcd59225f072b))
+* say where the TUI reads and where it sends a change ([#460](https://github.com/LECOQQ/qbit-ops/issues/460)) ([1e013f3](https://github.com/LECOQQ/qbit-ops/commit/1e013f3db655c0b9d37e9a753b5f7c24739ba2ce))
+* say which hash raises, and what a half-made delete says ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([aa09938](https://github.com/LECOQQ/qbit-ops/commit/aa099388a1b8bbc3d54f47244da7d3dc73a48268))
+* show the globe as it moves by itself ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([dbbfb57](https://github.com/LECOQQ/qbit-ops/commit/dbbfb57562f43bebcdac0e72d1b4cdda72e2bea9))
+* take the TUI captures again for 1.0.0 ([#100](https://github.com/LECOQQ/qbit-ops/issues/100)) ([4c150bd](https://github.com/LECOQQ/qbit-ops/commit/4c150bdaf2e910d1035df952b873140b34a095e4))
+
+
+### Miscellaneous Chores
+
+* mark the package as stable ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([27a88b8](https://github.com/LECOQQ/qbit-ops/commit/27a88b8baf324de59d73a4700e29f8fc4daba46e))
+
 ## [0.11.1](https://github.com/LECOQQ/qbit-ops/compare/v0.11.0...v0.11.1) (2027-01-01)
 
 
