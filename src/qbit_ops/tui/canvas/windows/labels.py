@@ -33,7 +33,7 @@ from qbit_ops.tui.canvas.windows.change import (
     named,
     ranked,
 )
-from qbit_ops.tui.state import ActionOutcome, TorrentRequest
+from qbit_ops.tui.mutations import ActionOutcome, TorrentRequest
 
 #: Rows of a list on screen; the others are reached with the arrows.
 _ROWS = 10

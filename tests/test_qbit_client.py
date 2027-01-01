@@ -3284,7 +3284,7 @@ def test_a_key_revoked_on_an_open_session_is_checked_once_then_kept(
 ) -> None:
     fake = fakes.plain_front
     controller = _tui_controller(_key_config(fake))
-    with controller._remote_operation():
+    with controller.remote_operation():
         pass  # the key is accepted and the session is open
     fake.revoked = True
     fake.received.clear()

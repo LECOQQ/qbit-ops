@@ -130,7 +130,7 @@ async def test_quitting_while_a_preview_waits_its_turn_reads_nothing() -> None:
     app = app_on(client)
     waited = watched_turns(app.controller)
     ended = threading.Event()
-    collect = app.controller.collect_action_plans
+    collect = app.controller.mutations.collect_action_plans
 
     def collected(*args: Any) -> Any:
         try:
@@ -138,7 +138,7 @@ async def test_quitting_while_a_preview_waits_its_turn_reads_nothing() -> None:
         finally:
             ended.set()
 
-    app.controller.collect_action_plans = collected  # type: ignore[method-assign]
+    app.controller.mutations.collect_action_plans = collected  # type: ignore[method-assign]
     async with app.run_test(size=SIZE) as pilot:
         await settled(pilot, app)
         await pilot.press("2")

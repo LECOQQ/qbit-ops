@@ -23,12 +23,8 @@ from qbit_ops.tui.canvas.pages.history_data import (
 from qbit_ops.tui.canvas.stage import MOVING, STILL, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window
 from qbit_ops.tui.canvas.windows.change import Change, not_read
-from qbit_ops.tui.state import (
-    ALREADY_UNDONE,
-    ChangesRead,
-    FreshUndoPlan,
-    UndoOutcome,
-)
+from qbit_ops.tui.data import ChangesRead
+from qbit_ops.tui.mutations import ALREADY_UNDONE, FreshUndoPlan, UndoOutcome
 
 #: Wait after a request another one held back.
 _PAUSE = 0.3
@@ -146,7 +142,7 @@ class UndoWindow(Window):
         """Whether the page was read by another client since: the one of
         the plan will not come back."""
         controller, fresh = self.stage.controller, self._fresh
-        if fresh is None or controller.lists_client_of(fresh):
+        if fresh is None or controller.mutations.lists_client_of(fresh):
             return False
         return controller.listed_client_identity != self._listing
 
@@ -163,13 +159,13 @@ class UndoWindow(Window):
                 self._refusal = (Said(read, True),)
             elif read is not None:
                 self._fresh = read
-                if not controller.lists_client_of(read):
+                if not controller.mutations.lists_client_of(read):
                     self.stage.refresh()
 
         self._listing = controller.listed_client_identity
         self._reading = True
         if not self.stage.run(
-            lambda: controller.collect_undo_plan(entry), take
+            lambda: controller.mutations.collect_undo_plan(entry), take
         ):
             self._reading = False
             self._ask_at = self.stage.now + _PAUSE
@@ -188,7 +184,7 @@ class UndoWindow(Window):
         fresh = self._fresh
         if fresh is None or self._sending or not fresh.plan.changes:
             return False
-        return self.stage.controller.lists_client_of(fresh)
+        return self.stage.controller.mutations.lists_client_of(fresh)
 
     def pace(self) -> float:
         waits = self._displayed() is None and not self._refusal
@@ -209,7 +205,7 @@ class UndoWindow(Window):
         assert self.arming is not None
         self.arming.reset()
         if not stage.run(
-            lambda: controller.apply_undo_plan(
+            lambda: controller.mutations.apply_undo_plan(
                 fresh,
                 still_wanted=lambda: (
                     stage.window is self and not stage.leaving()
@@ -361,7 +357,7 @@ class GroupedUndoWindow(UndoWindow):
     def _is_left_behind(self) -> bool:
         return any(
             isinstance(fresh, FreshUndoPlan)
-            and not member.controller.lists_client_of(fresh)
+            and not member.controller.mutations.lists_client_of(fresh)
             and member.controller.listed_client_identity != listed
             for (member, _), fresh, listed in zip(
                 self._parts, self._previews or (), self._listed, strict=False
@@ -402,7 +398,7 @@ class GroupedUndoWindow(UndoWindow):
                         self._take_all(read, outcomes, None)
                         return
                 if any(
-                    not member.controller.lists_client_of(fresh)
+                    not member.controller.mutations.lists_client_of(fresh)
                     for member, fresh in plans
                 ):
                     self.stage.refresh()
@@ -431,7 +427,8 @@ class GroupedUndoWindow(UndoWindow):
             if isinstance(fresh, FreshUndoPlan) and fresh.plan.changes
         ]
         return bool(due) and all(
-            member.controller.lists_client_of(fresh) for member, fresh in due
+            member.controller.mutations.lists_client_of(fresh)
+            for member, fresh in due
         )
 
     # -- sending -------------------------------------------------------------
@@ -584,7 +581,7 @@ def _collected(
     member: together.Member, entry: JournalEntry
 ) -> FreshUndoPlan | str:
     try:
-        return member.controller.collect_undo_plan(entry)
+        return member.controller.mutations.collect_undo_plan(entry)
     except Exception as error:
         return _Unread(failure_motif(error))
 
@@ -600,7 +597,7 @@ def _put_back(
     if not fresh.plan.changes:
         return _NOTHING
     try:
-        outcome = member.controller.apply_undo_plan(
+        outcome = member.controller.mutations.apply_undo_plan(
             fresh, still_wanted=still_wanted
         )
     except Exception as error:

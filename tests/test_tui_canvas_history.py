@@ -80,7 +80,8 @@ from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.help import keys_of
 from qbit_ops.tui.data import Reading, read_changes
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import FreshUndoPlan, TuiController
+from qbit_ops.tui.mutations import FreshUndoPlan
+from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1609,12 +1610,14 @@ def test_an_undo_is_never_sent_to_another_client() -> None:
     controller = TuiController(client_factory=lambda: next(clients), host=HOST)
     controller.refresh()
     [entry] = read_changes(instance_keys(first))
-    fresh = controller.collect_undo_plan(entry)
+    fresh = controller.mutations.collect_undo_plan(entry)
     assert not isinstance(fresh, str)
     controller.reset_connection(HOST)
     controller.collect_instance_lists()
 
-    outcome = controller.apply_undo_plan(fresh, still_wanted=lambda: True)
+    outcome = controller.mutations.apply_undo_plan(
+        fresh, still_wanted=lambda: True
+    )
 
     assert outcome is None
     assert first.set_categories == second.set_categories == []
@@ -1631,10 +1634,10 @@ def test_an_undo_waits_for_the_listing_of_the_client_it_was_read_from() -> None:
     [entry] = read_changes(instance_keys(first))
     controller.reset_connection(HOST)
     # Read from the new client, while the screen still lists the old one.
-    fresh = controller.collect_undo_plan(entry)
+    fresh = controller.mutations.collect_undo_plan(entry)
     assert not isinstance(fresh, str)
 
-    outcome = controller.apply_undo_plan(fresh)
+    outcome = controller.mutations.apply_undo_plan(fresh)
 
     assert outcome is None
     assert first.set_categories == second.set_categories == []
@@ -2619,9 +2622,11 @@ def test_files_written_before_these_words_read_and_undo_as_before() -> None:
 
     controller = shell_on(client).stage.controller
     [change] = [e for e in entries if e.id == "cb8b8024"]
-    fresh = controller.collect_undo_plan(change)
+    fresh = controller.mutations.collect_undo_plan(change)
     assert isinstance(fresh, FreshUndoPlan)
-    outcome = controller.apply_undo_plan(fresh, still_wanted=lambda: True)
+    outcome = controller.mutations.apply_undo_plan(
+        fresh, still_wanted=lambda: True
+    )
 
     assert outcome is not None and not outcome.warnings
     assert client.torrents[0]["category"] == "isos"

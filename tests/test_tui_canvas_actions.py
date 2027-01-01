@@ -34,11 +34,8 @@ from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
 from qbit_ops.tui.canvas.windows.undo import UndoWindow
 from qbit_ops.tui.data import Reading, read_failure
 from qbit_ops.tui.formatting import visible
-from qbit_ops.tui.state import (
-    FreshDeletePlans,
-    TorrentRequest,
-    TuiController,
-)
+from qbit_ops.tui.mutations import FreshDeletePlans, TorrentRequest
+from qbit_ops.tui.state import TuiController
 from tests.canvas_library import (
     HOST,
     library_client,
@@ -1143,8 +1140,8 @@ def test_a_new_category_is_created_by_the_path_of_every_change(
     shell = _opened(client, "c", 1)
     _typed(shell, "books")
 
-    controller = shell.stage.controller
-    monkeypatch.setattr(controller, "apply_bulk_plan", lambda *_, **__: False)
+    mutations = shell.stage.controller.mutations
+    monkeypatch.setattr(mutations, "apply_bulk_plan", lambda *_, **__: False)
     _keys(shell, "enter")
 
     assert _written(client) == [] == client.created_categories
@@ -1263,13 +1260,13 @@ def test_a_preview_of_another_connection_is_never_applied() -> None:
     controller = TuiController(client_factory=lambda: client, host=HOST)
     controller.refresh()
     requests = (TorrentRequest("pause", (_hash(1),)),)
-    shown = controller.collect_action_plans(requests)
+    shown = controller.mutations.collect_action_plans(requests)
     assert shown is not None
 
     controller.reset_connection(HOST)
     controller.refresh()
 
-    assert controller.apply_action_plans(shown, requests) is None
+    assert controller.mutations.apply_action_plans(shown, requests) is None
     assert _sent(client) == []
 
 
@@ -1283,11 +1280,11 @@ def test_the_journal_names_the_instance_the_change_was_sent_to(
         client_factory=lambda: client, host=HOST, name="seedbox"
     )
     controller.refresh()
-    read = controller.collect_aim_read()
+    read = controller.mutations.collect_aim_read()
     assert read is not None
-    plan = controller.build_bulk_plan("pause", (_hash(1),), read=read)
+    plan = controller.mutations.build_bulk_plan("pause", (_hash(1),), read=read)
 
-    assert controller.apply_bulk_plan(plan)
+    assert controller.mutations.apply_bulk_plan(plan)
 
     (entry,) = changes_store.read_journal()
     assert entry.name == "seedbox"
@@ -1714,13 +1711,13 @@ def test_a_delete_preview_of_another_connection_is_never_applied() -> None:
     client = _files_client()
     controller = TuiController(client_factory=lambda: client, host=HOST)
     controller.refresh()
-    shown = controller.collect_delete_plans((_hash(1),))
+    shown = controller.mutations.collect_delete_plans((_hash(1),))
     assert shown is not None
 
     controller.reset_connection(HOST)
     controller.refresh()
 
-    assert controller.apply_delete_plan(shown, "files") is None
+    assert controller.mutations.apply_delete_plan(shown, "files") is None
     assert _deleted(client) == []
 
 

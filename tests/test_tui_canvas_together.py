@@ -1160,7 +1160,7 @@ def _emptied(both: _Together) -> None:
 def _reconnected(both: _Together) -> None:
     attic = both.controllers["attic"]
     for name in ("apply_action_plans", "apply_delete_plan"):
-        setattr(attic, name, lambda *args: None)
+        setattr(attic.mutations, name, lambda *args: None)
 
 
 @pytest.mark.parametrize(

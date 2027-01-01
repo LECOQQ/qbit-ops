@@ -1534,8 +1534,8 @@ def _cut_at(
 def test_a_bulk_action_given_up_while_recorded_sends_nothing() -> None:
     client, given_up = client_of(), []
     controller = shell_with(client).stage.controller
-    read = controller.collect_aim_read()
-    plan = controller.build_bulk_plan("pause", (_hash(0),), read=read)
+    read = controller.mutations.collect_aim_read()
+    plan = controller.mutations.build_bulk_plan("pause", (_hash(0),), read=read)
     listing = client.torrents_info
 
     def give_up(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
@@ -1543,7 +1543,9 @@ def test_a_bulk_action_given_up_while_recorded_sends_nothing() -> None:
         return listing(*args, **kwargs)
 
     client.torrents_info = give_up  # type: ignore[method-assign]
-    sent = controller.apply_bulk_plan(plan, should_proceed=lambda: not given_up)
+    sent = controller.mutations.apply_bulk_plan(
+        plan, should_proceed=lambda: not given_up
+    )
 
     assert given_up and not sent
     assert client.paused_hashes == []

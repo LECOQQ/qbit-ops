@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from qbit_core.features.history import library_reading
 from qbit_core.features.torrents import (
@@ -52,6 +52,14 @@ TRACKERS_SECONDS = 240.0
 #: No API call: the listing already read, and the journal on disk.
 SPACE_SECONDS = 60.0
 CHANGES_SECONDS = 60.0
+
+
+class ChangesRead(NamedTuple):
+    """The undo journal as it was at `at`."""
+
+    at: float
+    entries: tuple[JournalEntry, ...]
+
 
 _HISTORY_FAILURES = {
     "damaged": "The history file is damaged.",
