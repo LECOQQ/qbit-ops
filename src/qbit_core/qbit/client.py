@@ -73,6 +73,7 @@ __all__ = [
     "is_refused_login",
     "is_request_refused",
     "is_unreadable_answer",
+    "keep_answers_plain",
     "send_once",
     "unauthorized_cause",
     "went_unanswered",
@@ -360,6 +361,36 @@ def create_qbit_client(
         raise _connection_failure(error, config, guard) from _shown_cause(error)
 
     return client
+
+
+def keep_answers_plain(client: Any) -> None:
+    """Have `client` hand over the dictionaries and lists qBittorrent sent.
+
+    The library builds an object of its own from each of them, which takes
+    longer than reading them and gives the same values. Those objects also
+    have methods and name two fields otherwise (`reannounce_in`, the `id` of a
+    file): `create_qbit_client` leaves them to the program it gives a client.
+
+    An answer of another shape than asked for is read as the library reads it.
+    """
+    # Asked of the class: asking the client would call a test double.
+    if not hasattr(type(client), "_cast"):
+        return
+    from qbittorrentapi.definitions import Dictionary, List
+
+    convert = client._cast
+
+    def cast(response: Any, response_class: type, **kwargs: Any) -> Any:
+        for built, shape in ((List, list), (Dictionary, dict)):
+            if issubclass(response_class, built):
+                answer = convert(
+                    response, response_class, SIMPLE_RESPONSES=True
+                )
+                if isinstance(answer, shape):
+                    return answer
+        return convert(response, response_class, **kwargs)
+
+    client._cast = cast
 
 
 def _keep_the_api_version(client: Any) -> None:

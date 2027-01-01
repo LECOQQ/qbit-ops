@@ -35,6 +35,7 @@ from qbit_core.features.tracker_status import (
 from qbit_core.qbit.client import (
     RecoverableFailure,
     classify_recoverable_qbit_failure,
+    keep_answers_plain,
 )
 from qbit_core.qbit.client import create_qbit_client as _create_qbit_client
 from qbit_core.qbit.fields import get_optional_int
@@ -88,9 +89,11 @@ def create_qbit_client(
     bound: dict[str, Any] = dict(getattr(_bounds, "given", {}))
     if request_timeout is not None:
         bound["request_timeout"] = request_timeout
-    return _create_qbit_client(
+    client = _create_qbit_client(
         with_password(config or load_qbit_config()), **bound
     )
+    keep_answers_plain(client)
+    return client
 
 
 def tracker_answers(
