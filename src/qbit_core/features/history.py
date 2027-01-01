@@ -13,10 +13,11 @@ belongs to no day.
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
+from functools import cache, lru_cache
 from typing import Any
 from urllib.parse import unquote
 
@@ -688,10 +689,13 @@ def library_reading(
     built = (
         map(build_torrent_snapshot, listed) if snapshots is None else snapshots
     )
+    # The torrents of a tracker repeat its address. Kept for this listing
+    # only: it holds a passkey.
+    host_of, decoded = cache(_announce_host), cache(unquote)
     for item, snapshot in zip(listed, built, strict=True):
         endpoints = item.get("trackers")
         if endpoints is None:
-            urls, every_tracker = _announce_urls(item)
+            urls, every_tracker = _announce_urls(item, host_of, decoded)
         else:
             detailed = True
             urls = [endpoint.get("url") or "" for endpoint in endpoints]
@@ -702,7 +706,7 @@ def library_reading(
         ):
             unregistered.add(snapshot.hash)
             refused_by = _only_host(endpoints)
-        hosts = {_announce_host(url) for url in urls if url}
+        hosts = {host_of(url) for url in urls if url}
         added = snapshot.added_at
         torrents.append(
             TorrentReading(
@@ -764,20 +768,26 @@ def _only_host(endpoints: Iterable[Any]) -> str:
     return kept_host(host) if host else ""
 
 
-def _announce_urls(item: Any) -> tuple[list[str], bool]:
+def _announce_urls(
+    item: Any,
+    host_of: Callable[[str], str | None],
+    decoded: Callable[[str], str],
+) -> tuple[list[str], bool]:
     """The announce URLs a listed torrent names, and whether that is all."""
     magnet = item.get("magnet_uri")
     if isinstance(magnet, str) and magnet.startswith("magnet:"):
         # Web seeds come last, and their address may hold a `&` of its own.
         parts = magnet.partition("&ws=")[0].split("&")
-        urls = [unquote(p[3:]) for p in parts if p.startswith("tr=")]
-        if any(_announce_host(url) for url in urls):
+        urls = [decoded(p[3:]) for p in parts if p.startswith("tr=")]
+        if any(host_of(url) for url in urls):
             return urls, True
     current = item.get("tracker")
     urls = [current] if current else []
     return urls, item.get("trackers_count") == len(urls)
 
 
+# Every listing repeats the names of the one before.
+@lru_cache(maxsize=1 << 15)
 def _label(text: str) -> str:
     """Keep no link, plain or percent-encoded, in a name, category or tag:
     an announce URL carries a passkey.
