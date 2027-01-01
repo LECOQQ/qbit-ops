@@ -2,9 +2,9 @@
 
 Everything here operates on artifacts built into `tmp_path`, never on a
 committed `dist/`. The hermetic checks read the wheel and sdist
-directly; the one test that installs the wheel needs PyPI to resolve
-dependencies and is therefore marked `network`, excluded from
-`make check`/`make check-fast` and run by `make check-dist`.
+directly; the tests that install the wheel or a dependency need PyPI and
+are therefore marked `network`, excluded from `make check`/`make check-fast`
+and run by `make check-dist`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support import without_comments
+from tests.support import declared_client_methods, without_comments
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
@@ -238,6 +238,48 @@ def test_the_entrypoint_works_after_installing_the_built_wheel(
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"qbit-ops {_declared_version()}"
+
+
+@pytest.mark.network
+def test_the_oldest_client_library_accepted_has_every_call(
+    tmp_path: Path,
+) -> None:
+    """An upgrade may keep the `qbittorrent-api` already installed: the
+    lock, always recent, does not tell a floor that is too low."""
+    pyproject = tomllib.loads(
+        (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    declared = pyproject["tool"]["poetry"]["dependencies"]["qbittorrent-api"]
+    oldest = declared.removeprefix(">=")
+    subprocess.run(
+        [
+            *(sys.executable, "-m", "pip", "install", "-q", "--no-deps"),
+            *("--target", str(tmp_path), f"qbittorrent-api=={oldest}"),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1])\n"
+        "import qbittorrentapi\n"
+        "assert qbittorrentapi.__file__.startswith(sys.argv[1])\n"
+        "client = qbittorrentapi.Client\n"
+        "print(*(n for n in sys.argv[2:] if not hasattr(client, n)))\n"
+    )
+
+    result = subprocess.run(
+        [
+            *(sys.executable, "-c", script, str(tmp_path)),
+            *sorted(declared_client_methods()),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert (result.returncode, result.stdout) == (0, "\n"), result.stderr
 
 
 # PyPI proxies every long-description image through its camo service
