@@ -37,7 +37,14 @@ from qbit_core.features.transfer import (
     TransferChanges,
     TransferSettings,
 )
-from qbit_core.features.undo import apply_undo, describe_change, plan_undo
+from qbit_core.features.undo import (
+    RecordedTorrent,
+    UndoPlan,
+    ValueChange,
+    apply_undo,
+    describe_change,
+    plan_undo,
+)
 from qbit_core.qbit.client import (
     create_qbit_client,
     is_error_answer,
@@ -711,6 +718,53 @@ def test_a_program_pauses_and_resumes_once_without_asking_for_it(
     assert outcome.status == "failed"
     assert _MAY_BE_MADE in outcome.error
     assert _sent(web) == [path]
+
+
+_TAG_BACK = ValueChange("tag", before=True, after=False, key="seen")
+_ONE_FILE = torrent_import.TorrentImportCandidate(
+    "one.torrent", b"", "c" * 40, frozenset(), "one"
+)
+_ALL_LIBRARY_WRITES = _LIBRARY_WRITES | {
+    "undo": (
+        lambda _: UndoPlan((RecordedTorrent(_FIRST, "One", (_TAG_BACK,)),)),
+        apply_undo,
+        "torrents/removeTags",
+    ),
+    "pause by hash": (
+        lambda _: [_FIRST],
+        pause_torrents_by_hash,
+        "torrents/stop",
+    ),
+    "resume by hash": (
+        lambda _: [_SECOND],
+        resume_torrents_by_hash,
+        "torrents/start",
+    ),
+    "import": (
+        lambda _: torrent_import.TorrentImportPlan(
+            1, (_ONE_FILE,), (_ONE_FILE,), (), (), ()
+        ),
+        torrent_import.apply_torrent_import,
+        "torrents/add",
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _ALL_LIBRARY_WRITES)
+def test_a_program_signs_in_again_as_often_as_outside_a_change(
+    web: FakeWebApi, write: str
+) -> None:
+    plan, apply, path = _ALL_LIBRARY_WRITES[write]
+    client = _client(web)
+    planned = plan(client)
+    # The change finds no session, then the login that renews it is cut.
+    web.failing = {path: [403], "auth/login": [0]}
+
+    apply(client, planned)
+
+    # A tracker plan has a second torrent, sent after.
+    assert _sent(web)[:2] == [path, path]
+    assert not any(web.failing.values())
 
 
 _LIMITS = SpeedLimits(1024, 2048)
