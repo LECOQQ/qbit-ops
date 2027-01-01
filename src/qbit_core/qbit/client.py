@@ -88,7 +88,7 @@ _BANNED_MESSAGE = (
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 # What a gateway answers with when qBittorrent did not, though the request may
 # have reached it. Cloudflare has its own; its 521, 523, 525 and 526 say that
-# no connection was made.
+# the request never did.
 _GATEWAY_STATUSES = (502, 503, 504, 520, 522, 524)
 # The Web API of qBittorrent 5.2, the first to take an API key.
 _MINIMUM_WEB_API = (2, 14, 1)
@@ -341,6 +341,9 @@ def create_qbit_client(
     if send_while is not None:
         _hear_writes()
         client._request = _checked_at_each_write(client._request, gate.check)
+    if hasattr(type(client), "_request"):  # A test double may have none.
+        # `went_unanswered` tells a read from a change by it.
+        client._request = _never_resent(client._request)
     sign_in: dict[str, Any] = {}
     if sign_in_timeout is not None:
         sign_in["requests_args"] = {"timeout": sign_in_timeout}
