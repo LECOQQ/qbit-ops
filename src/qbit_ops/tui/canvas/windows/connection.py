@@ -33,7 +33,8 @@ from qbit_ops.tui.canvas.sheet import (
 )
 from qbit_ops.tui.canvas.stage import Stage
 from qbit_ops.tui.canvas.window import capped
-from qbit_ops.tui.state import HALTED_REFUSAL, ConnectionState
+from qbit_ops.tui.client_guard import HALTED_REFUSAL
+from qbit_ops.tui.state import ConnectionState
 
 _METHODS = ("User and Password", "API Key")
 # As many lines as the sheet of an 80x24 screen has room for.
