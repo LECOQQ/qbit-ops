@@ -61,6 +61,7 @@ __all__ = [
     "STATE_FILTER_VALUES",
     "Selection",
     "SelectorRanges",
+    "TorrentSelectorError",
     "parse_selector_ranges",
     "SelectionRequest",
     "TorrentFilter",
