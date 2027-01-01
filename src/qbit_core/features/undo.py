@@ -21,6 +21,7 @@ from qbit_core.features.trackers import (
 from qbit_core.qbit.client import (
     failed_change,
     failed_change_text,
+    send_once,
     went_unanswered,
 )
 from qbit_core.qbit.fields import get_active_tracker_urls, get_field
@@ -843,10 +844,11 @@ def apply_undo(client: QbitUndoClient, plan: UndoPlan) -> None:
                 groups.setdefault(group, []).append(torrent.hash)
     failure: RuntimeError | None = None
     try:
-        for (kind, key, value), hashes in groups.items():
-            _restore_value(client, kind, key, value, hashes)
-        for torrent in plan.changes:
-            _restore_trackers(client, torrent)
+        with send_once(client, reads=False):
+            for (kind, key, value), hashes in groups.items():
+                _restore_value(client, kind, key, value, hashes)
+            for torrent in plan.changes:
+                _restore_trackers(client, torrent)
     except Exception as error:
         said = sanitize_tracker_text(failed_change_text(error)).rstrip(".")
         failure = failed_change(

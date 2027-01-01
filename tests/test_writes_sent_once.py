@@ -17,13 +17,26 @@ from qbit_core.features import torrent_import, transfer
 from qbit_core.features.torrents import (
     BulkTorrentActionPlan,
     apply_bulk_torrent_action,
+    pause_torrents_by_hash,
     plan_bulk_torrent_action,
+    resume_torrents_by_hash,
+)
+from qbit_core.features.trackers import (
+    apply_tracker_addition,
+    apply_tracker_passkey_replacement,
+    apply_tracker_removal,
+    apply_tracker_replacement,
+    plan_tracker_addition,
+    plan_tracker_passkey_replacement,
+    plan_tracker_removal,
+    plan_tracker_replacement,
 )
 from qbit_core.features.transfer import (
     SpeedLimits,
     TransferChanges,
     TransferSettings,
 )
+from qbit_core.features.undo import apply_undo, describe_change, plan_undo
 from qbit_core.qbit.client import (
     create_qbit_client,
     is_error_answer,
@@ -31,6 +44,8 @@ from qbit_core.qbit.client import (
     went_unanswered,
 )
 from qbit_core.shared.execution import MutationOperation
+from qbit_core.shared.inspection import select_and_inspect
+from qbit_core.shared.selection import SelectionRequest
 from qbit_ops.changes_store import read_journal, record_and_apply
 from qbit_ops.cli.app import app
 from tests.conftest import ConfigureQbitBackend
@@ -424,8 +439,7 @@ def test_a_torrent_is_said_added_or_not_only_when_nobody_knows(
     batch = torrent_import.plan_torrent_import(client, tmp_path)
     web.failing = {path: list(statuses) for path, statuses in failing.items()}
 
-    with send_once(client):
-        failed = torrent_import.apply_torrent_import(client, batch).failed
+    failed = torrent_import.apply_torrent_import(client, batch).failed
 
     assert len(failed) == 2
     assert all(("may or may not" in f.message) is unknown for f in failed)
@@ -524,6 +538,110 @@ def test_a_refusal_is_told_from_a_lost_answer(
     assert [entry.state for entry in read_journal()] == (
         [] if answered else ["unconfirmed"]
     )
+
+
+def _bulk(action: Any, **asked: Any) -> Callable[[Any], Any]:
+    return lambda client: plan_bulk_torrent_action(
+        client, action, torrent_hash=_FIRST, **asked
+    )
+
+
+def _trackers(plan: Callable[..., Any], *asked: str) -> Callable[[Any], Any]:
+    everything = SelectionRequest(select_all=True)
+    return lambda client: plan(select_and_inspect(client, everything), *asked)
+
+
+# What a program plans, then applies -> the request that makes the change.
+_LIBRARY_WRITES: dict[
+    str, tuple[Callable[[Any], Any], Callable[[Any, Any], object], str]
+] = {
+    "bulk action": (
+        _bulk("tag_add", tags=["iso"]),
+        apply_bulk_torrent_action,
+        "torrents/addTags",
+    ),
+    "delete with data": (
+        _bulk("delete", delete_files=True),
+        apply_bulk_torrent_action,
+        "torrents/delete",
+    ),
+    "tracker added": (
+        _trackers(plan_tracker_addition, _OLD, _NEW),
+        apply_tracker_addition,
+        "torrents/addTrackers",
+    ),
+    "tracker removed": (
+        _trackers(plan_tracker_removal, _OLD),
+        apply_tracker_removal,
+        "torrents/removeTrackers",
+    ),
+    "tracker replaced": (
+        _trackers(plan_tracker_replacement, _OLD, _NEW),
+        apply_tracker_replacement,
+        "torrents/editTracker",
+    ),
+    "passkey": (
+        _trackers(
+            plan_tracker_passkey_replacement,
+            _KEYED.replace(_OLD_KEY, "{passkey}"),
+            _NEW_KEY,
+        ),
+        apply_tracker_passkey_replacement,
+        "torrents/editTracker",
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _LIBRARY_WRITES)
+def test_a_program_sends_a_change_once_without_asking_for_it(
+    web: FakeWebApi, write: str
+) -> None:
+    plan, apply, path = _LIBRARY_WRITES[write]
+    client = _client(web)
+    planned = plan(client)
+    # Once carried out, the same request can be refused.
+    web.failing[path] = [0, 409]
+
+    with pytest.raises(RuntimeError, match=_MAY_BE_MADE) as raised:
+        apply(client, planned)
+
+    assert went_unanswered(raised.value)
+    assert _sent(web) == [path]
+
+
+def test_a_program_sends_an_undo_once_without_asking_for_it(
+    web: FakeWebApi,
+) -> None:
+    client = _client(web)
+    record = describe_change(client, _bulk("tag_add", tags=["iso"])(client))
+    assert record is not None
+    first, *_ = web.answers["torrents/info"]  # type: ignore[misc]
+    first["tags"] = "seen, iso"
+    web.failing["torrents/removeTags"] = [0, 409]
+
+    with pytest.raises(RuntimeError, match=_MAY_BE_MADE):
+        apply_undo(client, plan_undo(client, record))
+
+    assert _sent(web) == ["torrents/removeTags"]
+
+
+@pytest.mark.parametrize(
+    ("change", "torrent_hash", "path"),
+    [
+        (pause_torrents_by_hash, _FIRST, "torrents/stop"),
+        (resume_torrents_by_hash, _SECOND, "torrents/start"),
+    ],
+)
+def test_a_program_pauses_and_resumes_once_without_asking_for_it(
+    web: FakeWebApi, change: Callable[..., Any], torrent_hash: str, path: str
+) -> None:
+    web.failing[path] = [0]
+
+    (outcome,) = change(_client(web), [torrent_hash]).outcomes
+
+    assert outcome.status == "failed"
+    assert _MAY_BE_MADE in outcome.error
+    assert _sent(web) == [path]
 
 
 _LIMITS = SpeedLimits(1024, 2048)

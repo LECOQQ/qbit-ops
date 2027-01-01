@@ -32,6 +32,7 @@ from qbit_core.errors import InvalidInputError, RefusalCode
 from qbit_core.qbit.client import (
     failed_change,
     failed_change_text,
+    send_once,
     went_unanswered,
 )
 from qbit_core.qbit.fields import (
@@ -1321,10 +1322,11 @@ def apply_tracker_addition(
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
         try:
-            client.torrents_add_trackers(
-                torrent_hash=change.hash,
-                urls=plan.target_tracker,
-            )
+            with send_once(client, reads=False):
+                client.torrents_add_trackers(
+                    torrent_hash=change.hash,
+                    urls=plan.target_tracker,
+                )
         except Exception as error:
             raise RuntimeError(
                 "Failed to add tracker to torrent "
@@ -1382,10 +1384,11 @@ def apply_tracker_removal(
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
         try:
-            client.torrents_remove_trackers(
-                torrent_hash=change.hash,
-                urls=list(change.urls),
-            )
+            with send_once(client, reads=False):
+                client.torrents_remove_trackers(
+                    torrent_hash=change.hash,
+                    urls=list(change.urls),
+                )
         except Exception as error:
             raise RuntimeError(
                 "Failed to remove tracker from torrent "
@@ -1493,18 +1496,19 @@ def apply_tracker_replacement(
     """Apply a previously built plan. Mutates exactly `plan.changes`."""
     for change in plan.changes:
         try:
-            if change.replace_url is not None:
-                client.torrents_edit_tracker(
-                    torrent_hash=change.hash,
-                    original_url=change.replace_url,
-                    new_url=plan.target_tracker,
-                )
+            with send_once(client, reads=False):
+                if change.replace_url is not None:
+                    client.torrents_edit_tracker(
+                        torrent_hash=change.hash,
+                        original_url=change.replace_url,
+                        new_url=plan.target_tracker,
+                    )
 
-            if change.remove_urls:
-                client.torrents_remove_trackers(
-                    torrent_hash=change.hash,
-                    urls=list(change.remove_urls),
-                )
+                if change.remove_urls:
+                    client.torrents_remove_trackers(
+                        torrent_hash=change.hash,
+                        urls=list(change.remove_urls),
+                    )
         except Exception as error:
             raise RuntimeError(
                 "Failed to replace tracker on torrent "
@@ -2095,16 +2099,17 @@ def apply_tracker_passkey_replacement(
     failure: RuntimeError | None = None
     for updated, change in enumerate(plan.changes):
         try:
-            for source_url, target_url in change.stale_urls:
-                client.torrents_edit_tracker(
-                    torrent_hash=change.hash,
-                    original_url=source_url,
-                    new_url=target_url,
-                )
-            if change.remove_urls:
-                client.torrents_remove_trackers(
-                    torrent_hash=change.hash, urls=list(change.remove_urls)
-                )
+            with send_once(client, reads=False):
+                for source_url, target_url in change.stale_urls:
+                    client.torrents_edit_tracker(
+                        torrent_hash=change.hash,
+                        original_url=source_url,
+                        new_url=target_url,
+                    )
+                if change.remove_urls:
+                    client.torrents_remove_trackers(
+                        torrent_hash=change.hash, urls=list(change.remove_urls)
+                    )
         except KeyboardInterrupt:
             raise KeyboardInterrupt(
                 f"Interrupted: {updated} of {len(plan.changes)} torrent(s) "
