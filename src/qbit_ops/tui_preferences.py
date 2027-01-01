@@ -43,7 +43,8 @@ class TuiPreferences:
     the size the history file of one instance stays under. `peers_by_country`
     off, the TUI asks no torrent for its peers. `motion` off, nothing moves on
     screen by itself. `open_on` is the title, in lower case, of the page the
-    TUI opens on.
+    TUI opens on. `colours_told` on, the way to every colour over SSH was
+    given.
     """
 
     theme: str = ""
@@ -53,6 +54,7 @@ class TuiPreferences:
     peers_by_country: bool | None = None
     motion: bool | None = None
     open_on: str = ""
+    colours_told: bool | None = None
 
 
 def tui_preferences_path() -> Path:
@@ -72,6 +74,7 @@ def load_tui_preferences() -> TuiPreferences:
     peers = found.get("peers_by_country")
     motion = found.get("motion")
     opens = found.get("open_on")
+    told = found.get("colours_told")
     return TuiPreferences(
         theme=theme if isinstance(theme, str) else "",
         keep_history=keep if keep in KEEP_HISTORY_CHOICES else "",
@@ -88,6 +91,7 @@ def load_tui_preferences() -> TuiPreferences:
         peers_by_country=peers if isinstance(peers, bool) else None,
         motion=motion if isinstance(motion, bool) else None,
         open_on=opens.strip().lower() if isinstance(opens, str) else "",
+        colours_told=told if isinstance(told, bool) else None,
     )
 
 

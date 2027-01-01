@@ -72,9 +72,10 @@ You can also choose a theme in the settings: press `,`.
 
 ## 🌈 Keep every colour over SSH
 
-Over SSH, a theme can look rougher than on this page: the connection does not
-say which colours your terminal shows, and `qbit-ops tui` then keeps to 256.
-Say it yourself:
+Over SSH, Ghostty, kitty, Alacritty and foot are known by their name, and keep
+every colour. In another terminal, a theme can look rougher than on this page:
+the connection does not say which colours it shows, and `qbit-ops tui` then
+keeps to 256 or fewer. Say it yourself:
 
 ```bash
 COLORTERM=truecolor qbit-ops tui
