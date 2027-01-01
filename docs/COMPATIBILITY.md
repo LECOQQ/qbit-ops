@@ -16,6 +16,7 @@ qbit-ops is container-integration tested against these exact versions:
 | 5.2.4 | 2.15.1 | amd64 |
 | 5.3.0 | 2.16.2 | amd64 |
 | 5.3.1 | 2.16.2 | amd64 |
+| 5.3.2 | 2.16.2 | amd64 |
 
 This does **not** mean that every version in between is supported. Compatibility claims must always cite exact tested versions -- never a version range.
 
@@ -38,10 +39,10 @@ An untested version is not automatically incompatible.
 ## 🗑️ Wasted data
 
 The per-torrent figure (`total_wasted` in the torrent list) is listed on
-5.2.3, 5.2.4, 5.3.0 and 5.3.1, and absent from 4.6.7, 5.0.0 and 5.1.4.
+5.2.3, 5.2.4, 5.3.0, 5.3.1 and 5.3.2, and absent from 4.6.7, 5.0.0 and 5.1.4.
 Where it is absent, qbit-ops shows it as unavailable, never `0`, and no
 `--wasted-min` bound matches. The session total
-(`total_wasted_session`) is served by all seven.
+(`total_wasted_session`) is served by all eight.
 
 ## 🐢 Speed limits
 
