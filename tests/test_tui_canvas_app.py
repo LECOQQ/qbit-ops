@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from qbittorrentapi import APIConnectionError, NotFound404Error
+from qbittorrentapi import (
+    APIConnectionError,
+    Forbidden403Error,
+    NotFound404Error,
+)
 from rich.console import Console, RenderableType
 from textual import events
 from textual._compositor import CompositorUpdate
@@ -907,6 +911,32 @@ async def test_a_folder_new_in_use_has_every_folder_read_again_once(
         if call[0] == "app_get_free_space_at_path"
     ]
     assert sorted(asked) == paths
+
+
+async def test_a_folder_new_in_use_that_is_refused_is_asked_for_once(
+    own_state: Path,
+) -> None:
+    client = library_client(
+        api_version="2.16.0", torrents=[torrent(1, save_path="/data")]
+    )
+    client.free_space_at = {"/data": 1, "/new": Forbidden403Error("No")}
+    app = _app(client, refresh_interval=60)
+
+    async with app.run_test(size=SIZE) as pilot:
+        await _until(
+            pilot, lambda: bool(app.controller.state.free_space.current)
+        )
+        client.calls.clear()
+        client.torrents.append(torrent(9, save_path="/new"))
+        app._refresh_library()
+        await _until(
+            pilot, lambda: app.controller.state.free_space.current is None
+        )
+        # Twice what starts the reads that are due.
+        await pilot.pause(2.2)
+
+    asked = [call[0] for call in client.calls]
+    assert asked.count("app_default_save_path") == 1
 
 
 async def test_the_history_is_recorded_and_written_on_the_way_out(
