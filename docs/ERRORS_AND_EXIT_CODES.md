@@ -155,3 +155,11 @@ error says so. Check before you run the command again.
 With an API key there is no login, so no ban. A refused key (`401` or `403`,
 or a qBittorrent older than 5.2) is an authentication error. After a refusal,
 start `status --watch` again by hand. qbit-ops never prints the key.
+
+## 🔒 What stays the same until 2.0
+
+Commands, options, JSON fields and exit codes keep their meaning until
+qbit-ops 2.0. A minor release may add some: ignore a field you do not know.
+
+Two things may change in any release: what is written for people (the tables,
+the messages, the TUI), and [the MCP server](MCP.md), still experimental.

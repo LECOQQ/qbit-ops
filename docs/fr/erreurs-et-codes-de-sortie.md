@@ -4,7 +4,7 @@ description: "Ce que veut dire chaque code de sortie de qbit-ops, ce qui part su
 lang: fr
 translation: ERRORS_AND_EXIT_CODES/
 ---
-<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 4a4de9698262 -->
+<!-- translates: docs/ERRORS_AND_EXIT_CODES.md 14c65f7b7667 -->
 
 # Erreurs et codes de sortie
 
@@ -169,3 +169,13 @@ Avec une clé d'API, il n'y a pas d'identification, donc pas de bannissement.
 Une clé refusée (`401` ou `403`, ou un qBittorrent antérieur à la 5.2) est une
 erreur d'authentification. Après un refus, relancez `status --watch` à la
 main. qbit-ops n'affiche jamais la clé.
+
+## 🔒 Ce qui ne change pas avant la 2.0
+
+Les commandes, les options, les champs JSON et les codes de sortie gardent leur
+sens jusqu'à la 2.0 de qbit-ops. Une version mineure peut en ajouter : ignorez
+un champ que vous ne connaissez pas.
+
+Deux choses peuvent changer à chaque version : ce qui est écrit pour être lu
+(les tableaux, les messages, la TUI) et [le serveur MCP](mcp.md), encore
+expérimental.
