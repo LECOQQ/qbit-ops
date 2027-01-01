@@ -4710,7 +4710,7 @@ def test_no_answer_in_time_at_sign_in_is_no_answer(
         assert _motif_at_sign_in(config, 0.2) == "no answer"
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("status", [502, 503, 504, 520, 522, 524])
 def test_a_gateway_at_sign_in_is_no_answer(fakes: _Fakes, status: int) -> None:
     fakes.plain_front.answers[("POST", _LOGIN)] = (status, b"")
 

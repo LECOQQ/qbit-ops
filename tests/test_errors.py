@@ -1270,6 +1270,7 @@ _CLASSIFIED: dict[str, tuple[Answer, str, bool, bool, bool]] = {
     "502": ((502, "no"), _UNAVAILABLE, True, True, True),
     "503": ((503, "no"), _UNAVAILABLE, True, True, True),
     "504": ((504, "no"), _UNAVAILABLE, True, True, True),
+    "524": ((524, "no"), _UNAVAILABLE, True, True, True),
     "cut": ("cut", _UNAVAILABLE, True, True, True),
     "timeout": ("slow", _UNAVAILABLE, True, True, True),
     "unreadable": (

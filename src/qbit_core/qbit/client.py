@@ -86,8 +86,10 @@ _BANNED_MESSAGE = (
 )
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-# What a gateway answers with when qBittorrent did not.
-_GATEWAY_STATUSES = (502, 503, 504)
+# What a gateway answers with when qBittorrent did not, though the request may
+# have reached it. Cloudflare has its own; its 521, 523, 525 and 526 say that
+# no connection was made.
+_GATEWAY_STATUSES = (502, 503, 504, 520, 522, 524)
 # The Web API of qBittorrent 5.2, the first to take an API key.
 _MINIMUM_WEB_API = (2, 14, 1)
 _WEB_API_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?")
@@ -1301,7 +1303,7 @@ def is_failed_login(error: Exception) -> bool:
 
 def is_error_answer(error: Exception) -> bool:
     """Return whether qBittorrent answered a request with an HTTP error, as
-    opposed to giving no answer, which a gateway's 502, 503 or 504 says."""
+    opposed to giving no answer, which a status of a gateway says."""
     status = getattr(error, "http_status_code", None)
     return (
         isinstance(error, qbittorrentapi.HTTPError)
