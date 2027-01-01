@@ -247,10 +247,8 @@ class Backups:
                     return None
                 # Set first: a restore failing halfway has still changed
                 # things.
-                self._controller.library_owed = True
                 if fresh.plan.tracker_changes:
                     self._controller.trackers_owed = True
-                self._controller.state.journal_failure = None
                 done: list[BackupRestoreResult] = []
 
                 def restore() -> None:

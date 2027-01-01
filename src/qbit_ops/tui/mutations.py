@@ -333,6 +333,17 @@ class DeleteOutcome:
     unanswered: bool = False
 
 
+#: What was read for one preview, with the client it was read from.
+type FreshPreview = (
+    FreshActionPlans
+    | FreshDeletePlans
+    | FreshAddPlan
+    | FreshImportPlan
+    | FreshTrackerPlan
+    | FreshUndoPlan
+)
+
+
 class Mutations:
     """Plan and send the changes of one instance.
 
@@ -361,16 +372,28 @@ class Mutations:
         incomplete: Callable[[], bool] | None = None,
         unanswered: Callable[[], bool] | None = None,
         recorded: Callable[[JournalEntry], None] = lambda entry: None,
+        owes_library: bool = True,
     ) -> bool:
         """`record_and_apply` for a change of the TUI. An internal error
         is asked about last, the journal's own reads done. One met later
         stops the writes still to come (`Haltable`), and the journal keeps
-        what was sent."""
+        what was sent.
+
+        With `owes_library`, the next refresh reads the library whole. What
+        the journal failed at is kept for the screen, in place of an earlier
+        failure, unless `warn` takes it.
+        """
+        # Set first: a call failing halfway has still changed things.
+        if owes_library:
+            self._controller.library_owed = True
+        if warn is None:
+            self._controller.state.journal_failure = None
+            warn = self._keep_journal_failure
         sent = record_and_apply(
             client,
             plan,
             apply_fn,
-            warn=warn or self._keep_journal_failure,
+            warn=warn,
             incomplete=incomplete,
             unanswered=unanswered,
             still_wanted=self._controller.unless_halted(still_wanted),
@@ -500,9 +523,6 @@ class Mutations:
         with self._controller.remote_operation() as client:
             if should_proceed is not None and not should_proceed():
                 return False
-            # Set first: a call failing halfway has still changed things.
-            self._controller.library_owed = True
-            self._controller.state.journal_failure = None
             return self.record_and_apply(
                 client,
                 plan,
@@ -563,11 +583,7 @@ class Mutations:
         self._controller.refuse_halted()
 
         def proceed() -> bool:
-            return still_wanted() and (
-                self._controller.client_identity
-                == shown.client_identity
-                == self._controller.listed_client_identity
-            )
+            return still_wanted() and self._on_one_client(shown)
 
         fresh = self.collect_action_plans(requests, proceed)
         if fresh is None or not proceed():
@@ -669,11 +685,7 @@ class Mutations:
         self._controller.refuse_halted()
 
         def proceed() -> bool:
-            return still_wanted() and (
-                self._controller.client_identity
-                == shown.client_identity
-                == self._controller.listed_client_identity
-            )
+            return still_wanted() and self._on_one_client(shown)
 
         fresh = self.collect_delete_plans(shown.asked, proceed)
         if fresh is None or not proceed():
@@ -695,9 +707,6 @@ class Mutations:
                     applied.append(apply_bulk_torrent_action(client, plan))
                     return applied[0]
 
-                # Set first: a call failing halfway has still changed things.
-                self._controller.library_owed = True
-                self._controller.state.journal_failure = None
                 if not self.record_and_apply(
                     client,
                     plan,
@@ -754,10 +763,7 @@ class Mutations:
         outcome: AddOutcome | None = None
         try:
             with self._controller.remote_operation(still_wanted) as client:
-                if (
-                    self._controller.client_identity != fresh.client_identity
-                    or not self.lists_client_of(fresh)
-                ):
+                if not self._on_one_client(fresh):
                     return None
 
                 def apply() -> AddOutcome:
@@ -772,7 +778,6 @@ class Mutations:
                     )
                     return outcome
 
-                self._controller.state.journal_failure = None
                 self.record_and_apply(
                     client,
                     fresh.plan,
@@ -782,6 +787,7 @@ class Mutations:
                         and outcome.status in ("failed", "pending")
                     ),
                     still_wanted=still_wanted,
+                    owes_library=False,
                 )
                 return outcome
         except AbandonedReadError:
@@ -835,10 +841,7 @@ class Mutations:
         result: TorrentImportResult | None = None
         try:
             with self._controller.remote_operation(still_wanted) as client:
-                if (
-                    self._controller.client_identity != fresh.client_identity
-                    or not self.lists_client_of(fresh)
-                ):
+                if not self._on_one_client(fresh):
                     return None
 
                 def apply() -> TorrentImportResult:
@@ -856,9 +859,6 @@ class Mutations:
                     )
                     return result
 
-                # Set first: a call failing halfway has still added things.
-                self._controller.library_owed = True
-                self._controller.state.journal_failure = None
                 self.record_and_apply(
                     client,
                     fresh.plan,
@@ -873,14 +873,15 @@ class Mutations:
         except AbandonedReadError:
             return None
 
-    def lists_client_of(
-        self,
-        fresh: (
-            FreshAddPlan | FreshImportPlan | FreshTrackerPlan | FreshUndoPlan
-        ),
-    ) -> bool:
+    def lists_client_of(self, fresh: FreshPreview) -> bool:
         """Whether the listing on screen and `fresh` share one client."""
         return fresh.client_identity == self._controller.listed_client_identity
+
+    def _on_one_client(self, shown: FreshPreview) -> bool:
+        """Whether the listing on screen, `shown` and what is sent now share
+        one client."""
+        in_use = self._controller.client_identity
+        return in_use == shown.client_identity and self.lists_client_of(shown)
 
     # -- changing a tracker ---------------------------------------------------
 
@@ -957,11 +958,7 @@ class Mutations:
         self._controller.refuse_halted()
         try:
             with self._controller.remote_operation(still_wanted) as client:
-                if not (
-                    self._controller.client_identity
-                    == shown.client_identity
-                    == self._controller.listed_client_identity
-                ):
+                if not self._on_one_client(shown):
                     return None
                 fresh = self._tracker_plan(client, change)
                 if not fresh.says_the_same(shown):
@@ -970,9 +967,7 @@ class Mutations:
                     return None
                 # Set first: a change failing halfway has still changed
                 # things.
-                self._controller.library_owed = True
                 self._controller.trackers_owed = True
-                self._controller.state.journal_failure = None
                 sent = self.record_and_apply(
                     client,
                     fresh.plan,
@@ -1022,10 +1017,7 @@ class Mutations:
         warnings: list[str] = []
         try:
             with self._controller.remote_operation(still_wanted) as client:
-                if (
-                    self._controller.client_identity != fresh.client_identity
-                    or not self.lists_client_of(fresh)
-                ):
+                if not self._on_one_client(fresh):
                     return None
                 current = reread(entry)
                 if (
@@ -1035,7 +1027,6 @@ class Mutations:
                 ):
                     return UndoOutcome(changed=True)
                 # Set first: a call failing halfway has still changed things.
-                self._controller.library_owed = True
                 if any(
                     change.kind in ("run", "tracker")
                     for torrent in fresh.plan.changes
