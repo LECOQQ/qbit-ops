@@ -345,8 +345,8 @@ not a control.
 
 Versioning is fully automated by [Release Please](https://github.com/googleapis/release-please)
 from [Conventional Commits](https://www.conventionalcommits.org)
-(`feat:` → minor, `fix:` → patch, `feat!:`/`BREAKING CHANGE:` → minor
-while pre-1.0). `qbit_ops.__version__` resolves at runtime via
+(`feat:` → minor, `fix:` → patch, `feat!:`/`BREAKING CHANGE:` → major).
+`qbit_ops.__version__` resolves at runtime via
 `importlib.metadata.version("qbit-ops")`, never by reading
 `pyproject.toml`.
 

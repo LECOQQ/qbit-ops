@@ -13,7 +13,7 @@ TUI (Textual) ──────┘
 `qbit_core` never prints, prompts, or calls `sys.exit`, and a non-UI
 Python consumer can depend on it alone. See the module docstring of
 `qbit_core/__init__.py` for a minimal usage example, and
-[docs/LIBRARY.md](LIBRARY.md) for its public surface and stability policy.
+[docs/LIBRARY.md](LIBRARY.md) for its public surface.
 
 ## 📦 Package layout
 

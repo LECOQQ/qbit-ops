@@ -58,14 +58,13 @@ a caller reads `qbit_core.errors.RefusalCode` in `code` and the values in
 `details`. Not every refusal has a code, the value parsers' for one:
 their message stands as it is, or the caller adds a sentence to it.
 
-## 🔒 Stability
+## 🏷 Versions
 
-- Versions follow the qbit-ops releases (SemVer): from 1.0, a listed name
-  leaves only in a major release, which announces it. A minor release may
-  add an attribute to a listed class, or a value to a listed enumeration:
-  expect one you do not know.
-- Before 1.0, a minor release may change the public surface; the
-  changelog says so under its breaking-change heading.
+- Versions follow the qbit-ops releases. The changelog says, under its
+  breaking-change heading, what changes for a program that imports the
+  library.
+- A release may add an attribute to a listed class, or a value to a listed
+  enumeration: expect one you do not know.
 - Support claims name exact qBittorrent versions
   ([docs/COMPATIBILITY.md](COMPATIBILITY.md)), never a range.
 
