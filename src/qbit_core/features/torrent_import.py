@@ -529,14 +529,15 @@ def apply_torrent_import(
             break
         batch = plan.ready[start : start + IMPORT_BATCH_SIZE]
         try:
-            answer = client.torrents_add(
-                torrent_files=[candidate.torrent_bytes for candidate in batch],
-                save_path=save_path,
-                category=category,
-                tags=list(tags) or None,
-                is_stopped=paused,
-                use_auto_torrent_management=False,
-            )
+            with send_once(client, reads=False):
+                answer = client.torrents_add(
+                    torrent_files=[one.torrent_bytes for one in batch],
+                    save_path=save_path,
+                    category=category,
+                    tags=list(tags) or None,
+                    is_stopped=paused,
+                    use_auto_torrent_management=False,
+                )
         except Exception as error:
             why = _error_message(error, len(batch))
             failed.extend(_refused(batch, why, type(error).__name__))
