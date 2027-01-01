@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from qbit_core.features import history
 from qbit_core.features.history import (
     LibraryReading,
     library_reading,
@@ -1112,6 +1113,30 @@ def test_a_listing_is_let_go_once_written_or_replaced() -> None:
         held = [each() is not None for each in listings]
         # Only one not written yet is still to be read.
         assert held == [False] * (len(held) - 1) + [second in (5, 10)]
+
+
+def _remembered() -> int:
+    """How many answers the functions of the history keep from one listing
+    to the next."""
+    kept = (
+        getattr(each, "cache_info", None) for each in vars(history).values()
+    )
+    return sum(info().currsize for info in kept if info)
+
+
+def test_a_link_is_not_remembered_once_the_listing_is_read() -> None:
+    library_reading([_torrent()], at=NOON)
+    before = _remembered()
+    url = f"https://two.example/{PASSKEY}/announce"
+
+    listing = [_torrent(tracker=url, name=f"Torrent {url}", category=url)]
+    reading = library_reading(listing, at=NOON)
+
+    assert reading.torrents is not None
+    (read,) = reading.torrents
+    assert (read.name, read.category) == ("(link)", "(link)")
+    assert read.trackers == ("two.example",)
+    assert _remembered() == before > 0
 
 
 def test_recorders_of_one_reading_share_the_journal_of_the_day() -> None:
