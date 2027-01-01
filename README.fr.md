@@ -46,7 +46,7 @@ uv tool install "qbit-ops[tui]"            # partout avec Python 3.12+
 Ni Python ni uv pour l'instant ? Le script d'installation apporte les deux :
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v0.11.1/scripts/install.sh | sh # x-release-please-version
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v1.0.0/scripts/install.sh | sh # x-release-please-version
 ```
 
 Ensuite :
