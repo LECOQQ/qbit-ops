@@ -40,6 +40,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from qbit_core.errors import InvalidInputError
 from qbit_core.qbit.client import ends_the_reading
 from qbit_core.qbit.fields import (
     get_active_tracker_urls,
@@ -329,7 +330,7 @@ def select_and_inspect(
     only counted in `unread_torrents`: never read as having no tracker.
     """
     if without_inspection_criteria(request.filters) != request.filters:
-        raise ValueError(
+        raise InvalidInputError(
             "select_and_inspect cannot resolve a tracker filter itself; "
             "narrow the returned Inspection instead."
         )

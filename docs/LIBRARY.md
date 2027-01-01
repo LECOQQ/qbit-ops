@@ -81,6 +81,9 @@ to word in its own terms, and `next_commands` is left empty.
 
 ## 🚨 Errors
 
+A value that cannot be used raises `InvalidInputError`, and a source tracker
+with several addresses `AmbiguousSourceError`.
+
 A request that fails raises an error that `is_qbit_error` recognises, or a
 `QbitCoreError`. An `apply_*` function raises a `RuntimeError` instead, and
 its `__cause__` is the error that `is_qbit_error` and `is_refused_login`

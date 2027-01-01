@@ -845,6 +845,9 @@ def test_trackers_inspect_keeps_one_matching_endpoint_per_line(
     assert alpha != beta
 
 
+_ONE = "https://tracker.example/one"
+
+
 def test_multi_line_messages_written_by_qbit_ops_keep_their_layout(
     runner: CliRunner,
     configure_qbit_backend,
@@ -878,6 +881,41 @@ def test_multi_line_messages_written_by_qbit_ops_keep_their_layout(
     assert "Refusing: 2 distinct identities" in lines[0]
     assert lines[1] == ""
     assert lines[-1].startswith("Choose one with --source-index")
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (
+            ["add-if-present", "--source-index", "9"],
+            "--source-index 9 is out of range: 2 distinct identities found",
+        ),
+        (
+            ["replace", "--source-index", "9"],
+            "--source-index 9 is out of range: 2 distinct identities found",
+        ),
+        (
+            ["replace", "--source-index", "1", "--target", _ONE],
+            "Source and target trackers resolve to the same tracker identity.",
+        ),
+    ],
+)
+def test_a_tracker_plan_refused_is_a_failure_not_a_usage_error(
+    runner: CliRunner, configure_qbit_backend, argv: list[str], said: str
+) -> None:
+    urls = [{"url": url, "status": 2} for url in (_ONE, f"{_ONE}/two")]
+    configure_qbit_backend(
+        client=FakeQbitClient(
+            torrents=[make_torrent()],
+            trackers_by_hash={make_torrent()["hash"]: urls},
+        )
+    )
+    typed = ["--source", "tracker.example", "--target", "https://b.example/a"]
+
+    result = runner.invoke(app, ["trackers", argv[0], *typed, *argv[1:]])
+
+    assert result.exit_code == ExitCode.ERROR
+    assert said in " ".join(result.stderr.split())
 
 
 def test_tui_install_help_keeps_its_own_lines(

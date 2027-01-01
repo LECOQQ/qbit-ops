@@ -5,6 +5,7 @@ import importlib
 import pkgutil
 import time
 import traceback
+from collections.abc import Callable
 from itertools import combinations, permutations
 from typing import Any, get_args
 
@@ -14,6 +15,7 @@ import qbittorrentapi
 import qbit_core
 from qbit_core.errors import InvalidInputError
 from qbit_core.features.trackers import (
+    AmbiguousSourceError,
     PasskeyReplacementPlan,
     TrackerMatchMode,
     TrackerRemovalChange,
@@ -41,7 +43,7 @@ from qbit_core.features.trackers import (
     sanitize_tracker_text,
 )
 from qbit_core.shared.inspection import Inspection, select_and_inspect
-from qbit_core.shared.selection import SelectionRequest
+from qbit_core.shared.selection import SelectionRequest, TorrentFilter
 
 TrackersByHash = dict[str, list[dict[str, Any]]]
 
@@ -738,7 +740,7 @@ def test_replacement_always_leaves_the_target_in_place_of_the_source(
                     match_mode=match_mode,
                     source_index=source_index,
                 )
-            except RuntimeError:
+            except (AmbiguousSourceError, InvalidInputError):
                 continue  # refused: nothing is written
             apply_tracker_replacement(client, plan)
             for change in plan.changes:
@@ -761,7 +763,7 @@ def test_plan_tracker_replacement_rejects_out_of_range_source_index() -> None:
         }
     )
 
-    with pytest.raises(RuntimeError, match="out of range"):
+    with pytest.raises(InvalidInputError, match="out of range"):
         plan_tracker_replacement(
             _inspection(client),
             source_tracker="https://tracker-a.example/announce",
@@ -773,12 +775,42 @@ def test_plan_tracker_replacement_rejects_out_of_range_source_index() -> None:
 def test_replace_tracker_passkey_rejects_template_without_placeholder() -> None:
     client = FakeQbitClient(trackers_by_hash={})
 
-    with pytest.raises(RuntimeError, match="placeholder"):
+    with pytest.raises(InvalidInputError, match="placeholder"):
         plan_tracker_passkey_replacement(
             _inspection(client),
             tracker_template="https://tracker.example/announce",
             new_passkey="new",
         )
+
+
+_BAD_TEMPLATE = "https://tracker.example/{passkey}/{passkey}"
+_TARGET = "https://new.example/announce"
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        lambda read: plan_tracker_addition(read, _BAD_TEMPLATE, _TARGET),
+        lambda read: plan_tracker_removal(read, _BAD_TEMPLATE),
+        lambda read: plan_tracker_replacement(read, _BAD_TEMPLATE, _TARGET),
+        lambda read: plan_tracker_replacement(read, "new.example", _TARGET),
+    ],
+    ids=["addition", "removal", "replacement", "same tracker"],
+)
+def test_what_a_tracker_plan_cannot_take_is_an_invalid_input(
+    refused: Callable[[Any], object],
+) -> None:
+    inspection = _inspection(FakeQbitClient(trackers_by_hash={}))
+
+    with pytest.raises(InvalidInputError):
+        refused(inspection)
+
+
+def test_an_inspection_refuses_a_filter_on_trackers_as_invalid() -> None:
+    request = SelectionRequest(filters=TorrentFilter(trackers=("a.example",)))
+
+    with pytest.raises(InvalidInputError):
+        select_and_inspect(FakeQbitClient(trackers_by_hash={}), request)
 
 
 # The four passkey tests below each exercise one real URL shape, and the

@@ -368,7 +368,7 @@ def add_if_present(
                 )
             except AmbiguousSourceError as error:
                 error_boundary.fail(cli_message(error), keep_layout=True)
-            except RuntimeError as error:
+            except InvalidInputError as error:
                 error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
@@ -1045,7 +1045,7 @@ def replace(
                 )
             except AmbiguousSourceError as error:
                 error_boundary.fail(cli_message(error), keep_layout=True)
-            except RuntimeError as error:
+            except InvalidInputError as error:
                 error_boundary.fail(cli_message(error))
 
     def _apply() -> None:
