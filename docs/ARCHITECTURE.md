@@ -234,7 +234,8 @@ with `torrents_info()`:
   drop it;
 - when qBittorrent answers with a `full_update`, as it does when another
   client shares the session (every client of one API key does);
-- after a mutation made from the TUI;
+- after a mutation made from the TUI, except one added torrent, which the next
+  delta brings;
 - when a delta does not have the expected shape;
 - every 60 seconds (`LIBRARY_REREAD_SECONDS`), because a rename, a speed
   limit or an edited tracker list may reach no delta.
