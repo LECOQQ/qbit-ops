@@ -886,8 +886,7 @@ class TuiController:
         self._reread_library = False
         # Set by a tracker change: its own reading is minutes apart.
         self.trackers_owed = False
-        # Set by a refresh: a save path came in use since the free space was
-        # read.
+        # A save path came in use since the free space was read.
         self.folders_owed = False
         self.state = TuiState()
         # The recorder is not thread-safe: one write or close at a time.
@@ -1223,10 +1222,7 @@ class TuiController:
         self.state.load = read_engine_load(
             result.cache.library.server.server_state
         )
-        read = self.state.free_space.current
-        self.folders_owed = read is not None and bool(
-            unread_paths(self._raw_torrents, read)
-        )
+        self._look_for_new_folders()
         self._recompute_visible()
         self.reconcile_selection()
 
@@ -1568,16 +1564,11 @@ class TuiController:
         )
 
     def collect_free_space(
-        self,
-        still_wanted: Callable[[], bool] = lambda: True,
-        *,
-        only_new: bool = False,
+        self, still_wanted: Callable[[], bool] = lambda: True
     ) -> tuple[DiskFreeSpace, ...] | None:
         """The free space of each save path, as `status` reads it, each path
-        on its own. `None` once `still_wanted` says no. `only_new`: the
-        figures there are stay, and the paths without one are read."""
+        on its own. `None` once `still_wanted` says no."""
         stats = self.state.instance_stats
-        kept = self.state.free_space.current if only_new else None
 
         def wanted() -> bool:
             return self.may_read_data() and still_wanted()
@@ -1590,7 +1581,6 @@ class TuiController:
                 default_path_free=(
                     None if stats is None else stats.free_space_bytes
                 ),
-                kept=kept or (),
             )
         except _AbandonedReadError:
             return None
@@ -1599,6 +1589,13 @@ class TuiController:
     def apply_free_space(self, disks: tuple[DiskFreeSpace, ...] | None) -> None:
         if disks is not None:
             self.state.free_space = Reading(disks)
+            self._look_for_new_folders()
+
+    def _look_for_new_folders(self) -> None:
+        read = self.state.free_space.current
+        self.folders_owed = read is not None and bool(
+            unread_paths(self._raw_torrents, read)
+        )
 
     def collect_space(self) -> SpaceUsage:
         """The listing on screen by save path: no API call."""

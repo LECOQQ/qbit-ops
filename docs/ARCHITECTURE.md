@@ -209,9 +209,9 @@ canvas/palettes.py # the themes
 - `tui/data.py` holds what is read besides the library, each datum known,
   not read yet or unreadable, from the function the matching command uses.
   Trackers are read every 4 minutes, one call per torrent on a server that
-  lists none with the library, free space every 5 minutes, and that of a path
-  new in use, alone, at the next refresh. The undo journal, the space by path
-  and the history file cost no call.
+  lists none with the library, free space every 5 minutes, and at the refresh
+  that finds a path new in use. The undo journal, the space by path and the
+  history file cost no call.
 - A read still under way on quit runs on a thread that does not hold the
   process back.
 - `canvas/data/` is the map, built by `scripts/build_world_map.py` from

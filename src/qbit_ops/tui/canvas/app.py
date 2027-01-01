@@ -771,6 +771,11 @@ class CanvasApp(SafeTraceApp):
             # A change was written: what the page lists is no longer so.
             controller.trackers_owed = False
             self._due.pop((controller, "trackers"), None)
+        if controller.folders_owed and not self._under_way(
+            "free_space", controller
+        ):
+            controller.folders_owed = False
+            self._due.pop((controller, "free_space"), None)
         for name, seconds, collect in (
             ("history", math.inf, controller.collect_history),
             ("changes", CHANGES_SECONDS, controller.collect_changes),
@@ -790,9 +795,6 @@ class CanvasApp(SafeTraceApp):
                 name, collect, controller
             ):
                 self._due[controller, name] = now + seconds
-        if controller.folders_owed:
-            read = partial(controller.collect_free_space, wanted, only_new=True)
-            self._start("free_space", read, controller)
 
     def _apply_data(
         self,

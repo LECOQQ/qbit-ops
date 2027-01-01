@@ -25,6 +25,7 @@ from textual.screen import Screen
 from typer.testing import CliRunner, Result
 
 from qbit_core.features.history import LibraryReading
+from qbit_core.features.space import DiskFreeSpace, free_space_by_disk
 from qbit_ops.cli.app import app as cli
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.config import ConfigError
@@ -863,28 +864,49 @@ async def test_the_data_beside_the_library_enters_the_state(
         assert state.load is not None
 
 
-async def test_a_folder_new_in_use_is_read_at_the_next_refresh_and_alone(
-    own_state: Path,
+async def test_a_folder_new_in_use_has_every_folder_read_again_once(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Figures of two moments would show one disk as two."""
+    answer = FakeQbitClient.app_get_free_space_at_path
+
+    def slowly(client: FakeQbitClient, path: str) -> object:
+        # The library is refreshed while the folders are read.
+        time.sleep(0.4)
+        return answer(client, path)
+
     client = library_client(
-        api_version="2.16.0", torrents=[torrent(1, save_path="/data")]
+        api_version="2.16.0",
+        torrents=[torrent(1, save_path="/data/films")],
     )
-    client.free_space_at = {"/data": 1, "/new": 2}
+    paths = ["/data", "/data/films", "/data/new"]
+    client.free_space_at = dict.fromkeys(paths, 500 * 1024**3)
     app = _app(client, refresh_interval=0.05)
 
-    def free() -> dict[str, int | None]:
-        read = app.controller.state.free_space.value or ()
-        return {disk.path: disk.free_bytes for disk in read}
+    def read() -> tuple[DiskFreeSpace, ...]:
+        return app.controller.state.free_space.value or ()
 
     async with app.run_test(size=SIZE) as pilot:
-        await _until(pilot, lambda: free() == {"/data": 1})
+        await _until(pilot, lambda: len(read()) == 2)
+        monkeypatch.setattr(
+            FakeQbitClient, "app_get_free_space_at_path", slowly
+        )
         client.calls.clear()
-        client.torrents.append(torrent(9, save_path="/new"))
-        await _until(pilot, lambda: len(free()) == 2)
+        client.free_space_at = dict.fromkeys(paths, 498 * 1024**3)
+        client.torrents.append(torrent(9, save_path="/data/new"))
+        await _until(pilot, lambda: len(read()) == 3)
+        # Longer than what starts the reads that are due.
+        await pilot.pause(1.2)
 
-    assert free() == {"/data": 1, "/new": 2}
-    asked = [call for call in client.calls if "path" in call[0]]
-    assert asked == [("app_get_free_space_at_path", (), {"path": "/new"})]
+    assert free_space_by_disk(read()) == (
+        DiskFreeSpace("/data", 498 * 1024**3),
+    )
+    asked = [
+        call[2]["path"]
+        for call in client.calls
+        if call[0] == "app_get_free_space_at_path"
+    ]
+    assert sorted(asked) == paths
 
 
 async def test_the_history_is_recorded_and_written_on_the_way_out(
