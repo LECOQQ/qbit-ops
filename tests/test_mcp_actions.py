@@ -1267,15 +1267,44 @@ def test_a_change_is_sent_once_whatever_comes_back(
     assert len(cutting.changes) == 1
 
 
-def test_a_second_limit_refused_leaves_the_first_in_doubt(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("refused", "status"),
+    [("download", "not_applied"), ("upload", "unknown")],
+)
+def test_a_refused_limit_is_told_from_the_one_taken(
+    monkeypatch: pytest.MonkeyPatch, refused: str, status: str
 ) -> None:
     fake = _serve(monkeypatch)
 
     def refuse(**_: Any) -> None:
         raise RuntimeError("refused")
 
-    monkeypatch.setattr(fake, "torrents_set_upload_limit", refuse)
+    monkeypatch.setattr(fake, f"torrents_set_{refused}_limit", refuse)
+
+    async def use(client: Client) -> Any:
+        previewed = await _preview(
+            client, **_CHANGES["throttle"][0], download_limit="1MB"
+        )
+        return await _apply(client, previewed["plan_id"])
+
+    answer = _run(use, user=_User()).structured_content
+
+    assert answer["status"] == status
+    taken = [name for name, _ in _mutations(fake)]
+    assert taken == ["torrents_set_download_limit"] * (refused == "upload")
+    if taken:
+        assert "took the download limit" in answer["note"]
+
+
+def test_a_second_limit_with_no_answer_leaves_both_in_doubt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _serve(monkeypatch)
+
+    def cut(**_: Any) -> None:
+        raise ConnectionError("cut")
+
+    monkeypatch.setattr(fake, "torrents_set_upload_limit", cut)
 
     async def use(client: Client) -> Any:
         previewed = await _preview(
@@ -1286,6 +1315,7 @@ def test_a_second_limit_refused_leaves_the_first_in_doubt(
     answer = _run(use, user=_User()).structured_content
 
     assert answer["status"] == "unknown"
+    assert "refused" not in answer["note"]
 
 
 def test_a_login_refused_while_sending_is_the_last_thing_sent(

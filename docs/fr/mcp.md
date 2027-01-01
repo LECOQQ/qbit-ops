@@ -4,7 +4,7 @@ description: "Laissez un agent IA consulter votre bibliothèque qBittorrent, et 
 lang: fr
 translation: MCP/
 ---
-<!-- translates: docs/MCP.md e629b334dc45 -->
+<!-- translates: docs/MCP.md aeb1b267fcf9 -->
 
 # MCP (expérimental)
 
@@ -140,7 +140,8 @@ d'emplacement.
   lequel il a été établi.
 - `sent` veut dire que qBittorrent a accepté la demande, pas que le changement
   est confirmé. `unknown` veut dire qu'il a échoué alors que la demande était
-  peut-être partie : elle n'est pas renvoyée.
+  peut-être partie, ou que seule la première de deux limites est passée, ce que
+  dit alors sa `note` : elle n'est pas renvoyée.
 - `not_applied` veut dire que rien n'a changé, et dit pourquoi : vous avez
   répondu non, ou qBittorrent a refusé la demande.
 - Un client qui ne peut pas vous interroger reçoit aussi `not_applied`, avec la
