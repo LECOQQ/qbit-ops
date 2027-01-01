@@ -561,13 +561,15 @@ def test_a_backup_holds_what_the_export_command_writes(
     )
     configure_qbit_backend(client=client)
     monkeypatch.setattr(
-        "qbit_ops.tui.state.load_qbit_config", lambda **_: make_config()
+        "qbit_ops.tui.backup.load_qbit_config", lambda **_: make_config()
     )
     theirs, ours = home_folder / "theirs.json", home_folder / "ours.json"
     result = runner.invoke(app, ["backup", "export", "--output", str(theirs)])
     assert result.exit_code == 0
 
-    summary = TuiController(client_factory=lambda: client).write_backup(ours)
+    summary = TuiController(client_factory=lambda: client).backups.write_backup(
+        ours
+    )
 
     written = [json.loads(each.read_text()) for each in (theirs, ours)]
     for each in written:
@@ -687,7 +689,7 @@ def test_a_file_that_appears_during_the_read_is_kept(
     controller = TuiController(client_factory=lambda: client)
 
     with pytest.raises(BackupExportError, match="exists"):
-        controller.write_backup(target)
+        controller.backups.write_backup(target)
 
     assert target.read_text() == "theirs"
 
@@ -730,7 +732,7 @@ def test_leaving_stops_the_read_of_a_large_library(
     client.torrents_trackers = one  # type: ignore[method-assign]
     controller = TuiController(client_factory=lambda: client)
 
-    held = controller.write_backup(
+    held = controller.backups.write_backup(
         home_folder / "cut.json", lambda: not left[0]
     )
 
@@ -744,13 +746,13 @@ def test_quitting_waits_for_the_file_to_be_written(
 ) -> None:
     daemons: list[bool] = []
     monkeypatch.setattr(
-        "qbit_ops.tui.state.write_export_file",
+        "qbit_ops.tui.backup.write_export_file",
         lambda path, state: daemons.append(threading.current_thread().daemon),
     )
     controller = TuiController(client_factory=library_client)
     # As the application works: on a thread that quitting does not wait for.
     worker = threading.Thread(
-        target=controller.write_backup,
+        target=controller.backups.write_backup,
         args=(home_folder / "held.json",),
         daemon=True,
     )
@@ -1292,7 +1294,7 @@ def test_a_long_address_is_bounded_as_the_preview_is_read(
     path = _backup_file(home_folder, metadata={"qbit_host": address})
     controller = TuiController(client_factory=library_client, host=HOST)
 
-    preview = controller.read_restore_preview(path)
+    preview = controller.backups.read_restore_preview(path)
 
     assert preview is not None and preview.other_address is not None
     assert preview.other_address.startswith("https://seen-first.")
@@ -1307,7 +1309,7 @@ def test_no_separator_stays_in_the_address_of_another_instance(
     path = _backup_file(home_folder, metadata={"qbit_host": address})
     controller = TuiController(client_factory=library_client, host=HOST)
 
-    preview = controller.read_restore_preview(path)
+    preview = controller.backups.read_restore_preview(path)
 
     assert preview is not None and preview.other_address is not None
     assert ".example" in preview.other_address
@@ -1761,7 +1763,7 @@ def test_a_window_taller_than_the_screen_never_restores(
     home_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "qbit_ops.tui.state.foretold",
+        "qbit_ops.tui.backup.foretold",
         lambda *_: ("A note of the plan.",) * 30,
     )
     both = _restoring(_backup_file(home_folder))
@@ -1868,7 +1870,7 @@ def test_leaving_stops_the_preview_of_a_large_library(
         torrents=[{"hash": _hash(n), "trackers": trackers} for n in (1, 2, 3)],
     )
 
-    held = controller.read_restore_preview(path, lambda: not left[0])
+    held = controller.backups.read_restore_preview(path, lambda: not left[0])
 
     assert held is None
     assert client.torrents_trackers_calls == 1
