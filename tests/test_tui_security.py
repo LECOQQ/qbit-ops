@@ -3,8 +3,8 @@
 Mirrors `tests/test_errors.py`'s AST-based approach: a compile-time
 guarantee, not just a runtime test, that TUI modules never import a
 raw-secret-producing helper, an out-of-scope mutation function, or the
-CLI module. A riskier change goes through `tui/state.py` alone, behind its
-preview and its confirmation.
+CLI module. A riskier change goes through `tui/mutations.py` alone, behind
+its preview and its confirmation.
 
 Every gate below inspects *imported names*, never a call-site value --
 see `test_import_scan_cannot_see_a_delete_value_reaching_build_bulk_plan`
@@ -25,6 +25,7 @@ import pytest
 
 import qbit_core.qbit.protocols
 import qbit_ops.tui
+import qbit_ops.tui.mutations
 import qbit_ops.tui.state
 from qbit_core.features.torrents import read_torrent_items
 from qbit_core.shared.execution import (
@@ -32,7 +33,7 @@ from qbit_core.shared.execution import (
     MutationOperation,
     MutationRisk,
 )
-from qbit_ops.tui.state import TuiBulkAction
+from qbit_ops.tui.mutations import TuiBulkAction
 from tests.support import production_python_files
 
 TUI_PACKAGE_DIR = Path(qbit_ops.tui.__file__).parent
@@ -57,7 +58,7 @@ _FORBIDDEN_TRACKERS_NAMES = {
     "apply_tracker_passkey_replacement",
 }
 #: The tracker changes the TUI writes, named one by one, and imported by
-#: `tui/state.py` alone: each is riskier than LOW.
+#: `tui/mutations.py` alone: each is riskier than LOW.
 _TRACKER_CHANGE_NAMES = {
     "plan_tracker_addition",
     "apply_tracker_addition",
@@ -157,16 +158,16 @@ def test_tui_may_only_import_the_two_low_risk_bulk_mutation_functions() -> None:
 
 
 def test_tui_modules_never_import_tracker_mutation_functions() -> None:
-    state = Path(qbit_ops.tui.state.__file__)
+    mutations = Path(qbit_ops.tui.mutations.__file__)
     for path in _tui_module_files():
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
         trackers_names = imports.get("qbit_core.features.trackers", set())
         leaked = trackers_names & _FORBIDDEN_TRACKERS_NAMES
-        if path == state:
+        if path == mutations:
             leaked -= _TRACKER_CHANGE_NAMES
         assert not leaked, (
             f"{path} imports forbidden qbit_core.features.trackers "
-            f"mutation names: {leaked} -- only tui/state.py writes a "
+            f"mutation names: {leaked} -- only tui/mutations.py writes a "
             "tracker change."
         )
 
@@ -180,7 +181,7 @@ def test_a_riskier_change_passes_by_its_reread_preview_and_confirmation() -> (
     appliers = {
         name for name in _TRACKER_CHANGE_NAMES if name.startswith("apply_")
     }
-    source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    source = Path(qbit_ops.tui.mutations.__file__).read_text(encoding="utf-8")
     naming = {
         function.name
         for function in ast.walk(ast.parse(source))
@@ -222,7 +223,7 @@ def test_a_delete_passes_by_its_reread_preview_and_confirmation() -> None:
     asked = {function.name for function, _ in _tui_calls_to("_delete_plan")}
     assert asked == {"collect_delete_plans"}
 
-    source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
+    source = Path(qbit_ops.tui.mutations.__file__).read_text(encoding="utf-8")
     applying = {
         function.name: function
         for function in ast.walk(ast.parse(source))
@@ -383,7 +384,7 @@ def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
         "getattr(client, 'torrents_add_trackers')(torrent_hash, url)",
         "client.torrents_delete(delete_files=True, torrent_hashes=found)",
         "state.apply_tracker_removal(client, plan)",
-        "from qbit_ops.tui.state import apply_tracker_removal",
+        "from qbit_ops.tui.mutations import apply_tracker_removal",
         "import_module('qbit_core.features.trackers')",
         "from qbit_core.features import transfer",
         "from qbit_ops.tui.state import set_alternative_mode",
@@ -429,9 +430,10 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     them. This checks the *shape* of every imported name instead --
     anything that looks like a planner or an applier must be one of the
     sanctioned functions: the bulk pair, the pair that adds a torrent,
-    the pair that undoes a change, and in `tui/state.py` alone the tracker
-    changes. `inspected` is asserted non-zero so a module filter that
-    stops matching anything cannot pass this vacuously."""
+    the pair that undoes a change, in `tui/mutations.py` alone the tracker
+    changes, and in `tui/state.py` alone the mode and the restore.
+    `inspected` is asserted non-zero so a module filter that stops matching
+    anything cannot pass this vacuously."""
     allowed = {
         "qbit_core.features.torrents.apply_bulk_torrent_action",
         "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
@@ -440,20 +442,23 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
         "qbit_core.features.undo.apply_undo",
         "qbit_core.features.undo.plan_undo",
     }
-    state = Path(qbit_ops.tui.__file__).parent / "state.py"
-    allowed_in_state = {
-        "qbit_core.features.trackers.plan_tracker_addition",
-        "qbit_core.features.trackers.apply_tracker_addition",
-        "qbit_core.features.trackers.plan_tracker_removal",
-        "qbit_core.features.trackers.apply_tracker_removal",
-        "qbit_core.features.trackers.plan_tracker_replacement",
-        "qbit_core.features.trackers.apply_tracker_replacement",
-        "qbit_core.features.trackers.plan_passkey_rotation",
-        "qbit_core.features.trackers.apply_tracker_passkey_replacement",
-        "qbit_core.features.torrent_import.apply_torrent_import",
-        "qbit_core.features.transfer.set_alternative_mode",
-        "qbit_core.features.backup.plan_backup_restore",
-        "qbit_core.features.backup.apply_backup_restore",
+    allowed_in = {
+        "mutations.py": {
+            "qbit_core.features.trackers.plan_tracker_addition",
+            "qbit_core.features.trackers.apply_tracker_addition",
+            "qbit_core.features.trackers.plan_tracker_removal",
+            "qbit_core.features.trackers.apply_tracker_removal",
+            "qbit_core.features.trackers.plan_tracker_replacement",
+            "qbit_core.features.trackers.apply_tracker_replacement",
+            "qbit_core.features.trackers.plan_passkey_rotation",
+            "qbit_core.features.trackers.apply_tracker_passkey_replacement",
+            "qbit_core.features.torrent_import.apply_torrent_import",
+        },
+        "state.py": {
+            "qbit_core.features.transfer.set_alternative_mode",
+            "qbit_core.features.backup.plan_backup_restore",
+            "qbit_core.features.backup.apply_backup_restore",
+        },
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
@@ -463,6 +468,9 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     assert tui_files, "expected at least one .py file under qbit_ops/tui/"
 
     for path in tui_files:
+        allowed_here = allowed | allowed_in.get(
+            str(path.relative_to(TUI_PACKAGE_DIR)), set()
+        )
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or not node.module:
@@ -472,9 +480,7 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
             for alias in node.names:
                 inspected += 1
                 name = f"{node.module}.{alias.name}"
-                if name in allowed:
-                    continue
-                if path == state and name in allowed_in_state:
+                if name in allowed_here:
                     continue
                 if alias.name.startswith(prefixes):
                     offenders.add(name)
@@ -506,14 +512,14 @@ def test_import_scan_cannot_see_a_delete_value_reaching_build_bulk_plan() -> (
     None
 ):
     """Proof that AST-based import scanning is structurally blind to a
-    value smuggled past `TuiController.build_bulk_plan`'s own typing --
+    value smuggled past `Mutations.build_bulk_plan`'s own typing --
     see `tests/test_tui_state.py::
     test_build_bulk_plan_refuses_a_delete_action_smuggled_past_typing`
     for the runtime guard that actually refuses it."""
     source = (
         "from qbit_ops.tui.state import TuiController\n\n"
         "def unsafe(controller: TuiController, torrent_hash: str) -> None:\n"
-        "    controller.build_bulk_plan('delete', (torrent_hash,))\n"
+        "    controller.mutations.build_bulk_plan('delete', (torrent_hash,))\n"
     )
     imports = _imported_names_by_module(source)
     torrents_names = imports.get("qbit_core.features.torrents", set())
@@ -558,7 +564,7 @@ def test_a_plan_is_only_built_from_a_fresh_aim_read() -> None:
     (torrents,) = [k.value for k in reads[0][1].keywords if k.arg == "torrents"]
     assert ast.unparse(torrents) == "read_torrent_items(client)"
     # that name is the feature's read, and it asks the server every time
-    assert qbit_ops.tui.state.read_torrent_items is read_torrent_items
+    assert qbit_ops.tui.mutations.read_torrent_items is read_torrent_items
     client = MagicMock()
     client.torrents_info.side_effect = [["first"], ["second"]]
     assert read_torrent_items(client) == ["first"]
@@ -567,14 +573,15 @@ def test_a_plan_is_only_built_from_a_fresh_aim_read() -> None:
 
 def test_tui_state_module_never_imports_textual() -> None:
     """Must stay importable and testable without a terminal, unlike
-    `app.py`."""
-    # The file itself names no textual import, even inside a function.
-    source = Path(qbit_ops.tui.state.__file__).read_text(encoding="utf-8")
-    imports = _imported_names_by_module(source)
-    assert not any(
-        module == "textual" or module.startswith("textual.")
-        for module in imports
-    )
+    `app.py`, and so must what it is made of."""
+    # The files themselves name no textual import, even inside a function.
+    for name in ("state.py", "mutations.py", "client_guard.py", "data.py"):
+        source = (TUI_PACKAGE_DIR / name).read_text(encoding="utf-8")
+        imports = _imported_names_by_module(source)
+        assert not any(
+            module == "textual" or module.startswith("textual.")
+            for module in imports
+        ), name
     # A fresh interpreter where `import textual` fails, indirect ones too.
     script = (
         "import sys; sys.modules['textual'] = None; import qbit_ops.tui.state"

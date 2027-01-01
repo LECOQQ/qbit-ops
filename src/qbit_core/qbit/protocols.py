@@ -241,7 +241,7 @@ class QbitBulkTorrentMutator(
 ):
     """Every action `apply_bulk_torrent_action` can reach, and the reads a
     delete with data judges first; not itself a TUI-safety boundary (see
-    `qbit_ops.tui.state.TuiController.build_bulk_plan`). Use
+    `qbit_ops.tui.mutations.Mutations.build_bulk_plan`). Use
     `QbitTorrentMutator` instead wherever a caller itself must stay
     provably restricted to LOW-risk mutations.
     """

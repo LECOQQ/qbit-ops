@@ -40,7 +40,7 @@ from qbit_ops.history_store import (
     load_history,
     read_visit,
 )
-from qbit_ops.tui import state
+from qbit_ops.tui import mutations, state
 from qbit_ops.tui.canvas.app import CanvasApp, run_canvas
 from qbit_ops.tui.canvas.frame import Frame, width_of
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
@@ -354,7 +354,7 @@ async def test_a_pipe_given_to_add_does_not_hold_the_next_work(
     info = {"name": "a", "length": 1, "piece length": 1, "pieces": b"0" * 20}
     (folder / "a.torrent").write_bytes(bencode({"info": info}))
     ended: list[Path] = []
-    real = state.read_torrent_import
+    real = mutations.read_torrent_import
 
     def read(source: Path, **options: Any) -> Any:
         try:
@@ -362,7 +362,7 @@ async def test_a_pipe_given_to_add_does_not_hold_the_next_work(
         finally:
             ended.append(source)
 
-    monkeypatch.setattr(state, "read_torrent_import", read)
+    monkeypatch.setattr(mutations, "read_torrent_import", read)
     app = _app(library_client())
     async with app.run_test(size=SIZE) as pilot:
         try:

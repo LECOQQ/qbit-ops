@@ -1052,7 +1052,7 @@ def test_each_file_list_is_read_on_its_own(
     shell = shell_on(client)
     _read(shell)
     controller = shell.stage.controller
-    lend, listing = controller._remote_operation, client.torrents_files
+    lend, listing = controller.remote_operation, client.torrents_files
     # How many lists each borrowing of the client read.
     turns: list[int] = []
 
@@ -1066,7 +1066,7 @@ def test_each_file_list_is_read_on_its_own(
         turns[-1] += 1
         return listing(torrent_hash)
 
-    monkeypatch.setattr(controller, "_remote_operation", lending)
+    monkeypatch.setattr(controller, "remote_operation", lending)
     monkeypatch.setattr(client, "torrents_files", listed)
 
     freed = controller.collect_freed(_FOUR)

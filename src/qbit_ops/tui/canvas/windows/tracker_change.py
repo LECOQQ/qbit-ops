@@ -69,7 +69,7 @@ from qbit_ops.tui.canvas.windows.change import (
     ranked,
     stepped,
 )
-from qbit_ops.tui.state import FreshTrackerPlan, TrackerChange
+from qbit_ops.tui.mutations import FreshTrackerPlan, TrackerChange
 
 #: Seconds without a key before the instance is asked about a change.
 _PAUSE = 0.5
@@ -154,19 +154,21 @@ class _Change:
         self, change: TrackerChange
     ) -> Callable[[], FreshTrackerPlan | None]:
         controller = self.stage.controller
-        return lambda: controller.collect_tracker_plan(change, self._is_wanted)
+        return lambda: controller.mutations.collect_tracker_plan(
+            change, self._is_wanted
+        )
 
     def _tracker_sender(
         self, shown: FreshTrackerPlan, change: TrackerChange
     ) -> Callable[[], Any]:
-        return lambda: self.stage.controller.apply_tracker_plan(
+        return lambda: self.stage.controller.mutations.apply_tracker_plan(
             shown, change, self._is_wanted
         )
 
     def current(self) -> bool:
         """Whether what was read is of the instance the page shows."""
-        controller = self.stage.controller
-        return self.shown is not None and controller.lists_client_of(self.shown)
+        mutations = self.stage.controller.mutations
+        return self.shown is not None and mutations.lists_client_of(self.shown)
 
     def pace(self) -> float:
         return MOVING if self._ask_at < float("inf") else STILL
@@ -319,7 +321,7 @@ class _ChangeTogether(_Change):
     def current(self) -> bool:
         shown = self.shown
         return isinstance(shown, _Across) and all(
-            part.member.controller.lists_client_of(part.shown)
+            part.member.controller.mutations.lists_client_of(part.shown)
             for part in shown.parts
             if part.shown is not None
         )
@@ -341,7 +343,7 @@ class _ChangeTogether(_Change):
             refused: list[Exception] = []
             for member in self._members:
                 try:
-                    shown = member.controller.collect_tracker_plan(
+                    shown = member.controller.mutations.collect_tracker_plan(
                         change, self._is_wanted
                     )
                 except Exception as error:
@@ -374,8 +376,9 @@ class _ChangeTogether(_Change):
                     continue
                 if not fresh.plan.changes:
                     continue
+                mutations = part.member.controller.mutations
                 try:
-                    outcome = part.member.controller.apply_tracker_plan(
+                    outcome = mutations.apply_tracker_plan(
                         fresh, change, self._is_wanted, entries.append
                     )
                 except Exception as error:

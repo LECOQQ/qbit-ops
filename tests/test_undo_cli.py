@@ -678,7 +678,7 @@ def test_a_change_applied_from_the_tui_is_journaled_too(
     controller.refresh()
     plan = _aim(controller, "pause", ("a",))
 
-    assert controller.apply_bulk_plan(plan)
+    assert controller.mutations.apply_bulk_plan(plan)
 
     assert states(client) == ["stoppedUP"]
     if writable:

@@ -366,11 +366,11 @@ def test_a_plan_is_never_sent_to_another_client() -> None:
     clients = iter([first, second])
     controller = TuiController(client_factory=lambda: next(clients), host=HOST)
     controller.refresh()
-    fresh = controller.collect_add_plan(MAGNET, None, None)
+    fresh = controller.mutations.collect_add_plan(MAGNET, None, None)
     controller.reset_connection(HOST)
     controller.collect_instance_lists()
 
-    outcome = controller.apply_add_plan(
+    outcome = controller.mutations.apply_add_plan(
         fresh, category=None, save_path=None, tags=(), stopped=False
     )
 
@@ -386,20 +386,20 @@ def test_a_plan_read_by_one_controller_is_refused_by_another(
     other = TuiController(client_factory=lambda: nas, host=HOST)
     first.refresh()
     other.refresh()
-    one = first.collect_add_plan(MAGNET, None, None)
-    folder = first.collect_import_plan(str(_folder(tmp_path)))
+    one = first.mutations.collect_add_plan(MAGNET, None, None)
+    folder = first.mutations.collect_import_plan(str(_folder(tmp_path)))
     assert folder is not None
 
-    outcome = other.apply_add_plan(
+    outcome = other.mutations.apply_add_plan(
         one, category=None, save_path=None, tags=(), stopped=True
     )
-    result = other.apply_import_plan(
+    result = other.mutations.apply_import_plan(
         folder, category=None, save_path=None, tags=(), stopped=True
     )
 
     assert _sent(home) == _sent(nas) == []
     assert (outcome, result) == (None, None)
-    assert not other.lists_client_of(one)
+    assert not other.mutations.lists_client_of(one)
 
 
 def test_nothing_is_added_to_an_instance_the_page_does_not_show() -> None:
@@ -418,9 +418,9 @@ def test_nothing_is_added_to_an_instance_the_page_does_not_show() -> None:
     wait(shell, 1)
     assert len(asked) == 2
 
-    fresh = controller.collect_add_plan(MAGNET, None, None)
+    fresh = controller.mutations.collect_add_plan(MAGNET, None, None)
     assert (
-        controller.apply_add_plan(
+        controller.mutations.apply_add_plan(
             fresh, category=None, save_path=None, tags=(), stopped=False
         )
         is None
@@ -1286,12 +1286,12 @@ def test_a_folder_read_by_another_client_is_not_sent(tmp_path: Path) -> None:
     clients = iter([first, second])
     controller = TuiController(client_factory=lambda: next(clients), host=HOST)
     controller.refresh()
-    fresh = controller.collect_import_plan(str(_folder(tmp_path)))
+    fresh = controller.mutations.collect_import_plan(str(_folder(tmp_path)))
     assert fresh is not None
     controller.reset_connection(HOST)
     controller.collect_instance_lists()
 
-    result = controller.apply_import_plan(
+    result = controller.mutations.apply_import_plan(
         fresh, category=None, save_path=None, tags=(), stopped=True
     )
 

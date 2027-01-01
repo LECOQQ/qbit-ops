@@ -55,12 +55,8 @@ from qbit_ops.tui.canvas.windows.change import (
     troubles,
     unsent,
 )
-from qbit_ops.tui.state import (
-    DeleteChoice,
-    DeleteOutcome,
-    FreshDeletePlans,
-    TuiController,
-)
+from qbit_ops.tui.mutations import DeleteChoice, DeleteOutcome, FreshDeletePlans
+from qbit_ops.tui.state import TuiController
 
 #: Names listed before the others are only counted.
 _NAMES = 4
@@ -178,13 +174,13 @@ class Deletion(_Unlinking, Sending[str, FreshDeletePlans, DeleteOutcome]):
 
     def _collect(self, asked: tuple[str, ...]) -> FreshDeletePlans | None:
         controller = self._stage.controller
-        return controller.collect_delete_plans(asked, self._wanted)
+        return controller.mutations.collect_delete_plans(asked, self._wanted)
 
     def _sender(
         self, shown: FreshDeletePlans, asked: tuple[str, ...]
     ) -> Callable[[], DeleteOutcome | None]:
         controller, choice = self._stage.controller, self._choice
-        return lambda: controller.apply_delete_plan(
+        return lambda: controller.mutations.apply_delete_plan(
             shown, choice, self._wanted, self._links_hold
         )
 
@@ -260,7 +256,7 @@ class GroupedDeletion(
     def _read_one(
         self, controller: TuiController, asked: tuple[str, ...]
     ) -> FreshDeletePlans | None:
-        return controller.collect_delete_plans(asked, self._wanted)
+        return controller.mutations.collect_delete_plans(asked, self._wanted)
 
     def _send_share(
         self, controller: TuiController, part: Part[str, FreshDeletePlans]
@@ -270,7 +266,7 @@ class GroupedDeletion(
         # Where nothing is shared, deleting the files deletes all of them.
         if choice == "shared" and part.fresh.shared_too is None:
             choice = "files"
-        return controller.apply_delete_plan(
+        return controller.mutations.apply_delete_plan(
             part.fresh, choice, self._wanted, self._links_hold
         )
 

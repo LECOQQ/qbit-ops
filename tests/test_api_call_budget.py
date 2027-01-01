@@ -819,7 +819,9 @@ def test_the_tui_stays_within_its_refresh_budget(torrents: int) -> None:
     assert _calls_of(client, controller.refresh) == TUI_FIRST_CYCLE
     assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
     assert _calls_of(client, controller.refresh) == TUI_NEXT_CYCLE
-    assert _calls_of(client, controller.collect_aim_read) == TUI_PREVIEW
+    assert (
+        _calls_of(client, controller.mutations.collect_aim_read) == TUI_PREVIEW
+    )
 
 
 async def _canvas_idle(app: CanvasApp, pilot: Pilot[None]) -> None:
