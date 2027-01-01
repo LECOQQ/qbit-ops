@@ -86,6 +86,9 @@ def may_draw_more_colours(environ: Mapping[str, str]) -> bool:
         sys.platform != "win32"
         and ("SSH_CONNECTION" in environ or "SSH_TTY" in environ)
         and environ.get("TERM") != "dumb"
+        # `screen` 4 draws no 24-bit colour; `tmux` turns it into what its
+        # terminal draws.
+        and "STY" not in environ
         and not any(name in environ for name in _COLOUR_ANSWERS)
     )
 
