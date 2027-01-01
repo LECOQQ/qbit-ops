@@ -19,6 +19,7 @@ from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
 from qbit_ops.cli.rendering import print_line, print_notice
+from qbit_ops.cli.wording import on_selected_instance
 from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
@@ -71,9 +72,10 @@ def draws_full_colour(environ: Mapping[str, str]) -> bool:
 
 def may_draw_more_colours(environ: Mapping[str, str]) -> bool:
     """Whether the terminal may draw more colours than Textual can tell:
-    SSH passes `TERM`, but not `COLORTERM`."""
+    SSH passes `TERM`, but not `COLORTERM`. Windows is asked itself."""
     return (
-        ("SSH_CONNECTION" in environ or "SSH_TTY" in environ)
+        sys.platform != "win32"
+        and ("SSH_CONNECTION" in environ or "SSH_TTY" in environ)
         and environ.get("TERM") != "dumb"
         and not any(name in environ for name in _COLOUR_ANSWERS)
     )
@@ -226,4 +228,5 @@ def _tell_of_colours() -> None:
             "Over SSH, the TUI cannot tell which colours your terminal "
             "draws, and keeps to a few. If they looked rough, try:"
         )
-        print_line("  COLORTERM=truecolor qbit-ops tui")
+        again = on_selected_instance("qbit-ops tui")
+        print_line(f"  COLORTERM=truecolor {again}")
