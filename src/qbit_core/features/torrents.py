@@ -19,7 +19,7 @@ from difflib import get_close_matches
 from enum import StrEnum
 from typing import Any, Literal, assert_never
 
-from qbit_core.errors import InvalidInputError, RefusalCode
+from qbit_core.errors import InvalidInputError, RefusalCode, require_non_blank
 from qbit_core.features.category_moves import (
     CategoryMoves,
     judge_category_moves,
@@ -894,6 +894,17 @@ def select_torrents_for_mutation(
     return selection
 
 
+def _refuse_unnamed(
+    action: TorrentBulkAction, category: str | None, tags: tuple[str, ...]
+) -> None:
+    """Refuse a change which names no tag or category: qBittorrent takes no
+    tag for every tag, and a blank category for none."""
+    if action in ("tag_add", "tag_remove") and not tags:
+        raise InvalidInputError(NO_TAG_NAME_MESSAGE)
+    if action == "category_set":
+        require_non_blank(category or "", field_name="category")
+
+
 def plan_bulk_torrent_action(
     client: Any,
     action: TorrentBulkAction,
@@ -921,7 +932,8 @@ def plan_bulk_torrent_action(
     while an unmatched hash resolves to zero selected torrents, same as
     any other filter that matches nothing. `delete_files` is only
     meaningful for `action="delete"`; `category` for `"category_set"`;
-    `tags` for `"tag_add"`/`"tag_remove"`.
+    `tags` for `"tag_add"`/`"tag_remove"`. Each of these three raises
+    `InvalidInputError` before any request when its value is missing.
 
     `category_needs_creation` is the caller's answer from
     `resolve_category_availability`; planning does not work it out. See
@@ -945,6 +957,8 @@ def plan_bulk_torrent_action(
     `judge_delete_files` bounds. `delete_shared_files` overrides the
     keeping; it must be asked for by name.
     """
+    normalized_tags = normalize_tags(tags)
+    _refuse_unnamed(action, category, normalized_tags)
     with_data = action == "delete" and delete_files
     needs_listing = with_data or action in _CATEGORY_ACTIONS
     recorder = _ListingRecorder(client) if needs_listing else None
@@ -957,7 +971,6 @@ def plan_bulk_torrent_action(
         listed=listed,
     )
 
-    normalized_tags = normalize_tags(tags)
     changes: list[BulkTorrentChange] = []
     skips: list[BulkTorrentSkip] = []
 
@@ -1144,10 +1157,11 @@ def build_bulk_action_plan_from_snapshot(
     `already_at_limit` -- an already-satisfied torrent would look like a
     real change.
     """
+    normalized_tags = normalize_tags(tags)
+    _refuse_unnamed(action, category, normalized_tags)
     by_hash: dict[str, Any] = {
         get_field_as_string(item, "hash").lower(): item for item in raw_torrents
     }
-    normalized_tags = normalize_tags(tags)
 
     changes: list[BulkTorrentChange] = []
     skips: list[BulkTorrentSkip] = []
