@@ -29,8 +29,6 @@ listed here.
 | `qbit_core.features.trackers` | inspect and export tracker usage (`inspect_tracker`, `export_tracker_state`), plan a tracker change (`plan_tracker_addition`, `TrackerAdditionPlan`, `plan_tracker_removal`, `TrackerRemovalPlan`, `plan_tracker_replacement`, `TrackerReplacementPlan`, `plan_tracker_passkey_replacement`, `PasskeyReplacementPlan`, `TrackerMatchMode`, `AmbiguousSourceError`), apply it (`apply_tracker_addition`, `apply_tracker_removal`, `apply_tracker_replacement`, `apply_tracker_passkey_replacement`), redact an announce URL (`redact_tracker_identity`) |
 | `qbit_core.features.undo` | describe what a change alters before applying it (`describe_change`, `ChangeRecord`, `RecordedTorrent`, `ValueChange`), plan and apply its undo (`plan_undo`, `UndoPlan`, `apply_undo`, `QbitUndoClient`); the caller keeps the records |
 | `qbit_core.features.status` | read a snapshot of the instance (`collect_status_snapshot`, `StatusSnapshot`), watch it (`watch_status`), render it (`snapshot_to_json_dict`, `snapshot_to_csv_rows`) |
-| `qbit_core.features.explain` | explain the state of a torrent or a tracker (`explain_torrent_by_hash`, `explain_torrent`, `explain_tracker`, `ExplanationReport`) as findings with their evidence and what to do next (`NextAction`) |
-| `qbit_core.features.history` | turn two readings of a library into the amounts sent and received and dated events (`library_reading`, `LibraryReading`, `advance`, `RecorderState`, `Step`), keep them in memory (`RecordedHistory`, `record`) and report them (`report_history`, `HistoryGrouping`, `HistoryReport`, `history_report_to_dict`, `history_report_to_csv`); it keeps no file |
 | `qbit_core.qbit.client` | tell an error of qBittorrent from another (`is_qbit_error`), a refused login from a refused request (`is_refused_login`), and a change that may still have been made (`went_unanswered`) |
 | `qbit_core.qbit.protocols` | the client the functions above are typed against (`QbitTransferReader`, `QbitTransferSettingsReader`, `QbitTransferSettingsMutator`, `QbitBulkTorrentMutator`, `QbitTrackerMutator`) |
 | `qbit_core.shared.inspection` | read the trackers a tracker change is planned from (`select_and_inspect`, `Inspection`) |
@@ -39,12 +37,7 @@ listed here.
 | `qbit_core.shared.torrent_states` | one torrent as listed (`TorrentSnapshot`) |
 
 The public attributes of a listed class are part of it. An attribute may
-hold a type that is not listed: read it there, do not import it. Of
-`RecorderState`, `RecordedHistory` and `Step`, only the way from one
-function to the next is part of it: `RecordedHistory()` starts empty, its
-`state` is what `advance` takes, `record` adds the `Step` to it. What else
-they hold may change in any release. `library_reading` takes what
-`read_torrent_items` returns, not snapshots.
+hold a type that is not listed: read it there, do not import it.
 
 After its first parameter, call a function with the parameters by name:
 their order may change.
@@ -54,9 +47,7 @@ These serve the commands of qbit-ops alone, and stay internal:
 - `not_hardlinked` of `build_torrent_filter` and of `TorrentFilter`;
 - `listed` of `plan_bulk_torrent_action` and of `SelectionRequest`;
 - `send_while` and `sign_in_timeout` of `create_qbit_client`;
-- `target_templated` of `plan_tracker_replacement`;
-- `snapshots` of `library_reading`;
-- `on_unread` of `explain_tracker`.
+- `target_templated` of `plan_tracker_replacement`.
 
 `tests/test_qbit_core_public_surface.py` fails when a listed name is no
 longer in its module, and when the signature of a listed function holds a
@@ -65,9 +56,7 @@ type that is not listed.
 No message names a command-line flag. To word a refusal in its own terms,
 a caller reads `qbit_core.errors.RefusalCode` in `code` and the values in
 `details`. Not every refusal has a code, the value parsers' for one:
-their message stands as it is, or the caller adds a sentence to it. An
-explanation finding names what to do next in `next_steps`, for the caller
-to word in its own terms, and `next_commands` is left empty.
+their message stands as it is, or the caller adds a sentence to it.
 
 ## 🔒 Stability
 

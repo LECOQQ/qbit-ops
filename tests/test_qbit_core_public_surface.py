@@ -29,7 +29,6 @@ LIBRARY_PAGE = Path(__file__).parent.parent / "docs" / "LIBRARY.md"
 _UNLISTED_TYPES = {
     "ListedHash": "the `listed` parameter serves `--hashes-from` alone",
     "NotHardlinked": "`not_hardlinked` serves `--not-hardlinked` alone",
-    "TrackerStatusReport": "`on_unread` serves a note of the command alone",
     "_SettingsRestorer": "the two listed settings protocols at once",
 }
 
