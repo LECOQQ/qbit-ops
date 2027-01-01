@@ -1190,6 +1190,9 @@ def cutting(monkeypatch: pytest.MonkeyPatch) -> Iterator[_CuttingServer]:
     [
         (0, "unknown"),
         (503, "unknown"),
+        (520, "unknown"),
+        (522, "unknown"),
+        (524, "unknown"),
         (409, "not_applied"),
         (500, "not_applied"),
     ],

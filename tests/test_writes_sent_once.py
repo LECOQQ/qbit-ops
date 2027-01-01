@@ -371,6 +371,7 @@ def test_a_restore_sends_each_change_once_and_goes_on(
 _ADD_ANSWERS: dict[str, tuple[dict[str, list[int]], bool]] = {
     "cut": ({"torrents/add": [0]}, True),
     "gateway": ({"torrents/add": [503]}, True),
+    "gateway that gave up": ({"torrents/add": [524]}, True),
     "server error": ({"torrents/add": [500]}, False),
     "conflict": ({"torrents/add": [409]}, False),
     "redirect": ({"torrents/add": [302]}, False),
@@ -477,7 +478,19 @@ def test_a_tracker_edit_whose_answer_is_lost_stays_in_the_journal(
 
 
 @pytest.mark.parametrize(
-    ("status", "answered"), [(0, False), (503, False), (500, True), (409, True)]
+    ("status", "answered"),
+    [
+        (0, False),
+        (503, False),
+        # A service in front says 520, 522 or 524 of a request that may have
+        # got through, and 521 of one that did not.
+        (520, False),
+        (522, False),
+        (524, False),
+        (521, True),
+        (500, True),
+        (409, True),
+    ],
 )
 def test_a_refusal_is_told_from_a_lost_answer(
     runner: CliRunner, web: FakeWebApi, status: int, answered: bool

@@ -4,7 +4,8 @@ import json
 from typing import Any
 
 import pytest
-from qbittorrentapi import Forbidden403Error
+import requests
+from qbittorrentapi import Forbidden403Error, HTTP5XXError
 from typer.testing import CliRunner
 
 from qbit_core.features.torrents import plan_bulk_torrent_action
@@ -931,14 +932,21 @@ def test_delete_confirmation_says_which_data_is_kept(
     assert "keeping the data of 1" in _one_line(result.stderr)
 
 
+def _gateway_timeout() -> Exception:
+    response = requests.Response()
+    response.status_code = 524
+    return HTTP5XXError("no", response=response)
+
+
 @pytest.mark.parametrize("output", ["table", "json"])
 @pytest.mark.parametrize(
     ("failure", "said_left", "unconfirmed"),
     [
         (ConnectionError("cut"), "Not confirmed", [TORRENT_B_HASH]),
+        (_gateway_timeout(), "Not confirmed", [TORRENT_B_HASH]),
         (Forbidden403Error("no"), "Not removed", []),
     ],
-    ids=["no answer", "refused"],
+    ids=["no answer", "gateway", "refused"],
 )
 def test_delete_failing_between_its_calls_says_what_is_left_to_check(
     runner: CliRunner,
