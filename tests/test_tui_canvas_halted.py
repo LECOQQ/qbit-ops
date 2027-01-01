@@ -15,6 +15,7 @@ from qbit_core.errors import AppError, ErrorCategory, QbitConnectionError
 from qbit_core.features import torrent_import
 from qbit_core.features.torrents import PartialDeleteError
 from qbit_core.qbit.client import send_once
+from qbit_ops import changes_store
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.changes_store import JournalEntry
 from qbit_ops.tui import mutations
@@ -200,6 +201,31 @@ def test_an_internal_error_met_while_a_change_is_sent_stops_it(
 
     assert _written(client) == []
     assert shell.stage.controller.state.connection.value == "halted"
+
+
+@pytest.mark.parametrize("family", _FAMILIES)
+def test_an_internal_error_met_while_the_journal_reads_leaves_no_entry(
+    family: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last reads before the send are those of what it would change."""
+    shell, client, asked = _FAMILIES[family]()
+    _open(shell, asked)
+    client.calls.clear()
+    before = changes_store.read_journal()
+    opened = changes_store._open_entry
+
+    def stopped(*args: Any, **kwargs: Any) -> Any:
+        entry = opened(*args, **kwargs)
+        _halt(shell.stage.controller)
+        return entry
+
+    monkeypatch.setattr(changes_store, "_open_entry", stopped)
+
+    _keys(shell, "enter")
+
+    assert _written(client) == []
+    assert changes_store.read_journal() == before
+    assert _REFUSED in _said(shell)
 
 
 @pytest.mark.parametrize("met", ["before enter", "while the send reads"])
