@@ -155,6 +155,42 @@ def test_a_ready_page_is_drawn_below_the_full_size(
         assert f"{hint.key} {hint.label}" in said.split("\n")[-1]
 
 
+def _written_over(said: str) -> list[str]:
+    """The sides of the boxes of a screen that something else is on."""
+    rows = said.split("\n")
+    found = []
+    for top, row in enumerate(rows):
+        for column, corner in enumerate(row):
+            if corner not in "╭╮":
+                continue
+            side = "".join(below[column : column + 1] for below in rows[top:])
+            if not re.match("╭│*╰|╮│*╯", side):
+                found.append(f"line {top}, column {column}: {side}")
+    return found
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [lambda: _torrents(), lambda: _trackers()],
+    ids=["a torrent", "a tracker"],
+)
+def test_nothing_is_written_over_the_boxes_of_a_page(
+    opened: Callable[[], Shell],
+) -> None:
+    shell = opened()
+    if not isinstance(shell.page, TrackersPage):
+        shell.press_key("enter")
+    boxes = 0
+
+    for width in (*range(80, 126, 5), 156, 200, 260):
+        for height in (24, 30, 36, 50):
+            said = screen(shell, width, height)
+            assert _written_over(said) == [], f"{width} x {height}"
+            boxes += said.count("╭")
+
+    assert boxes > 0
+
+
 @pytest.mark.parametrize("size", [(79, 30), (100, 23), (40, 10)])
 def test_below_the_smallest_size_only_the_size_needed_is_said(
     size: tuple[int, int],
