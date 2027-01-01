@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
+from typing import Any
 
 from rich.color import Color
 from rich.segment import Segment
@@ -42,9 +43,14 @@ class _Line(Strip):
 
     __slots__ = ()
 
-    def divide(self, cuts: Iterable[int]) -> Sequence[Strip]:
+    def divide(
+        self, cuts: Iterable[int], *args: Any, **kwargs: Any
+    ) -> Sequence[Strip]:
+        # What a later Textual may ask for besides is passed on to it.
         cuts = list(cuts)
-        return [self] if cuts == [self.cell_length] else super().divide(cuts)
+        if cuts == [self.cell_length]:
+            return [self]
+        return super().divide(cuts, *args, **kwargs)
 
 
 def strip_of(row: list[Cell]) -> Strip:

@@ -23,6 +23,7 @@ from qbittorrentapi import (
     NotFound404Error,
 )
 from rich.console import Console, RenderableType
+from rich.segment import Segment
 from textual import events
 from textual._compositor import CompositorUpdate
 from textual.pilot import Pilot
@@ -48,7 +49,7 @@ from qbit_ops.tui.canvas.frame import Frame, width_of
 from qbit_ops.tui.canvas.pages.torrents import TorrentsPage
 from qbit_ops.tui.canvas.pages.torrents_data import ORDERS
 from qbit_ops.tui.canvas.palettes import DEFAULT_PALETTE, PALETTES
-from qbit_ops.tui.canvas.screen import CanvasScreen
+from qbit_ops.tui.canvas.screen import CanvasScreen, _Line
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from tests.canvas_app import settled
@@ -1022,6 +1023,21 @@ async def test_a_line_is_freed_as_soon_as_another_replaces_it() -> None:
             assert lines() <= before + 36
         finally:
             gc.enable()
+
+
+def test_what_a_later_textual_asks_of_a_cut_is_passed_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = []
+
+    def divide(line: Strip, cuts: list[int], first: int, *, last: int) -> Any:
+        asked.append((cuts, first, last))
+        return [line]
+
+    monkeypatch.setattr(Strip, "divide", divide)
+    _Line([Segment("line")], 4).divide([1, 4], 2, last=3)
+
+    assert asked == [([1, 4], 2, 3)]
 
 
 def test_leaving_the_canvas_writes_the_reading_held_back(
