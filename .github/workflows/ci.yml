@@ -114,6 +114,11 @@ jobs:
         if: ${{ matrix.part == 'gates' }}
         run: make ci-gates
 
+      # An upgrade may keep an older library, which the lock does not show.
+      - name: Look for every call in the oldest client library accepted
+        if: ${{ matrix.part == 'gates' }}
+        run: poetry run pytest tests/test_distribution.py -k oldest_client
+
       # The two commands of publish.yml, which runs on a release only: a backend
       # that no longer installs or builds is seen here, not on that day.
       - name: Build the package as a release does
