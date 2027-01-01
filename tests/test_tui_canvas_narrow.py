@@ -14,7 +14,7 @@ import qbittorrentapi
 from qbit_ops import __version__, changes_store
 from qbit_ops.tui.canvas import narrow
 from qbit_ops.tui.canvas.colours import mix
-from qbit_ops.tui.canvas.frame import width_of
+from qbit_ops.tui.canvas.frame import Frame, width_of
 from qbit_ops.tui.canvas.pages.trackers import TrackersPage
 from qbit_ops.tui.canvas.shell import ALWAYS, Shell
 from qbit_ops.tui.canvas.windows.backup import RestoreWindow
@@ -155,24 +155,56 @@ def test_a_ready_page_is_drawn_below_the_full_size(
         assert f"{hint.key} {hint.label}" in said.split("\n")[-1]
 
 
-def _written_over(said: str) -> list[str]:
-    """The sides of the boxes of a screen that something else is on."""
-    rows = said.split("\n")
+def _written_over(frame: Frame) -> list[str]:
+    """The rows and the columns of an image where a box lost a part of a side,
+    or has a word against the end of its top or of its bottom."""
+    # A wide character holds two cells.
+    rows = ["".join(cell.glyph or "…" for cell in row) for row in frame.rows]
+    columns = ["".join(column) for column in zip(*rows, strict=True)]
     found = []
-    for top, row in enumerate(rows):
-        for column, corner in enumerate(row):
-            if corner not in "╭╮":
-                continue
-            side = "".join(below[column : column + 1] for below in rows[top:])
-            if not re.match("╭│*╰|╮│*╯", side):
-                found.append(f"line {top}, column {column}: {side}")
+    for lines, side in (
+        (rows, r"(?<!\S)(╭─*╮|╰─*╯)(?!\S)"),
+        (columns, "╭│*╰|╮│*╯"),
+    ):
+        for number, line in enumerate(lines):
+            if re.search("[╭╮╰╯]", re.sub(side, "", line)):
+                found.append(f"{number}: {line}")
     return found
+
+
+#: As long as the name of a host may be, and a text longer than any line.
+_LONG_HOST = "long-label." * 22 + "example"
+_LONG_TEXT = "字 long name " * 60
+_LONG_ANSWER = [
+    {"url": f"https://{_LONG_HOST}/announce", "status": 4, "msg": _LONG_TEXT}
+]
+
+
+def _long_torrents() -> Shell:
+    client = _library()
+    for item in client.torrents:
+        item.update(name=_LONG_TEXT, category=_LONG_TEXT, tags=_LONG_TEXT)
+        item.update(save_path=f"/{_LONG_TEXT}")
+        client.trackers_by_hash[item["hash"]] = _LONG_ANSWER
+    return _torrents(client=client)
+
+
+def _long_trackers() -> Shell:
+    client = client_of()
+    for item in client.torrents[:2]:
+        client.trackers_by_hash[item["hash"]] = _LONG_ANSWER
+    return _trackers(client=client)
 
 
 @pytest.mark.parametrize(
     "opened",
-    [lambda: _torrents(), lambda: _trackers()],
-    ids=["a torrent", "a tracker"],
+    [
+        lambda: _torrents(),
+        lambda: _trackers(),
+        lambda: _long_torrents(),
+        lambda: _long_trackers(),
+    ],
+    ids=["a torrent", "a tracker", "a long torrent", "a long tracker"],
 )
 def test_nothing_is_written_over_the_boxes_of_a_page(
     opened: Callable[[], Shell],
@@ -184,9 +216,9 @@ def test_nothing_is_written_over_the_boxes_of_a_page(
 
     for width in (*range(80, 126, 5), 156, 200, 260):
         for height in (24, 30, 36, 50):
-            said = screen(shell, width, height)
-            assert _written_over(said) == [], f"{width} x {height}"
-            boxes += said.count("╭")
+            frame = shell.draw(width, height)
+            assert _written_over(frame) == [], f"{width} x {height}"
+            boxes += frame.text().count("╭")
 
     assert boxes > 0
 

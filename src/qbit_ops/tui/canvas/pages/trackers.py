@@ -705,7 +705,6 @@ class TrackersPage(Page):
         palette, zones = frame.palette, []
         told = verdict(tracker, self._torrents, self._since(tracker))
         sign, phrase, advice, answer = told
-        frame.write(2, y, tracker.name, palette.text, bold=True)
         x = 2
         if sign:
             ink = palette.warning
@@ -723,6 +722,8 @@ class TrackersPage(Page):
                 start, y + 1, end - start, said, palette.text, bold=True
             )
             zones.append(Zone(start, y, end, y + 3, press))
+        name = clipped(tracker.name, x - 2 + room)
+        frame.write(2, y, name, palette.text, bold=True)
         said = capped(answer, room, 2) + [clipped(advice, room)] * bool(advice)
         for line, text in enumerate(said, start=y + 2):
             frame.write(x, line, text, palette.faint)
