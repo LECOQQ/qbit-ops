@@ -30,7 +30,7 @@ qbit_core/
 qbit_ops/
 ├── cli/        # Typer commands, Rich rendering, exit handling
 ├── mcp/        # bounded tools for an agent, read-only by default
-├── tui/        # Textual app: canvas/ draws it, state.py reads and applies
+├── tui/        # Textual app: canvas/ draws, state.py reads, mutations.py sends
 ├── tui_preferences.py  # what the TUI remembers, never a connection value
 ├── changes_store.py    # the journal of applied changes, read by `undo`
 ├── history_store.py    # what was sent each day, read by `report`
@@ -137,7 +137,7 @@ themselves. All pass `reads=False`: what a change reads is still retried,
 once listed in `_CHANGE_NOTHING`.
 
 APPLY goes through `changes_store.record_and_apply`, from `run_mutation`
-in the CLI, the controller's `apply_*` methods in the TUI and
+in the CLI, `tui/mutations.py` and `tui/backup.py` in the TUI and
 `mcp/actions.py` in the MCP server. It reads the values the plan alters
 (`features/undo.py`) and writes them before the first mutation call, so a
 killed process leaves them. After a change that failed, it reads them again
@@ -206,6 +206,10 @@ canvas/palettes.py # the themes
   1.5 seconds. `qbit_core.features.peers`, which `qbit-ops peers` and the
   MCP tool read too, keeps no address: a peer is reduced as it is read to its
   country, client software, source and rates.
+- `tui/state.py` holds the state and the reads, and sends no change.
+  `tui/mutations.py` plans and sends every change, `tui/backup.py` writes a
+  backup and restores one. The controller lends them its client for one piece
+  of work at a time (`remote_operation`), never to a page or a window.
 - `tui/data.py` holds what is read besides the library, each datum known,
   not read yet or unreadable, from the function the matching command uses.
   Trackers are read every 4 minutes, one call per torrent on a server that
