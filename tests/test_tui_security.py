@@ -27,7 +27,6 @@ import qbit_core.qbit.protocols
 import qbit_ops.tui
 import qbit_ops.tui.backup
 import qbit_ops.tui.mutations
-import qbit_ops.tui.state
 from qbit_core.features.torrents import read_torrent_items
 from qbit_core.shared.execution import (
     MUTATION_RISK,
@@ -284,19 +283,22 @@ def test_a_restore_passes_by_its_reread_preview_and_confirmation() -> None:
     assert asked == ["confirm"]
 
 
-def test_the_tui_switches_the_alternative_mode_from_its_state_only() -> None:
-    state = Path(qbit_ops.tui.state.__file__)
+def test_the_tui_switches_the_alternative_mode_from_its_mutations_only() -> (
+    None
+):
+    mutations = Path(qbit_ops.tui.mutations.__file__)
     found: set[str] = set()
     for path in _tui_module_files():
         imports = _imported_names_by_module(path.read_text(encoding="utf-8"))
         names = imports.get("qbit_core.features.transfer", set())
         leaked = names & _TRANSFER_WRITE_NAMES
-        if path == state:
+        if path == mutations:
             found |= leaked
             leaked = leaked - {"set_alternative_mode"}
         assert not leaked, (
-            f"{path} imports transfer writes: {leaked} -- only tui/state.py "
-            "switches the alternative mode, and writes no limit."
+            f"{path} imports transfer writes: {leaked} -- only "
+            "tui/mutations.py switches the alternative mode, and writes no "
+            "limit."
         )
     assert "set_alternative_mode" in found
 
@@ -394,7 +396,7 @@ def test_the_tui_reaches_no_write_around_its_imported_names() -> None:
         "from qbit_ops.tui.mutations import apply_tracker_removal",
         "import_module('qbit_core.features.trackers')",
         "from qbit_core.features import transfer",
-        "from qbit_ops.tui.state import set_alternative_mode",
+        "from qbit_ops.tui.mutations import set_alternative_mode",
         "state.set_global_limits(client, limits)",
         "client.transfer_set_speed_limits_mode(intended_state=True)",
         "from qbit_ops.tui.backup import write_export_file",
@@ -438,9 +440,9 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
     anything that looks like a planner or an applier must be one of the
     sanctioned functions: the bulk pair, the pair that adds a torrent,
     the pair that undoes a change, in `tui/mutations.py` alone the tracker
-    changes, in `tui/backup.py` alone the restore, and in `tui/state.py`
-    alone the mode. `inspected` is asserted non-zero so a module filter that
-    stops matching anything cannot pass this vacuously."""
+    changes and the mode, and in `tui/backup.py` alone the restore.
+    `inspected` is asserted non-zero so a module filter that stops matching
+    anything cannot pass this vacuously."""
     allowed = {
         "qbit_core.features.torrents.apply_bulk_torrent_action",
         "qbit_core.features.torrents.build_bulk_action_plan_from_snapshot",
@@ -460,12 +462,12 @@ def test_tui_imports_no_mutation_surface_beyond_the_allowed_names() -> None:
             "qbit_core.features.trackers.plan_passkey_rotation",
             "qbit_core.features.trackers.apply_tracker_passkey_replacement",
             "qbit_core.features.torrent_import.apply_torrent_import",
+            "qbit_core.features.transfer.set_alternative_mode",
         },
         "backup.py": {
             "qbit_core.features.backup.plan_backup_restore",
             "qbit_core.features.backup.apply_backup_restore",
         },
-        "state.py": {"qbit_core.features.transfer.set_alternative_mode"},
     }
     prefixes = ("plan_", "apply_", "delete_", "remove_", "edit_", "set_")
     offenders: set[str] = set()
