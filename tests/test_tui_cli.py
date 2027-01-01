@@ -427,8 +427,9 @@ def test_the_way_to_every_colour_over_ssh_is_told_once(
         {"TERM": "xterm-256color", "TEXTUAL_COLOR_SYSTEM": "256", **_SSH},
         {"TERM": "xterm-256color", "TEXTUAL_DRIVER": "web", **_SSH},
         {"TERM": "dumb", **_SSH},
+        {"TERM": "screen", "STY": "1.pts-0.server", **_SSH},
     ],
-    ids=["local", "no-colour", "set", "textual", "served", "dumb"],
+    ids=["local", "no-colour", "set", "textual", "served", "dumb", "screen"],
 )
 def test_nothing_is_told_of_colours_that_are_settled(
     variables: dict[str, str],
