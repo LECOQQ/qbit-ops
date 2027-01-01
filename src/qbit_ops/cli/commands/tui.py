@@ -7,6 +7,7 @@ command ever loads it.
 import math
 import os
 import sys
+from collections.abc import Mapping
 from typing import Annotated, Any
 
 import typer
@@ -17,6 +18,7 @@ from qbit_ops.cli import error_boundary
 from qbit_ops.cli.commands.status import DEFAULT_STATUS_WATCH_INTERVAL_SECONDS
 from qbit_ops.cli.exit_codes import ExitCode
 from qbit_ops.cli.help_text import with_examples
+from qbit_ops.cli.rendering import print_line, print_notice
 from qbit_ops.config import (
     MissingVariablesError,
     WithheldCredentialsError,
@@ -30,6 +32,25 @@ from qbit_ops.tui_preferences import (
     save_tui_preferences,
 )
 
+#: The `TERM` of terminals that all draw 24-bit colour.
+_FULL_COLOUR = frozenset(
+    {
+        "alacritty",
+        "foot",
+        "foot-extra",
+        "wezterm",
+        "xterm-ghostty",
+        "xterm-kitty",
+    }
+)
+#: Each one settles the colours of the TUI, or that it is not in a terminal.
+_COLOUR_ANSWERS = (
+    "COLORTERM",
+    "NO_COLOR",
+    "TEXTUAL_COLOR_SYSTEM",
+    "TEXTUAL_DRIVER",
+)
+
 
 def has_terminal() -> bool:
     """Whether Textual can read keys and draw: on stderr, or on the stdout
@@ -39,6 +60,23 @@ def has_terminal() -> bool:
         return True
     drawn_on = 1 if sys.platform == "win32" else 2
     return os.isatty(0) and os.isatty(drawn_on)
+
+
+def draws_full_colour(environ: Mapping[str, str]) -> bool:
+    """Whether `TERM` alone tells that the terminal draws 24-bit colour.
+    Textual gives 16 colours to most of those it does not know."""
+    term = environ.get("TERM", "").strip().lower()
+    return term in _FULL_COLOUR or term.endswith("-direct")
+
+
+def may_draw_more_colours(environ: Mapping[str, str]) -> bool:
+    """Whether the terminal may draw more colours than Textual can tell:
+    SSH passes `TERM`, but not `COLORTERM`."""
+    return (
+        ("SSH_CONNECTION" in environ or "SSH_TTY" in environ)
+        and environ.get("TERM") != "dumb"
+        and not any(name in environ for name in _COLOUR_ANSWERS)
+    )
 
 
 def register(app: typer.Typer) -> None:
@@ -155,6 +193,8 @@ def _run_canvas(
     from qbit_ops.tui.canvas.app import run_canvas
     from qbit_ops.tui.canvas.windows.star import ISSUES
 
+    if draws_full_colour(os.environ):
+        os.environ.setdefault("COLORTERM", "truecolor")
     try:
         run_canvas(
             client_factory=client_factory,
@@ -170,3 +210,20 @@ def _run_canvas(
             error, f"Found a bug? Tell us on GitHub: {ISSUES}"
         )
         raise
+    _tell_of_colours()
+
+
+def _tell_of_colours() -> None:
+    """Say once how to have every colour over SSH, when only the reader can
+    know whether the terminal draws them."""
+    if not may_draw_more_colours(os.environ):
+        return
+    if load_tui_preferences().colours_told:
+        return
+    # First, or a file that cannot be written has it said each time.
+    if save_tui_preferences(TuiPreferences(colours_told=True)):
+        print_notice(
+            "Over SSH, the TUI cannot tell which colours your terminal "
+            "draws, and keeps to a few. If they looked rough, try:"
+        )
+        print_line("  COLORTERM=truecolor qbit-ops tui")

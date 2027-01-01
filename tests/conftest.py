@@ -178,8 +178,11 @@ def _keep_the_command_tree() -> Any:
 
 @pytest.fixture(autouse=True)
 def _a_terminal_for_the_tui() -> Any:
-    """The suite has no terminal, and its TUI draws on none."""
+    """The suite has no terminal, and its TUI draws on none, nor over the
+    SSH of who runs it."""
     with pytest.MonkeyPatch.context() as monkeypatch:
+        for name in ("SSH_CONNECTION", "SSH_TTY"):
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(
             "qbit_ops.cli.commands.tui.has_terminal", lambda: True
         )

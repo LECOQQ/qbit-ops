@@ -12,7 +12,9 @@ import builtins
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from typer.testing import CliRunner
@@ -22,6 +24,11 @@ from qbit_core.config import CONNECTION_VARIABLES
 from qbit_ops.cli.app import app
 from qbit_ops.cli.exit_codes import EXIT_CODE_TABLE, ExitCode
 from qbit_ops.config import APP_ENV_FILE_VARIABLE
+from qbit_ops.tui_preferences import (
+    TuiPreferences,
+    save_tui_preferences,
+    tui_preferences_path,
+)
 
 # Read before `conftest.py` replaces it for each test.
 _has_terminal = tui_module.has_terminal
@@ -322,3 +329,91 @@ def test_tui_without_a_connection_opens_on_the_welcome(
     assert result.exit_code == 0, result.output
     (settings,) = opened
     assert settings["first_run"] is True
+
+
+_SSH = {"SSH_CONNECTION": "192.0.2.1 1 192.0.2.2 22"}
+
+
+@pytest.fixture
+def quit_the_tui(
+    monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> Callable[..., tuple[str | None, str]]:
+    """Open then quit `tui` in a terminal of these variables: the
+    `COLORTERM` the TUI opened with, and what was printed once it closed."""
+
+    def run(**variables: str) -> tuple[str | None, str]:
+        kept = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith(("SSH_", "TEXTUAL_"))
+            and name not in ("COLORTERM", "NO_COLOR", "TERM")
+        }
+        opened: list[str | None] = []
+        monkeypatch.setattr(
+            "qbit_ops.tui.canvas.app.run_canvas",
+            lambda **settings: opened.append(os.environ.get("COLORTERM")),
+        )
+        with mock.patch.dict(os.environ, kept | variables, clear=True):
+            result = runner.invoke(app, ["tui"])
+        assert result.exit_code == 0, result.output
+        return opened[0], result.output
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "term", ["xterm-ghostty", "xterm-kitty", "foot", "xterm-direct"]
+)
+def test_a_terminal_known_by_its_name_gets_every_colour(
+    term: str, quit_the_tui: Callable[..., tuple[str | None, str]]
+) -> None:
+    assert quit_the_tui(TERM=term, **_SSH) == ("truecolor", "")
+
+
+@pytest.mark.parametrize("chosen", ["", "256"])
+def test_colours_chosen_by_hand_win_over_the_name_of_the_terminal(
+    chosen: str, quit_the_tui: Callable[..., tuple[str | None, str]]
+) -> None:
+    opened = quit_the_tui(TERM="xterm-kitty", COLORTERM=chosen, **_SSH)
+
+    assert opened == (chosen, "")
+
+
+def test_the_way_to_every_colour_over_ssh_is_told_once(
+    quit_the_tui: Callable[..., tuple[str | None, str]],
+) -> None:
+    opened, said = quit_the_tui(TERM="xterm-256color", **_SSH)
+
+    assert opened is None
+    assert "  COLORTERM=truecolor qbit-ops tui\n" in said
+    # Another choice kept in between does not have it said again.
+    save_tui_preferences(TuiPreferences("Dusk"))
+    assert quit_the_tui(TERM="xterm-256color", **_SSH) == (None, "")
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"TERM": "xterm-256color"},
+        {"TERM": "xterm-256color", "NO_COLOR": "", **_SSH},
+        {"TERM": "xterm-256color", "COLORTERM": "truecolor", **_SSH},
+        {"TERM": "xterm-256color", "TEXTUAL_COLOR_SYSTEM": "256", **_SSH},
+        {"TERM": "dumb", **_SSH},
+    ],
+    ids=["local", "no-colour", "set", "textual", "dumb"],
+)
+def test_nothing_is_told_of_colours_that_are_settled(
+    variables: dict[str, str],
+    quit_the_tui: Callable[..., tuple[str | None, str]],
+) -> None:
+    assert quit_the_tui(**variables)[1] == ""
+
+
+def test_colours_are_not_told_each_time_where_nothing_is_kept(
+    quit_the_tui: Callable[..., tuple[str | None, str]],
+) -> None:
+    path = tui_preferences_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not JSON", encoding="utf-8")
+
+    assert quit_the_tui(TERM="xterm-256color", **_SSH) == (None, "")
