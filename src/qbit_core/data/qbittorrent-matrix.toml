@@ -137,5 +137,19 @@ expected_version = "v5.3.1"
 expected_web_api_version = "2.16.2"
 webui_port = 18116
 capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
-limitations = "Current stable release at the time it was added (2026-12-18); same Web API as qbit-5.3.0. image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+limitations = "Same Web API as qbit-5.3.0. image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
 provenance = "docker pull linuxserver/qbittorrent:5.3.1 + docker inspect, 2026-12-18; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."
+
+[[entry]]
+id = "qbit-5.3.2"
+image_repository = "linuxserver/qbittorrent"
+image_tag = "5.3.2"
+image_digest = "sha256:868760f6cfd3c2c5ecb759ddf95767f054cd2d04a4bae5bc5968274b171c6754"
+expected_architecture = "amd64"
+release_line = "5.3.x"
+expected_version = "v5.3.2"
+expected_web_api_version = "2.16.2"
+webui_port = 18117
+capabilities = ["read_only", "mutations", "tracker_mutations", "capture"]
+limitations = "Current stable release at the time it was added (2027-01-01); same Web API as qbit-5.3.1. image_digest is a multi-architecture index digest (amd64+arm64); expected_architecture is asserted separately against the running container, not implied by the digest."
+provenance = "docker pull linuxserver/qbittorrent:5.3.2 + docker inspect, 2027-01-01; the index digest matches the Docker Hub tags API for that tag on the same day. Version and Web API version observed from a real running container, not assumed. Architecture confirmed amd64 via docker inspect .Architecture on the local test host."

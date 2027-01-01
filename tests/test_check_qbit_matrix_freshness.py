@@ -116,12 +116,12 @@ def test_fetch_latest_stable_version_publishes_the_normalized_form() -> None:
 
 
 def test_newest_matrix_version_picks_the_highest_expected_version() -> None:
-    assert freshness.newest_matrix_version() == "5.3.1"
+    assert freshness.newest_matrix_version() == "5.3.2"
 
 
 def test_main_reports_fresh_when_matrix_matches_latest(capsys) -> None:
     with patch.object(
-        freshness, "fetch_latest_stable_version", return_value="5.3.1"
+        freshness, "fetch_latest_stable_version", return_value="5.3.2"
     ):
         exit_code = freshness.main()
     assert exit_code == 0
@@ -400,7 +400,7 @@ def test_main_report_issue_files_it_only_when_stale() -> None:
     with (
         patch.object(freshness, "_run_gh", gh),
         patch.object(
-            freshness, "fetch_latest_stable_version", return_value="5.3.1"
+            freshness, "fetch_latest_stable_version", return_value="5.3.2"
         ),
     ):
         assert freshness.main(["--report-issue"]) == 0

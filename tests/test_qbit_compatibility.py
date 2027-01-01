@@ -58,6 +58,7 @@ def test_loads_all_real_entries_with_expected_fields() -> None:
         "qbit-5.2.4",
         "qbit-5.3.0",
         "qbit-5.3.1",
+        "qbit-5.3.2",
     )
     entry = evidence.entry("qbit-5.2.3")
     assert entry.expected_version == "v5.2.3"
@@ -73,7 +74,7 @@ def test_loads_all_real_entries_with_expected_fields() -> None:
 
 def test_latest_returns_the_highest_expected_version() -> None:
     evidence = load_compatibility_evidence()
-    assert evidence.latest().id == "qbit-5.3.1"
+    assert evidence.latest().id == "qbit-5.3.2"
 
 
 def test_oldest_returns_the_lowest_expected_version() -> None:

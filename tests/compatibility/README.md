@@ -157,7 +157,8 @@ exact pinned image references and digests:
 | `fixtures/captured-container/qbit-5.2.3/` | 5.2.x (first capture) | `v5.2.3` | `2.15.1` |
 | `fixtures/captured-container/qbit-5.2.4/` | 5.2.x (last patch, captured 2026-12-18) | `v5.2.4` | `2.15.1` |
 | `fixtures/captured-container/qbit-5.3.0/` | 5.3.x (first release, captured 2026-12-18) | `v5.3.0` | `2.16.2` |
-| `fixtures/captured-container/qbit-5.3.1/` | 5.3.x (current stable at capture time, 2026-12-18) | `v5.3.1` | `2.16.2` |
+| `fixtures/captured-container/qbit-5.3.1/` | 5.3.x (captured 2026-12-18) | `v5.3.1` | `2.16.2` |
+| `fixtures/captured-container/qbit-5.3.2/` | 5.3.x (current stable at capture time, 2027-01-01) | `v5.3.2` | `2.16.2` |
 
 `qbit-5.2.3` was added as the then-current stable release, verified
 against the official `qbittorrent/qBittorrent` GitHub releases API (not

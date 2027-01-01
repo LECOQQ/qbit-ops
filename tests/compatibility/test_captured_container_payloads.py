@@ -382,7 +382,13 @@ def test_a_captured_server_state_builds_complete_instance_stats(
 
 
 # The tested versions whose `torrents/info` lists `total_wasted`.
-_LISTS_WASTED = {"qbit-5.2.3", "qbit-5.2.4", "qbit-5.3.0", "qbit-5.3.1"}
+_LISTS_WASTED = {
+    "qbit-5.2.3",
+    "qbit-5.2.4",
+    "qbit-5.3.0",
+    "qbit-5.3.1",
+    "qbit-5.3.2",
+}
 
 
 @pytest.mark.parametrize("matrix_id", discover_matrix_ids())
