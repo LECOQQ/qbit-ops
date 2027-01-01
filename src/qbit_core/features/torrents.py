@@ -45,6 +45,7 @@ from qbit_core.features.unregistered import are_unregistered
 from qbit_core.qbit.client import (
     failed_change_text,
     failure_text,
+    send_once,
     went_unanswered,
 )
 from qbit_core.qbit.fields import (
@@ -1233,50 +1234,53 @@ def apply_bulk_torrent_action(
     if not plan.changes:
         return plan
 
-    hashes = [change.hash for change in plan.changes]
     try:
-        if plan.action == "category_set":
-            if plan.category_needs_creation:
-                # `category_needs_creation` is only ever set alongside a
-                # real category name (`resolve_category_availability`
-                # takes a plain `str`) -- `plan.category` is `str | None`
-                # only because other actions never set it at all.
-                assert plan.category is not None
-                client.torrents_create_category(name=plan.category)
-            client.torrents_set_category(
-                torrent_hashes=hashes, category=plan.category or ""
-            )
-        elif plan.action == "category_clear":
-            client.torrents_set_category(torrent_hashes=hashes, category="")
-        elif plan.action == "tag_add":
-            client.torrents_add_tags(
-                torrent_hashes=hashes, tags=list(plan.tags)
-            )
-        elif plan.action == "tag_remove":
-            client.torrents_remove_tags(
-                torrent_hashes=hashes, tags=list(plan.tags)
-            )
-        elif plan.action == "throttle":
-            # One call per direction actually requested. `None` is
-            # skipped rather than sent as `0`, which qBittorrent would
-            # read as "remove the limit" on a direction nobody named.
-            if plan.download_limit is not None:
-                client.torrents_set_download_limit(
-                    torrent_hashes=hashes, limit=plan.download_limit
-                )
-            if plan.upload_limit is not None:
-                client.torrents_set_upload_limit(
-                    torrent_hashes=hashes, limit=plan.upload_limit
-                )
-        elif plan.action == "delete" and plan.delete_files:
-            plan = _delete_with_data(client, plan, hashes)
-        else:
-            _call_bulk_torrent_action(client, plan.action, hashes)
+        with send_once(client, reads=False):
+            return _send_bulk_action(client, plan)
     except (PartialDeleteError, NoFileFoundError, LinksChangedError):
         # The last two: reading the links again, before anything was sent.
         raise
     except Exception as error:
         raise RuntimeError(_failed_action(plan.action, error)) from error
+
+
+def _send_bulk_action(
+    client: QbitBulkTorrentMutator, plan: BulkTorrentActionPlan
+) -> BulkTorrentActionPlan:
+    hashes = [change.hash for change in plan.changes]
+    if plan.action == "category_set":
+        if plan.category_needs_creation:
+            # `category_needs_creation` is only ever set alongside a
+            # real category name (`resolve_category_availability`
+            # takes a plain `str`) -- `plan.category` is `str | None`
+            # only because other actions never set it at all.
+            assert plan.category is not None
+            client.torrents_create_category(name=plan.category)
+        client.torrents_set_category(
+            torrent_hashes=hashes, category=plan.category or ""
+        )
+    elif plan.action == "category_clear":
+        client.torrents_set_category(torrent_hashes=hashes, category="")
+    elif plan.action == "tag_add":
+        client.torrents_add_tags(torrent_hashes=hashes, tags=list(plan.tags))
+    elif plan.action == "tag_remove":
+        client.torrents_remove_tags(torrent_hashes=hashes, tags=list(plan.tags))
+    elif plan.action == "throttle":
+        # One call per direction actually requested. `None` is
+        # skipped rather than sent as `0`, which qBittorrent would
+        # read as "remove the limit" on a direction nobody named.
+        if plan.download_limit is not None:
+            client.torrents_set_download_limit(
+                torrent_hashes=hashes, limit=plan.download_limit
+            )
+        if plan.upload_limit is not None:
+            client.torrents_set_upload_limit(
+                torrent_hashes=hashes, limit=plan.upload_limit
+            )
+    elif plan.action == "delete" and plan.delete_files:
+        return _delete_with_data(client, plan, hashes)
+    else:
+        _call_bulk_torrent_action(client, plan.action, hashes)
     return plan
 
 
@@ -1592,7 +1596,8 @@ def _apply_bulk_action_to_hashes(
 
     if to_apply:
         try:
-            _call_bulk_torrent_action(client, action, to_apply)
+            with send_once(client, reads=False):
+                _call_bulk_torrent_action(client, action, to_apply)
         except Exception as error:
             error_message = _failed_action(action, error)
             for torrent_hash in to_apply:
