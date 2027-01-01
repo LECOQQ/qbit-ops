@@ -9,7 +9,7 @@ import time
 import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, get_args
 
 from qbit_core.errors import QbitAuthenticationError
@@ -443,14 +443,22 @@ def apply(
         "torrents": len(planned.changes),
     }
     warnings: list[str] = []
+    # Two limits are two requests, sent apart to tell which was refused.
+    parts, taken = [planned], 0
+    if None not in (planned.download_limit, planned.upload_limit):
+        parts = [
+            replace(planned, upload_limit=None),
+            replace(planned, download_limit=None),
+        ]
+
+    def send() -> None:
+        nonlocal taken
+        for part in parts:
+            apply_bulk_torrent_action(client, part)
+            taken += 1
 
     try:
-        record_and_apply(
-            client,
-            planned,
-            lambda: apply_bulk_torrent_action(client, planned),
-            warn=warnings.append,
-        )
+        record_and_apply(client, planned, send, warn=warnings.append)
     except Exception as error:
         # The core wraps what a call raised: a login refused while sending
         # is one the caller must not send again.
@@ -458,12 +466,8 @@ def apply(
             on_refused_login(error.__cause__)
         if warnings:
             answer["warnings"] = warnings
-        # Two limits are two requests: the first may have been taken.
-        two_requests = None not in (
-            planned.download_limit,
-            planned.upload_limit,
-        )
-        if not (two_requests or went_unanswered(error)):
+        unanswered = went_unanswered(error)
+        if not (taken or unanswered):
             return answer | {
                 "status": "not_applied",
                 "reason": (
@@ -471,12 +475,18 @@ def apply(
                     "nothing changed. It is not sent again."
                 ),
             }
+        said = (
+            "The request failed after it may have been sent: all, part or "
+            "none of the change applied."
+            if unanswered
+            else "qBittorrent took the download limit. The request for the "
+            "upload limit was refused, or never got there."
+        )
         return answer | {
             "status": "unknown",
             "note": (
-                "The request failed after it may have been sent: all, part "
-                "or none of the change applied. It is not sent again. Look "
-                "with find_torrents before preparing it again."
+                f"{said} It is not sent again. Look with find_torrents "
+                "before preparing it again."
             ),
         }
     if warnings:

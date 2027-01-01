@@ -131,7 +131,8 @@ Nothing else: no delete, no tracker, category or location change.
 - A plan is used once, lasts ten minutes, and works only on the qBittorrent it
   was made on.
 - `sent` means qBittorrent took the request, not that the change is confirmed.
-  `unknown` means it failed after it may have been sent: it is not sent again.
+  `unknown` means it failed after it may have been sent, or that only the first
+  of two limits was taken, which its `note` then says: it is not sent again.
 - `not_applied` means nothing changed, and says why: you said no, or qBittorrent
   refused the request.
 - A client that cannot ask gets `not_applied` too, with the `qbit-ops` command to
