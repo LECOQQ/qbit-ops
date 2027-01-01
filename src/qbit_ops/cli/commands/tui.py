@@ -70,9 +70,13 @@ def draws_full_colour(environ: Mapping[str, str]) -> bool:
     if term in _FULL_COLOUR or term.endswith("-direct"):
         return True
     # iTerm2 has the `TERM` of many, and gives its name in a variable that
-    # SSH passes. In a `tmux`, which says so in `TERM`, it is not the one
-    # that draws.
-    return term.startswith("xterm") and environ.get("LC_TERMINAL") == "iTerm2"
+    # SSH passes. In a `tmux` or a `screen`, it is not the one that draws:
+    # `TERM` says so, unless it was set by hand.
+    return (
+        term.startswith("xterm")
+        and environ.get("LC_TERMINAL") == "iTerm2"
+        and not any(name in environ for name in ("STY", "TMUX"))
+    )
 
 
 def may_draw_more_colours(environ: Mapping[str, str]) -> bool:

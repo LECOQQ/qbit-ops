@@ -347,6 +347,7 @@ def quit_the_tui(
             for name, value in os.environ.items()
             if not name.startswith(("SSH_", "TEXTUAL_"))
             and name not in ("COLORTERM", "LC_TERMINAL", "NO_COLOR", "TERM")
+            and name not in ("STY", "TMUX")
         }
         opened: list[str | None] = []
         monkeypatch.setattr(
@@ -374,9 +375,25 @@ def test_iterm2_is_known_by_the_name_it_gives_over_ssh(
     quit_the_tui: Callable[..., tuple[str | None, str]],
 ) -> None:
     opened = quit_the_tui(TERM="xterm-256color", LC_TERMINAL="iTerm2", **_SSH)
+
     assert opened == ("truecolor", "")
 
-    opened, _ = quit_the_tui(TERM="tmux-256color", LC_TERMINAL="iTerm2", **_SSH)
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"TERM": "tmux-256color"},
+        {"TERM": "screen.xterm-256color"},
+        {"TERM": "xterm-256color", "STY": "1.pts-0.server"},
+        {"TERM": "xterm-256color", "TMUX": "/tmp/tmux-1000/default,1,0"},
+    ],
+)
+def test_iterm2_does_not_speak_for_a_multiplexer_it_shows(
+    variables: dict[str, str],
+    quit_the_tui: Callable[..., tuple[str | None, str]],
+) -> None:
+    opened, _ = quit_the_tui(LC_TERMINAL="iTerm2", **variables, **_SSH)
+
     assert opened is None
 
 
