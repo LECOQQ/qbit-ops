@@ -243,7 +243,7 @@ def _controller(client: FakeQbitClient) -> TuiController:
 #: Every method that writes to the instance, on a preview it has no time to
 #: read.
 _SENDS: dict[str, Callable[[TuiController], object]] = {
-    "limits": lambda one: one.switch_alternative_limits(True),
+    "limits": lambda one: one.mutations.switch_alternative_limits(True),
     "restore": lambda one: one.backups.apply_restore(Mock()),
     "bulk": lambda one: one.mutations.apply_bulk_plan(Mock(action="pause")),
     "actions": lambda one: one.mutations.apply_action_plans(Mock(), ()),

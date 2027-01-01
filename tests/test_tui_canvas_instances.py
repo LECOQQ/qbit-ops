@@ -2455,7 +2455,7 @@ async def test_an_instance_first_opened_after_an_internal_error_sends_nothing(
         await _until(pilot, lambda: opened <= set(app._controllers))
         for name in opened:
             with pytest.raises(QbitConnectionError, match="internal error"):
-                app._controllers[name].switch_alternative_limits(True)
+                app._controllers[name].mutations.switch_alternative_limits(True)
 
 
 async def test_the_other_instances_are_read_only_while_the_menu_shows_them(
