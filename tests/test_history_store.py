@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import weakref
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -23,6 +25,7 @@ from qbit_ops.history_store import (
     HistoryFileError,
     HistoryRecorder,
     HistoryWrite,
+    PendingReading,
     Visit,
     history_path,
     load_history,
@@ -1045,6 +1048,70 @@ def test_the_journal_says_what_whole_writes_would_have() -> None:
 
     assert _journal().read_bytes()
     assert not whole.path.with_suffix(".journal").exists()
+
+
+def _pending(reading: LibraryReading, built: list[datetime]) -> PendingReading:
+    def build() -> LibraryReading:
+        built.append(reading.at)
+        return reading
+
+    return PendingReading(
+        at=reading.at,
+        build=build,
+        answered=reading.torrents is not None,
+        tracker_answers=reading.tracker_answers,
+        unregistered=reading.unregistered,
+    )
+
+
+def _files(path: Path) -> tuple[bytes, ...]:
+    journal = path.with_suffix(".journal")
+    return tuple(p.read_bytes() for p in (path, journal) if p.exists())
+
+
+@pytest.mark.parametrize(("seconds", "builds"), [(60, 8), (20, 7)])
+def test_a_reading_built_when_written_leaves_the_same_files(
+    seconds: int, builds: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(history_store.secrets, "token_hex", "mark{}".format)
+    at_once = HistoryRecorder(history_path("http://other.example"), zone=PARIS)
+    on_write = _recorder()
+    built: list[datetime] = []
+
+    # Five readings in a day, then three in the next, `seconds` apart.
+    for index, reading in enumerate(_eventful_readings()):
+        day = timedelta(days=index // 5)
+        at = NOON + day + timedelta(seconds=seconds * index)
+        reading = replace(reading, at=at)
+        at_once.observe(reading)
+        on_write.observe(_pending(reading, built))
+
+        assert _files(on_write.path) == _files(at_once.path)
+        assert on_write.outcome is at_once.outcome
+        assert on_write.history == at_once.history
+
+    at_once.close()
+    on_write.close()
+    assert _files(on_write.path) == _files(at_once.path)
+    assert len(built) == builds and built[-1] == at
+
+
+def test_a_listing_is_let_go_once_written_or_replaced() -> None:
+    class Listing(list[Any]):
+        pass
+
+    recorder = _recorder()
+    listings = []
+    for second in (0, 5, 10, 70):
+        listing = Listing([_torrent(uploaded=second)])
+        listings.append(weakref.ref(listing))
+        at = NOON + timedelta(seconds=second)
+        build = partial(library_reading, listing, at=at)
+        recorder.observe(PendingReading(at, build))
+        del listing, build
+        held = [each() is not None for each in listings]
+        # Only one not written yet is still to be read.
+        assert held == [False] * (len(held) - 1) + [second in (5, 10)]
 
 
 def test_recorders_of_one_reading_share_the_journal_of_the_day() -> None:

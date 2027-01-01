@@ -46,7 +46,11 @@ from qbit_core.features.backup import (
     plan_backup_restore,
     write_export_file,
 )
-from qbit_core.features.history import RecordedHistory, library_reading
+from qbit_core.features.history import (
+    LibraryReading,
+    RecordedHistory,
+    library_reading,
+)
 from qbit_core.features.peers import (
     PeerTraffic,
     TorrentTraffic,
@@ -182,6 +186,7 @@ from qbit_ops.history_store import (
     HistoryFileError,
     HistoryRecorder,
     HistoryWrite,
+    PendingReading,
     Visit,
     chosen_keep_history,
     history_path,
@@ -1746,17 +1751,30 @@ class TuiController:
         facts = None
         if result is not None:
             facts, self._tracker_facts = self._tracker_facts, None
+        answers, unregistered = facts if facts else ({}, None)
+        # Not `result` whole: the recorder holds the latest until it writes it.
+        listed = None if result is None else result.raw_torrents
+        snapshots = None if result is None else result.snapshots
+
+        def build() -> LibraryReading:
+            # Nothing writes into a listing once read: the next refresh
+            # replaces the torrents that changed.
+            reading = library_reading(
+                listed, at=at, tracker_answers=answers, snapshots=snapshots
+            )
+            if unregistered is None:
+                return reading
+            return replace(reading, unregistered=unregistered)
+
+        reading = PendingReading(
+            at=at,
+            build=build,
+            answered=result is not None,
+            tracker_answers=answers,
+            unregistered=unregistered,
+        )
 
         def record() -> tuple[HistoryWrite | None, RecordedHistory | None]:
-            answers, unregistered = facts if facts else ({}, None)
-            reading = library_reading(
-                None if result is None else result.raw_torrents,
-                at=at,
-                tracker_answers=answers,
-                snapshots=None if result is None else result.snapshots,
-            )
-            if unregistered is not None:
-                reading = replace(reading, unregistered=unregistered)
             with self._history_lock:
                 # `choose_history` may drop it meanwhile, without the lock.
                 recorder = self._recorder
