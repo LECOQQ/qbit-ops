@@ -1276,8 +1276,8 @@ def plan_tracker_addition(
 
     `source_tracker` is matched by host or by '{passkey}' shape (see
     `_resolve_source_matcher`), never by its actual passkey value. When
-    that match is ambiguous across the selection, raises `RuntimeError`
-    unless `source_index` picks one candidate -- see
+    that match is ambiguous across the selection, raises
+    `AmbiguousSourceError` unless `source_index` picks one candidate -- see
     `_resolve_disambiguated_source_matcher`. `target_tracker` is always
     written verbatim and must already be a real, resolved URL -- a
     caller wanting a templated target resolves it with
@@ -1412,8 +1412,8 @@ def plan_tracker_replacement(
 
     `source_tracker` is matched by host or by '{passkey}' shape (see
     `_resolve_source_matcher`), never by its actual passkey value. When
-    that match is ambiguous across the selection, raises `RuntimeError`
-    unless `source_index` picks one candidate -- see
+    that match is ambiguous across the selection, raises
+    `AmbiguousSourceError` unless `source_index` picks one candidate -- see
     `_resolve_disambiguated_source_matcher`. `target_tracker` is always
     written verbatim and must already be a real, resolved URL -- a
     caller wanting a templated target resolves it with
@@ -1984,6 +1984,7 @@ def plan_tracker_passkey_replacement(
     no key at that position is left as it is; `not_covered` counts the
     torrents with such a URL on the template's host.
     """
+    check_passkey_template(tracker_template)
     scheme, netloc, mode, position = _parse_passkey_template(tracker_template)
     template_path_segments = (
         urlsplit(tracker_template.strip()).path.split("/")
@@ -2198,6 +2199,7 @@ def _resolve_source_matcher(source: str) -> Callable[[list[str]], list[str]]:
             if has_tracker_host([tracker_url], normalized_host)
         ]
 
+    check_passkey_template(source)
     scheme, netloc, mode, position = _parse_passkey_template(source)
     stripped_source = source.strip()
 
@@ -2226,7 +2228,7 @@ def _ensure_distinct_tracker_identity(
     matching_source_urls: Callable[[list[str]], list[str]],
     target_tracker: str,
 ) -> None:
-    """Raise `RuntimeError` when the target already identifies as the source.
+    """Raise `InvalidInputError` when the target identifies as the source.
 
     Reuses the same matcher a scan applies to real tracker lists,
     against a singleton list holding only `target_tracker` -- so a
@@ -2234,7 +2236,7 @@ def _ensure_distinct_tracker_identity(
     identity exactly as it would reject an existing tracker entry.
     """
     if matching_source_urls([target_tracker]):
-        raise RuntimeError(
+        raise InvalidInputError(
             "Source and target trackers resolve to the same tracker identity."
         )
 
@@ -2252,17 +2254,6 @@ class AmbiguousSourceError(RuntimeError):
         """Keep the neutral message and the listing of the identities."""
         super().__init__(message)
         self.details: dict[str, object] = {"listing": listing}
-
-
-class _SourceIndexError(RuntimeError):
-    code = RefusalCode.SOURCE_INDEX_OUT_OF_RANGE
-
-    def __init__(self, index: int, count: int) -> None:
-        super().__init__(
-            f"Source number {index} is out of range: {count} distinct "
-            f"identities found (valid range 1-{count})."
-        )
-        self.details: dict[str, object] = {"index": index, "count": count}
 
 
 @dataclass(frozen=True)
@@ -2366,7 +2357,14 @@ def _resolve_disambiguated_source_matcher(
         )
 
     if not 1 <= source_index <= len(candidates):
-        raise _SourceIndexError(source_index, len(candidates))
+        count = len(candidates)
+        raise InvalidInputError(
+            f"Source number {source_index} is out of range: {count} distinct "
+            f"identities found (valid range 1-{count}).",
+            code=RefusalCode.SOURCE_INDEX_OUT_OF_RANGE,
+            index=source_index,
+            count=count,
+        )
 
     chosen_url = candidates[source_index - 1].url
     return lambda trackers: [
