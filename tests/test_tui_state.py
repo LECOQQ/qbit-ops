@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-from typing import Any, cast
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple, cast
 
 import pytest
 import qbittorrentapi
@@ -30,14 +32,20 @@ from qbit_core.shared.torrent_states import (
     build_torrent_snapshot,
 )
 from qbit_ops.config import ConfigError
-from qbit_ops.tui.mutations import TuiBulkAction
+from qbit_ops.tui.mutations import (
+    TorrentRequest,
+    TrackerChange,
+    TuiBulkAction,
+)
 from qbit_ops.tui.state import ConnectionState, TuiController
+from tests.integration._bencode import bencode
 from tests.support import (
     MALFORMED_DELTAS,
     FakeQbitClient,
     MalformedDeltaClient,
     make_torrent,
 )
+from tests.test_undo import LiveClient, tracker
 
 
 class FlakyQbitClient(FakeQbitClient):
@@ -320,6 +328,161 @@ def test_the_refresh_after_a_mutation_reads_the_library_again() -> None:
     controller.refresh()
 
     assert client.torrents_info_calls == reads + 1
+
+
+_ONE = "a" * 40
+_OLD, _NEW = "https://old.example/announce", "https://new.example/announce"
+_UNLABEL = (TorrentRequest("category_clear", (_ONE,)),)
+_REPLACE = TrackerChange("replace", _OLD, target=_NEW)
+
+#: A send, its preview read.
+type _Send = Callable[[], object]
+
+
+def _unlabelled(controller: TuiController, folder: Path) -> _Send:
+    shown = controller.mutations.collect_action_plans(_UNLABEL)
+    assert shown is not None
+    return lambda: controller.mutations.apply_action_plans(shown, _UNLABEL)
+
+
+def _deleted(controller: TuiController, folder: Path) -> _Send:
+    shown = controller.mutations.collect_delete_plans((_ONE,))
+    assert shown is not None
+    return lambda: controller.mutations.apply_delete_plan(shown, "torrents")
+
+
+def _added(controller: TuiController, folder: Path) -> _Send:
+    magnet = f"magnet:?xt=urn:btih:{'c' * 40}"
+    fresh = controller.mutations.collect_add_plan(magnet, None, None)
+    return lambda: controller.mutations.apply_add_plan(
+        fresh, category=None, save_path=None, tags=(), stopped=False
+    )
+
+
+def _imported(controller: TuiController, folder: Path) -> _Send:
+    info = {"length": 3, "name": "one", "piece length": 16384, "pieces": ""}
+    (folder / "one.torrent").write_bytes(bencode({"info": info}))
+    fresh = controller.mutations.collect_import_plan(str(folder))
+    assert fresh is not None
+    return lambda: controller.mutations.apply_import_plan(
+        fresh, category=None, save_path=None, tags=(), stopped=False
+    )
+
+
+def _retracked(controller: TuiController, folder: Path) -> _Send:
+    shown = controller.mutations.collect_tracker_plan(_REPLACE)
+    assert shown is not None
+    return lambda: controller.mutations.apply_tracker_plan(shown, _REPLACE)
+
+
+def _undone(change: Callable[[TuiController, Path], _Send]) -> Any:
+    def prepared(controller: TuiController, folder: Path) -> _Send:
+        assert change(controller, folder)()
+        read = controller.collect_changes()
+        assert read is not None
+        fresh = controller.mutations.collect_undo_plan(read.entries[0])
+        assert not isinstance(fresh, str) and fresh.plan.changes
+        return lambda: controller.mutations.apply_undo_plan(fresh)
+
+    return prepared
+
+
+def _restored(change: Callable[[TuiController, Path], _Send]) -> Any:
+    def prepared(controller: TuiController, folder: Path) -> _Send:
+        path = folder / "held.json"
+        assert controller.backups.write_backup(path)
+        assert change(controller, folder)()
+        shown = controller.backups.read_restore_preview(path)
+        assert shown is not None and shown.plan.has_changes
+        return lambda: controller.backups.apply_restore(shown)
+
+    return prepared
+
+
+def _slowed(controller: TuiController, folder: Path) -> _Send:
+    return lambda: controller.mutations.switch_alternative_limits(True)
+
+
+class _Owed(NamedTuple):
+    """What one send leaves to be read again, and whether it forgets why an
+    earlier change is not in the journal."""
+
+    prepare: Callable[[TuiController, Path], _Send]
+    library: bool
+    trackers: bool
+    forgets: bool
+
+
+#: An undo says itself what the journal missed, and the limits have no record.
+_OWED = {
+    "actions": _Owed(_unlabelled, True, False, True),
+    "delete": _Owed(_deleted, True, False, True),
+    "add": _Owed(_added, False, False, True),
+    "import": _Owed(_imported, True, False, True),
+    "tracker": _Owed(_retracked, True, True, True),
+    "undo": _Owed(_undone(_unlabelled), True, False, False),
+    "undo of a tracker": _Owed(_undone(_retracked), True, True, False),
+    "restore": _Owed(_restored(_unlabelled), True, False, True),
+    "restore of a tracker": _Owed(_restored(_retracked), True, True, True),
+    "limits": _Owed(_slowed, True, False, False),
+}
+
+_WRITES = (
+    "torrents_add",
+    "torrents_delete",
+    "torrents_edit_tracker",
+    "torrents_add_trackers",
+    "torrents_remove_trackers",
+    "torrents_set_category",
+    "transfer_set_speed_limits_mode",
+)
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["sent", "refused"])
+@pytest.mark.parametrize("send", _OWED)
+def test_a_send_says_what_to_read_again_even_when_refused(
+    send: str, refused: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    owed = _OWED[send]
+    client = LiveClient(
+        [make_torrent(hash=_ONE, category="films", tags="")],
+        categories={"films": {"name": "films"}},
+        trackers_by_hash={_ONE: [tracker(_OLD, 0)]},
+    )
+    client.host = "http://x"  # type: ignore[attr-defined]
+    controller = _controller(client)
+    controller.refresh()
+    folder = tmp_path / "held"
+    folder.mkdir()
+    sent = owed.prepare(controller, folder)
+    controller.refresh()
+    controller.trackers_owed = False
+    controller.state.journal_failure = "An earlier note."
+    asked: list[str] = []
+
+    def refuse(name: str) -> Callable[..., None]:
+        def write(*args: Any, **kwargs: Any) -> None:
+            asked.append(name)
+            raise qbittorrentapi.Forbidden403Error("refused")
+
+        return write
+
+    if refused:
+        for name in _WRITES:
+            setattr(client, name, refuse(name))
+
+    with (
+        contextlib.suppress(Exception) if refused else contextlib.nullcontext()
+    ):
+        assert sent() is not None
+    reads = client.torrents_info_calls
+    controller.refresh()
+
+    assert bool(asked) is refused
+    assert client.torrents_info_calls - reads == owed.library
+    assert controller.trackers_owed is owed.trackers
+    assert (controller.state.journal_failure is None) is owed.forgets
 
 
 @pytest.mark.parametrize(
