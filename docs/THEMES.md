@@ -83,4 +83,5 @@ COLORTERM=truecolor qbit-ops tui
 ```
 
 To keep it, add `export COLORTERM=truecolor` to the `~/.bashrc` or `~/.zshrc`
-of the server.
+of the server. Leave it out inside `screen` 4, which does not show these
+colours.
