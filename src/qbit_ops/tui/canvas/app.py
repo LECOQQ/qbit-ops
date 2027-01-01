@@ -272,8 +272,10 @@ class CanvasApp(SafeTraceApp):
         """Write what the recorders still hold, within `seconds`."""
 
         def close() -> None:
-            for controller in self._controllers.values():
-                controller.close_history()
+            # Each one is closed, whatever another raises.
+            with ExitStack() as closing:
+                for controller in self._controllers.values():
+                    closing.callback(controller.close_history)
 
         writing = threading.Thread(target=close, daemon=True)
         writing.start()

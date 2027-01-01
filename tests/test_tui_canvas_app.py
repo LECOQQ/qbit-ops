@@ -1051,6 +1051,29 @@ def test_leaving_the_canvas_writes_the_reading_held_back(
     assert written.state.seen_at == held[0]
 
 
+def test_a_history_that_fails_to_close_leaves_none_of_the_others_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = _app(library_client(), connect=lambda name: (library_client, name))
+    for host in ("one.example", "two.example"):
+        app._member(host)
+    closed: list[str | None] = []
+    raised: list[BaseException | None] = []
+
+    def close(controller: state.TuiController) -> None:
+        closed.append(controller._host)
+        raise RuntimeError(controller._host)
+
+    monkeypatch.setattr(state.TuiController, "close_history", close)
+    monkeypatch.setattr(
+        threading, "excepthook", lambda thread: raised.append(thread.exc_value)
+    )
+    app.close_history(30)
+
+    assert sorted(map(str, closed)) == [HOST, "one.example", "two.example"]
+    assert list(map(str, raised)) == [HOST]
+
+
 async def test_an_instance_that_stops_answering_is_recorded(
     own_state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
