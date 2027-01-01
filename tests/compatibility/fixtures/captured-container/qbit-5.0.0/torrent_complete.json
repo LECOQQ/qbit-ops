@@ -62,7 +62,7 @@
     "progress": 1,
     "ratio": 0,
     "ratio_limit": -2,
-    "reannounce_in": 0,
+    "reannounce": 0,
     "root_path": "",
     "save_path": "/downloads",
     "seeding_time": 0,
