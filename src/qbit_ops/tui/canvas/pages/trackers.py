@@ -711,7 +711,6 @@ class TrackersPage(Page):
             if tracker.condition is Condition.SILENT:
                 ink = palette.error
             x = frame.write(x, y + 1, sign, ink, bold=True) + 1
-        frame.write(x, y + 1, phrase, palette.text if sign else palette.soft)
         remedy, room = self._remedy(tracker), frame.width - 2 - x
         if remedy:
             said, _, press = remedy
@@ -724,6 +723,8 @@ class TrackersPage(Page):
             zones.append(Zone(start, y, end, y + 3, press))
         name = clipped(tracker.name, x - 2 + room)
         frame.write(2, y, name, palette.text, bold=True)
+        ink = palette.text if sign else palette.soft
+        frame.write(x, y + 1, clipped(phrase, room), ink)
         said = capped(answer, room, 2) + [clipped(advice, room)] * bool(advice)
         for line, text in enumerate(said, start=y + 2):
             frame.write(x, line, text, palette.faint)
