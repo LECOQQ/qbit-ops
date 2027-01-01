@@ -25,11 +25,11 @@ Minimal usage::
     candidate_hashes = [
         t.hash for t in torrents if should_pause_for_playback(t)
     ]
-    pause_result = pause_torrents_by_hash(client, candidate_hashes)
+    pause_result = pause_torrents_by_hash(client, hashes=candidate_hashes)
 
     # Only changed_hashes were actually paused by this call.
     resume_result = resume_torrents_by_hash(
-        client, pause_result.changed_hashes
+        client, hashes=pause_result.changed_hashes
     )
 """
 
