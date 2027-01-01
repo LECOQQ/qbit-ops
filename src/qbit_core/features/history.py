@@ -790,17 +790,25 @@ def _label(text: str) -> str:
     """Keep no link, plain or percent-encoded, in a name, category or tag:
     an announce URL carries a passkey.
     """
-    lowered = text.lower()
-    if "://" in lowered or "%3a%2f%2f" in lowered or "passkey=" in lowered:
+    try:
+        return _without_a_link(text)
+    except ValueError:
         return "(link)"
-    return _unless_it_holds_a_key(text)
 
 
-# Every listing repeats the names of the one before. None that holds a link
-# comes here: it would be kept as long as qbit-ops runs.
+# Every listing repeats the names of the one before. One taken for a link
+# raises: an answer is kept as long as qbit-ops runs, an exception is not.
 @lru_cache(maxsize=1 << 15)
-def _unless_it_holds_a_key(text: str) -> str:
-    return text if shown_name(text) == text else "(link)"
+def _without_a_link(text: str) -> str:
+    lowered = text.lower()
+    if (
+        "://" in lowered
+        or "%3a%2f%2f" in lowered
+        or "passkey=" in lowered
+        or shown_name(text) != text
+    ):
+        raise ValueError
+    return text
 
 
 def advance(

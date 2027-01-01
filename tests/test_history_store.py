@@ -1124,12 +1124,16 @@ def _remembered() -> int:
     return sum(info().currsize for info in kept if info)
 
 
-def test_a_link_is_not_remembered_once_the_listing_is_read() -> None:
+@pytest.mark.parametrize("scheme", ["https://", ""])
+def test_a_link_is_not_remembered_once_the_listing_is_read(
+    scheme: str,
+) -> None:
     library_reading([_torrent()], at=NOON)
     before = _remembered()
-    url = f"https://two.example/{PASSKEY}/announce"
+    address = f"two.example/{PASSKEY}-1/announce"
+    url, link = f"https://{address}", scheme + address
 
-    listing = [_torrent(tracker=url, name=f"Torrent {url}", category=url)]
+    listing = [_torrent(tracker=url, name=f"Torrent {link}", category=link)]
     reading = library_reading(listing, at=NOON)
 
     assert reading.torrents is not None
