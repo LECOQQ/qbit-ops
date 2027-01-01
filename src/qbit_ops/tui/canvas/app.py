@@ -272,9 +272,10 @@ class CanvasApp(SafeTraceApp):
         """Write what the recorders still hold, within `seconds`."""
 
         def close() -> None:
-            # Each one is closed, whatever another raises.
+            # Each one is closed, whatever another raises. The stack goes
+            # from its last to its first: the instance of the launch leads.
             with ExitStack() as closing:
-                for controller in self._controllers.values():
+                for controller in reversed(self._controllers.values()):
                     closing.callback(controller.close_history)
 
         writing = threading.Thread(target=close, daemon=True)

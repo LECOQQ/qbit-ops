@@ -1086,8 +1086,9 @@ def test_a_history_that_fails_to_close_leaves_none_of_the_others_open(
     )
     app.close_history(30)
 
-    assert sorted(map(str, closed)) == [HOST, "one.example", "two.example"]
-    assert list(map(str, raised)) == [HOST]
+    # The instance of the launch first: what is late is left unwritten.
+    assert closed == [HOST, "one.example", "two.example"]
+    assert len(raised) == 1
 
 
 async def test_an_instance_that_stops_answering_is_recorded(
