@@ -398,15 +398,44 @@ def test_the_way_to_every_colour_over_ssh_is_told_once(
         {"TERM": "xterm-256color", "NO_COLOR": "", **_SSH},
         {"TERM": "xterm-256color", "COLORTERM": "truecolor", **_SSH},
         {"TERM": "xterm-256color", "TEXTUAL_COLOR_SYSTEM": "256", **_SSH},
+        {"TERM": "xterm-256color", "TEXTUAL_DRIVER": "web", **_SSH},
         {"TERM": "dumb", **_SSH},
     ],
-    ids=["local", "no-colour", "set", "textual", "dumb"],
+    ids=["local", "no-colour", "set", "textual", "served", "dumb"],
 )
 def test_nothing_is_told_of_colours_that_are_settled(
     variables: dict[str, str],
     quit_the_tui: Callable[..., tuple[str | None, str]],
 ) -> None:
     assert quit_the_tui(**variables)[1] == ""
+
+
+def test_windows_is_told_nothing_of_colours_over_ssh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reached = {"TERM": "xterm-256color", **_SSH}
+    monkeypatch.setattr(tui_module.sys, "platform", "linux")
+    assert tui_module.may_draw_more_colours(reached)
+
+    monkeypatch.setattr(tui_module.sys, "platform", "win32")
+    assert not tui_module.may_draw_more_colours(reached)
+
+
+def test_the_command_to_copy_opens_the_same_instance(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name, value in {"TERM": "xterm-256color", **_SSH}.items():
+        monkeypatch.setenv(name, value)
+    for name in ("COLORTERM", "NO_COLOR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        "qbit_ops.command_lines.selected_instance", lambda: "nas"
+    )
+
+    tui_module._tell_of_colours()
+
+    *_, line = capsys.readouterr().out.splitlines()
+    assert line == "  COLORTERM=truecolor qbit-ops tui --instance nas"
 
 
 def test_colours_are_not_told_each_time_where_nothing_is_kept(
