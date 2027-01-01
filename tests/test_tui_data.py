@@ -10,15 +10,21 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from qbittorrentapi import APIConnectionError
 
 from qbit_core.errors import QbitConnectionError
-from qbit_core.features.history import LibraryReading, RecordedHistory
+from qbit_core.features.history import (
+    LibraryReading,
+    RecordedHistory,
+    library_reading,
+)
+from qbit_ops import history_store
 from qbit_ops.history_store import (
     HistoryRecorder,
     HistoryWrite,
@@ -26,6 +32,7 @@ from qbit_ops.history_store import (
     history_path,
     load_history,
 )
+from qbit_ops.tui import state as tui_state
 from qbit_ops.tui.state import TuiController
 from tests.held import PATIENCE, Held, watched_turns
 from tests.support import FakeQbitClient, make_torrent
@@ -288,6 +295,125 @@ def _record(controller: TuiController, later: float = 0.0) -> datetime:
     result = replace(result, status=replace(result.status, generated_at=at))
     controller.apply_recorded(controller.history_job(result)())
     return at
+
+
+def test_a_minute_of_refreshes_builds_the_two_readings_it_writes(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    controller = _controller(FakeQbitClient(torrents=_TORRENTS))
+    built: list[datetime] = []
+
+    def counted(items: Any, *, at: datetime, **facts: Any) -> LibraryReading:
+        built.append(at)
+        return library_reading(items, at=at, **facts)
+
+    monkeypatch.setattr(tui_state, "library_reading", counted)
+    now = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    seconds = range(0, 65, 5)
+
+    for second in seconds:
+        _record_at(controller, now + timedelta(seconds=second))
+
+    assert len(seconds) == 13
+    assert built == [now, now + timedelta(seconds=60)]
+    # Nothing is held back: leaving builds nothing more.
+    controller.close_history()
+    assert len(built) == 2
+    last = now + timedelta(seconds=65)
+    _record_at(controller, last)
+    assert len(built) == 2
+    controller.close_history()
+    assert built[2:] == [last]
+
+
+def _record_at(
+    controller: TuiController, at: datetime
+) -> tuple[HistoryWrite | None, RecordedHistory | None]:
+    result = controller.collect_refresh()
+    controller.apply_refresh_success(result)
+    result = replace(result, status=replace(result.status, generated_at=at))
+    recorded = controller.history_job(result)()
+    controller.apply_recorded(recorded)
+    return recorded
+
+
+def _files(path: Path) -> tuple[bytes, ...]:
+    journal = path.with_suffix(".journal")
+    return tuple(each.read_bytes() for each in (path, journal) if each.exists())
+
+
+def test_what_is_held_back_is_written_as_it_was_read(
+    own_state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same bytes as readings built as soon as the library is read,
+    through a loss of the connection, a midnight and a quit."""
+    monkeypatch.setattr(history_store.secrets, "token_hex", "mark{}".format)
+    client = _with_trackers(_REFUSED, _WORKING, _WORKING)
+    client.torrents = [{**each, "uploaded": 0} for each in client.torrents]
+    controller = _controller(client)
+    reference = HistoryRecorder(own_state / "reference.json")
+    written = history_path(HOST)
+    late = datetime(2026, 3, 10, 23, 58).astimezone()
+    wrote: list[int] = []
+
+    def recorded(second: int, *, answers: bool = True) -> None:
+        before = _files(reference.path)
+        at = late + timedelta(seconds=second)
+        facts = controller._tracker_facts
+        if answers:
+            outcome, history = _record_at(controller, at)
+            reading = library_reading(
+                client.torrents_info(),
+                at=at,
+                tracker_answers=facts and facts[0],
+            )
+            if facts:
+                reading = replace(reading, unregistered=facts[1])
+        else:
+            controller.apply_refresh_failure(APIConnectionError("down"))
+            with monkeypatch.context() as clock:
+                now = SimpleNamespace(now=lambda zone: at)
+                clock.setattr(tui_state, "datetime", now)
+                outcome, history = controller.history_job()()
+            reading = LibraryReading(at, None)
+        reference.observe(reading)
+
+        assert _files(written) == _files(reference.path), second
+        assert (outcome, history) == (reference.outcome, reference.history)
+        if _files(reference.path) != before:
+            wrote.append(second)
+        # The library goes on: what is held back must not follow it.
+        for number, torrent in enumerate(client.torrents):
+            torrent["uploaded"] += 1000 + second + number
+
+    recorded(0)
+    recorded(5)
+    controller.apply_trackers(controller.collect_trackers())
+    recorded(10)
+    recorded(15)
+    client.torrents.append(make_torrent(hash=f"{9:040x}", uploaded=1))
+    recorded(20)
+    recorded(25, answers=False)
+    recorded(30, answers=False)
+    recorded(35)
+    del client.torrents[0]
+    recorded(90)
+    recorded(95)
+    recorded(115)
+    recorded(125)
+    recorded(130)
+    # A tracker heard, then not read; the instance lost, then back; a minute
+    # gone by; a day ended.
+    assert wrote == [0, 10, 15, 25, 35, 95, 125]
+
+    controller.close_history()
+    reference.close()
+
+    assert _files(written) == _files(reference.path)
+    last = load_history(written)
+    assert last.state is not None
+    assert last.state.seen_at == int(late.timestamp()) + 130
+    assert [day.day for day in last.days] == [10, 11]
 
 
 def _listed(history: RecordedHistory | None) -> set[str]:

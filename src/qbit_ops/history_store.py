@@ -23,9 +23,9 @@ import json
 import os
 import secrets
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, tzinfo
 from enum import StrEnum
 from pathlib import Path
@@ -66,6 +66,7 @@ __all__ = [
     "HistoryFileError",
     "HistoryRecorder",
     "HistoryWrite",
+    "PendingReading",
     "chosen_keep_history",
     "history_path",
     "load_history",
@@ -356,6 +357,32 @@ def record_once(host: str, reading: LibraryReading) -> HistoryWrite | None:
     return recorder.outcome
 
 
+@dataclass(frozen=True)
+class PendingReading:
+    """A `LibraryReading` the recorder builds only when it writes it.
+
+    The other fields are what decides when that is, and say the same as
+    those of the reading; `answered` is `False` when its `torrents` are
+    `None`. What `build` reads must not change until then.
+    """
+
+    at: datetime
+    build: Callable[[], LibraryReading] = field(repr=False)
+    answered: bool = True
+    tracker_answers: Mapping[str, bool] = field(default_factory=dict)
+    unregistered: frozenset[str] | None = None
+
+
+class _Tried(NamedTuple):
+    """What the last write tried was about, without its torrents."""
+
+    at: datetime
+    answered: bool
+    tracker_answers: Mapping[str, bool]
+    unregistered: frozenset[str] | None
+    written: bool
+
+
 class HistoryRecorder:
     """Fill the history file from the readings it is shown.
 
@@ -381,9 +408,9 @@ class HistoryRecorder:
         self.outcome: HistoryWrite | None = None
         #: The history as the last write that read the file left it.
         self.history: RecordedHistory | None = None
-        self._latest: LibraryReading | None = None
-        self._written: LibraryReading | None = None
-        self._tried: LibraryReading | None = None
+        #: The latest reading, until it is written.
+        self._held: PendingReading | None = None
+        self._tried: _Tried | None = None
         #: What the last write left, so the next need not read it again.
         self._kept: _Kept | None = None
         #: The day this recorder last wrote the file whole.
@@ -399,29 +426,25 @@ class HistoryRecorder:
             return
         self._whole_on = local_day(written, self.zone)
 
-    def observe(self, reading: LibraryReading) -> None:
+    def observe(self, reading: LibraryReading | PendingReading) -> None:
         if self.keep_days == 0:
             return
-        previous = self._latest
-        self._latest = reading
-        if (
-            previous is not None
-            and previous is not self._written
-            and self._day(previous) != self._day(reading)
-        ):
+        if isinstance(reading, LibraryReading):
+            reading = _already_built(reading)
+        previous, self._held = self._held, reading
+        if previous is not None and self._day(previous) != self._day(reading):
             self._write(previous)
         if self._is_due(reading):
             self._write(reading)
 
     def close(self) -> None:
-        latest = self._latest
-        if latest is not None and latest is not self._written:
-            self._write(latest)
+        if self._held is not None:
+            self._write(self._held)
 
-    def _day(self, reading: LibraryReading) -> date:
+    def _day(self, reading: PendingReading) -> date:
         return local_day(reading.at.timestamp(), self.zone)
 
-    def _is_due(self, reading: LibraryReading) -> bool:
+    def _is_due(self, reading: PendingReading) -> bool:
         tried = self._tried
         if tried is None:
             return True
@@ -429,8 +452,8 @@ class HistoryRecorder:
         if not timedelta() <= reading.at - tried.at < WRITE_EVERY:
             return True
         # A write that failed is tried again no sooner for a change.
-        return tried is self._written and (
-            (reading.torrents is None) != (tried.torrents is None)
+        return tried.written and (
+            reading.answered != tried.answered
             or reading.tracker_answers != tried.tracker_answers
             or (
                 reading.unregistered is not None
@@ -438,13 +461,23 @@ class HistoryRecorder:
             )
         )
 
-    def _write(self, reading: LibraryReading) -> None:
-        self._tried = reading
-        self.outcome, history = self._apply(reading)
+    def _write(self, reading: PendingReading) -> None:
+        built = reading.build()
+        # Not `reading` itself: it holds the whole listing it is built from.
+        tried = self._tried = _Tried(
+            reading.at,
+            reading.answered,
+            reading.tracker_answers,
+            reading.unregistered,
+            written=False,
+        )
+        self.outcome, history = self._apply(built)
         if history is not None:
             self.history = history
         if self.outcome in (HistoryWrite.WRITTEN, HistoryWrite.RESTARTED):
-            self._written = reading
+            self._tried = tried._replace(written=True)
+            if self._held is reading:
+                self._held = None
 
     def _apply(
         self, reading: LibraryReading
@@ -541,6 +574,16 @@ class HistoryRecorder:
         _journal(self.path).unlink(missing_ok=True)
         self._whole_on = today
         self._kept = _Kept(history, mark, _files(self.path))
+
+
+def _already_built(reading: LibraryReading) -> PendingReading:
+    return PendingReading(
+        at=reading.at,
+        build=lambda: reading,
+        answered=reading.torrents is not None,
+        tracker_answers=reading.tracker_answers,
+        unregistered=reading.unregistered,
+    )
 
 
 @dataclass(frozen=True)
