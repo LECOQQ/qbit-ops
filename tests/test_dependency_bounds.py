@@ -37,8 +37,9 @@ def _holds_floor(spec: SpecifierSet, floor: str) -> bool:
 @pytest.mark.parametrize(
     ("package", "floor"),
     [
-        # API key authentication; `FORCE_SCHEME_FROM_HOST` is from 2021.5.21.
-        ("qbittorrent-api", "2026.5.3"),
+        # `app_get_free_space_at_path`, the latest of the calls made: see
+        # `make check-dist`.
+        ("qbittorrent-api", "2026.10.0"),
         # Older ones lose a password ending in a backslash when a quoted
         # line follows it.
         ("python-dotenv", "1.2.3"),
