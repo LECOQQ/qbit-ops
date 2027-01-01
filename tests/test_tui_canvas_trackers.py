@@ -521,6 +521,46 @@ def test_the_frame_marks_each_kind_of_torrent(shell: Shell) -> None:
     assert "! Lost or stalled" in text and "↑ Sending" in text
 
 
+@pytest.mark.parametrize("others", [0, 30])
+def test_every_kind_of_torrent_has_its_line_in_the_frame(others: int) -> None:
+    states = {
+        "error": "× Failing",
+        "stalledDL": "! Lost or stalled",
+        "uploading": "↑ Sending",
+        "downloading": "↓ Receiving",
+        "stalledUP": "● Quiet",
+        "stoppedUP": "· Stopped",
+    }
+    torrents = [
+        torrent(number, state=state, upspeed=1_000 * (state == "uploading"))
+        for number, state in enumerate(states)
+    ]
+    more = [torrent(100 + number) for number in range(others)]
+    # Another tracker works for them: their own state is what is said.
+    trackers = {
+        item["hash"]: [
+            {"url": ALPHA, "status": 4, "msg": "Try again later. " * 20},
+            {"url": BRAVO, **_WORKING},
+        ]
+        for item in torrents
+    } | {
+        item["hash"]: [
+            {"url": f"https://tracker{number}.example/announce", **_WORKING}
+        ]
+        for number, item in enumerate(more)
+    }
+    shell = shell_with(
+        library_client(torrents=torrents + more, trackers_by_hash=trackers)
+    )
+
+    lines = screen(shell).splitlines()
+
+    assert _under_cursor(shell) == "alpha.example"
+    for said in states.values():
+        assert [one for one in lines if said in one and one.count("│") == 4]
+    assert any("Flow" in line for line in lines)
+
+
 @pytest.mark.parametrize("size", [(120, 36), (160, 45), (80, 24)])
 def test_a_tracker_that_fails_is_quoted_whole(size: tuple[int, int]) -> None:
     message = "Host not found (non-authoritative), try again later"

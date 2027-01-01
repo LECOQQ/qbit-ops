@@ -438,7 +438,7 @@ class TrackersPage(Page):
             self._all, arrowed=arrowed
         )
         listing = self._listing
-        rows = max(1, min(len(self._all), frame.height - 27))
+        rows = max(1, min(len(self._all), frame.height - 28))
         step = 2 if 2 * len(self._all) <= frame.height - 32 else 1
         listing.fit(rows)
         zones = self._draw_top(frame)
@@ -725,8 +725,9 @@ class TrackersPage(Page):
         said = capped(answer, room, 2) + [clipped(advice, room)] * bool(advice)
         for line, text in enumerate(said, start=y + 2):
             frame.write(x, line, text, palette.faint)
-        # Two boxes of one height, then the wave in what is left.
-        lines = max(5, min(10, (frame.height - 11 - y) // 3))
+        # Two boxes of one height, a line for each kind of torrent at least,
+        # then the wave in what is left.
+        lines = max(len(LEGEND), min(10, (frame.height - 11 - y) // 3))
         top = y + 4 + max(1, len(said))
         if top + lines + 2 > frame.height - 2:
             return zones
