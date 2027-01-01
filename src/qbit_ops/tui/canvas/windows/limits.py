@@ -21,7 +21,7 @@ from qbit_ops.tui.canvas.windows.change import (
     Target,
     done,
 )
-from qbit_ops.tui.state import ActionOutcome, TorrentRequest
+from qbit_ops.tui.mutations import ActionOutcome, TorrentRequest
 
 _MIB = 1024**2
 _OFFERED = (UNLIMITED_RATE, _MIB, 5 * _MIB, 10 * _MIB, 25 * _MIB)

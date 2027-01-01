@@ -45,7 +45,8 @@ from qbit_ops.tui.canvas.stage import (
     reason,
 )
 from qbit_ops.tui.data import UNEXPECTED
-from qbit_ops.tui.state import FreshAddPlan, FreshImportPlan, TuiController
+from qbit_ops.tui.mutations import FreshAddPlan, FreshImportPlan
+from qbit_ops.tui.state import TuiController
 
 #: Seconds without a change before the instance is asked about a source.
 _PAUSE = 0.5
@@ -214,11 +215,11 @@ class AddWindow(SheetWindow):
         self, controller: TuiController, request: _Request
     ) -> FreshAddPlan | FreshImportPlan | None:
         if not is_batch(request.source):
-            return controller.collect_add_plan(
+            return controller.mutations.collect_add_plan(
                 request.source, request.category, request.folder
             )
         # A long reading stops with the window, or with another source.
-        return controller.collect_import_plan(
+        return controller.mutations.collect_import_plan(
             request.source,
             lambda: request == self._asked and self._still_shown(),
         )
@@ -290,8 +291,8 @@ class AddWindow(SheetWindow):
 
     def _is_current(self) -> bool:
         """Whether it was read from the instance the page shows."""
-        controller = self._controller
-        return self._plan is not None and controller.lists_client_of(self._plan)
+        mutations = self._controller.mutations
+        return self._plan is not None and mutations.lists_client_of(self._plan)
 
     def _is_unlisted(self) -> bool:
         """Whether another client than the one of the plan read the page. It
@@ -430,7 +431,7 @@ class AddWindow(SheetWindow):
         stage, controller = self.stage, self._controller
         tags, stopped = self._tag_names(), not self._starts.on
         return stage.run(
-            lambda: controller.apply_add_plan(
+            lambda: controller.mutations.apply_add_plan(
                 plan,
                 category=request.category,
                 save_path=request.folder,
@@ -447,7 +448,7 @@ class AddWindow(SheetWindow):
         tags, stopped = self._tag_names(), not self._starts.on
         controller = self._controller
         return stage.run(
-            lambda: controller.apply_import_plan(
+            lambda: controller.mutations.apply_import_plan(
                 plan,
                 category=category,
                 save_path=folder,

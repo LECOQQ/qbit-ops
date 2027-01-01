@@ -39,12 +39,12 @@ from qbit_ops.tui.canvas.palettes import Palette
 from qbit_ops.tui.canvas.sheet import Field, Note, SheetWindow
 from qbit_ops.tui.canvas.stage import MOVING, Stage, reason
 from qbit_ops.tui.canvas.window import Arming, Window, capped
-from qbit_ops.tui.state import (
+from qbit_ops.tui.mutations import (
     ActionOutcome,
     FreshActionPlans,
     TorrentRequest,
-    TuiController,
 )
+from qbit_ops.tui.state import TuiController
 
 #: What a plan did, once sent.
 _DONE = {
@@ -768,13 +768,15 @@ class Change(Sending[TorrentRequest, FreshActionPlans, ActionOutcome]):
         self, asked: tuple[TorrentRequest, ...]
     ) -> FreshActionPlans | None:
         controller = self._stage.controller
-        return controller.collect_action_plans(asked, self._wanted)
+        return controller.mutations.collect_action_plans(asked, self._wanted)
 
     def _sender(
         self, shown: FreshActionPlans, asked: tuple[TorrentRequest, ...]
     ) -> Callable[[], ActionOutcome | None]:
         controller = self._stage.controller
-        return lambda: controller.apply_action_plans(shown, asked, self._wanted)
+        return lambda: controller.mutations.apply_action_plans(
+            shown, asked, self._wanted
+        )
 
     def _sent(self, outcome: ActionOutcome, instance: str) -> None:
         if outcome.left:
@@ -1019,7 +1021,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
     def _read_one(
         self, controller: TuiController, asked: tuple[TorrentRequest, ...]
     ) -> FreshActionPlans | None:
-        return controller.collect_action_plans(asked, self._wanted)
+        return controller.mutations.collect_action_plans(asked, self._wanted)
 
     def _send_share(
         self,
@@ -1027,7 +1029,7 @@ class GroupedChange(Grouped[TorrentRequest, FreshActionPlans, ActionOutcome]):
         part: Part[TorrentRequest, FreshActionPlans],
     ) -> ActionOutcome | None:
         assert part.fresh is not None
-        return controller.apply_action_plans(
+        return controller.mutations.apply_action_plans(
             part.fresh, part.asked, self._wanted
         )
 

@@ -35,7 +35,7 @@ from qbit_ops.tui.canvas.windows.change import (
 from qbit_ops.tui.canvas.windows.delete import DeleteWindow
 from qbit_ops.tui.canvas.windows.labels import CategoryWindow, TagsWindow
 from qbit_ops.tui.canvas.windows.limits import LimitsWindow
-from qbit_ops.tui.state import ActionOutcome, TorrentRequest, TuiBulkAction
+from qbit_ops.tui.mutations import ActionOutcome, TorrentRequest, TuiBulkAction
 
 
 def copy_hashes(stage: Stage, target: Target) -> None:

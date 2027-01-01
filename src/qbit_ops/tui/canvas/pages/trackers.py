@@ -215,9 +215,10 @@ def _ask_again(
 ) -> int | None:
     """Reannounce what one instance holds of a tracker; `None` when not
     sent."""
-    read = controller.collect_aim_read(still_wanted=lambda: not stage.leaving())
-    plan = controller.build_bulk_plan("reannounce", hashes, read=read)
-    sent = controller.apply_bulk_plan(
+    mutations = controller.mutations
+    read = mutations.collect_aim_read(still_wanted=lambda: not stage.leaving())
+    plan = mutations.build_bulk_plan("reannounce", hashes, read=read)
+    sent = mutations.apply_bulk_plan(
         plan,
         should_proceed=lambda: (
             not stage.leaving()

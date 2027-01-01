@@ -10,7 +10,8 @@ from typing import Any
 import pytest
 
 from qbit_ops.tui.canvas.windows.torrent_menu import ConfirmWindow
-from qbit_ops.tui.state import DeleteChoice, TorrentRequest, TuiController
+from qbit_ops.tui.mutations import DeleteChoice, TorrentRequest
+from qbit_ops.tui.state import TuiController
 from tests.canvas_app import SIZE, app_on, settled, until
 from tests.canvas_library import HOST, library_client, torrent
 from tests.held import PATIENCE, Held, watched_turns
@@ -45,13 +46,17 @@ def _prepared(
     controller.refresh()
     if send == "pause":
         asked = (TorrentRequest("pause", (_HASH,)),)
-        actions = controller.collect_action_plans(asked)
+        actions = controller.mutations.collect_action_plans(asked)
         assert actions is not None
-        return lambda: controller.apply_action_plans(actions, asked, wanted)
-    deletes = controller.collect_delete_plans((_HASH,))
+        return lambda: controller.mutations.apply_action_plans(
+            actions, asked, wanted
+        )
+    deletes = controller.mutations.collect_delete_plans((_HASH,))
     assert deletes is not None
     choice: DeleteChoice = "torrents"
-    return lambda: controller.apply_delete_plan(deletes, choice, wanted)
+    return lambda: controller.mutations.apply_delete_plan(
+        deletes, choice, wanted
+    )
 
 
 def _sent(client: FakeQbitClient, send: str) -> int:
@@ -192,7 +197,7 @@ async def test_quitting_while_a_send_waits_its_turn_sends_nothing() -> None:
     app = app_on(client)
     waited = watched_turns(app.controller)
     ended = threading.Event()
-    apply = app.controller.apply_action_plans
+    apply = app.controller.mutations.apply_action_plans
 
     def applied(*args: Any) -> Any:
         try:
@@ -200,7 +205,7 @@ async def test_quitting_while_a_send_waits_its_turn_sends_nothing() -> None:
         finally:
             ended.set()
 
-    app.controller.apply_action_plans = applied  # type: ignore[method-assign]
+    app.controller.mutations.apply_action_plans = applied  # type: ignore[method-assign]
     async with app.run_test(size=SIZE) as pilot:
         await settled(pilot, app)
         await pilot.press("2", "a", "p")

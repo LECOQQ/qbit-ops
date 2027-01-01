@@ -30,11 +30,8 @@ from qbit_core.shared.torrent_states import (
     build_torrent_snapshot,
 )
 from qbit_ops.config import ConfigError
-from qbit_ops.tui.state import (
-    ConnectionState,
-    TuiBulkAction,
-    TuiController,
-)
+from qbit_ops.tui.mutations import TuiBulkAction
+from qbit_ops.tui.state import ConnectionState, TuiController
 from tests.support import (
     MALFORMED_DELTAS,
     FakeQbitClient,
@@ -73,8 +70,8 @@ def _aim(
     **values: Any,
 ) -> BulkTorrentActionPlan:
     """A preview's two steps: the fresh read, then the plan built from it."""
-    return controller.build_bulk_plan(
-        action, hashes, read=controller.collect_aim_read(), **values
+    return controller.mutations.build_bulk_plan(
+        action, hashes, read=controller.mutations.collect_aim_read(), **values
     )
 
 
@@ -316,7 +313,7 @@ def test_the_refresh_after_a_mutation_reads_the_library_again() -> None:
     controller = _controller(client)
     controller.refresh()
     plan = _aim(controller, "pause", (client.torrents[0]["hash"],))
-    assert controller.apply_bulk_plan(plan)
+    assert controller.mutations.apply_bulk_plan(plan)
     reads = client.torrents_info_calls
 
     controller.refresh()
@@ -509,12 +506,12 @@ def _every_remote_path(controller: TuiController) -> None:
     planner.refresh()
     plan = _aim(planner, "pause", ("a" * 40,))
     for call in (
-        controller.collect_aim_read,
+        controller.mutations.collect_aim_read,
         controller.collect_refresh,
         controller.collect_transfer_rates,
         controller.collect_instance_lists,
         lambda: controller.collect_tracker_details("a" * 40),
-        lambda: controller.apply_bulk_plan(plan),
+        lambda: controller.mutations.apply_bulk_plan(plan),
     ):
         with pytest.raises(QbitAuthenticationError):
             call()
@@ -914,10 +911,10 @@ def test_build_bulk_plan_performs_zero_api_calls() -> None:
     )
     controller = _controller(client)
     controller.refresh()
-    read = controller.collect_aim_read()
+    read = controller.mutations.collect_aim_read()
     calls_before = len(client.calls)
 
-    controller.build_bulk_plan("pause", ("a" * 40,), read=read)
+    controller.mutations.build_bulk_plan("pause", ("a" * 40,), read=read)
 
     assert len(client.calls) == calls_before
 
@@ -937,11 +934,13 @@ def test_build_bulk_plan_refuses_a_delete_action_smuggled_past_typing() -> None:
     controller = _controller(client)
     controller.refresh()
     smuggled_action = cast(TuiBulkAction, "delete")
-    read = controller.collect_aim_read()
+    read = controller.mutations.collect_aim_read()
     calls_before = len(client.calls)
 
     with pytest.raises(ValueError, match="delete"):
-        controller.build_bulk_plan(smuggled_action, ("a" * 40,), read=read)
+        controller.mutations.build_bulk_plan(
+            smuggled_action, ("a" * 40,), read=read
+        )
 
     assert len(client.calls) == calls_before
 
@@ -966,7 +965,7 @@ def test_apply_bulk_plan_refuses_a_hand_built_delete_plan() -> None:
     calls_before = len(client.calls)
 
     with pytest.raises(ValueError, match="delete"):
-        controller.apply_bulk_plan(plan)
+        controller.mutations.apply_bulk_plan(plan)
 
     assert len(client.calls) == calls_before
     assert not any(name == "torrents_delete" for name, _, _ in client.calls)
@@ -983,7 +982,7 @@ def test_apply_bulk_plan_mutates_exactly_the_plan_hashes() -> None:
     controller.refresh()
     plan = _aim(controller, "pause", ("a" * 40,))
 
-    controller.apply_bulk_plan(plan)
+    controller.mutations.apply_bulk_plan(plan)
 
     assert client.paused_hashes == [["a" * 40]]
 
@@ -1031,7 +1030,7 @@ def test_reannounce_plan_uses_exact_selected_hashes() -> None:
     controller.refresh()
 
     plan = _aim(controller, "reannounce", ("a" * 40, "b" * 40))
-    controller.apply_bulk_plan(plan)
+    controller.mutations.apply_bulk_plan(plan)
 
     assert sorted(client.reannounced_hashes[0]) == ["a" * 40, "b" * 40]
 
@@ -1055,7 +1054,7 @@ def test_apply_bulk_plan_propagates_failure_untruthfully_unclaimed() -> None:
     plan = _aim(controller, "pause", ("a" * 40,))
 
     with pytest.raises(RuntimeError):
-        controller.apply_bulk_plan(plan)
+        controller.mutations.apply_bulk_plan(plan)
 
 
 def test_clear_selection_for_only_removes_given_hashes() -> None:

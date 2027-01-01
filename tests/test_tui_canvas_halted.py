@@ -17,10 +17,11 @@ from qbit_core.features.torrents import PartialDeleteError
 from qbit_core.qbit.client import send_once
 from qbit_ops.app_services import create_qbit_client
 from qbit_ops.changes_store import JournalEntry
-from qbit_ops.tui import state
+from qbit_ops.tui import mutations
 from qbit_ops.tui.canvas.app import CanvasApp
 from qbit_ops.tui.canvas.shell import Shell
-from qbit_ops.tui.state import TorrentRequest, TrackerChange, TuiController
+from qbit_ops.tui.mutations import TorrentRequest, TrackerChange
+from qbit_ops.tui.state import TuiController
 from tests.canvas_library import HOST, screen, shell_on, wait
 from tests.integration._bencode import bencode
 from tests.support import FakeQbitClient
@@ -239,22 +240,22 @@ def _controller(client: FakeQbitClient) -> TuiController:
     return controller
 
 
-#: Every method of the controller that writes to the instance, on a preview
-#: it has no time to read.
+#: Every method that writes to the instance, on a preview it has no time to
+#: read.
 _SENDS: dict[str, Callable[[TuiController], object]] = {
     "limits": lambda one: one.switch_alternative_limits(True),
     "restore": lambda one: one.apply_restore(Mock()),
-    "bulk": lambda one: one.apply_bulk_plan(Mock(action="pause")),
-    "actions": lambda one: one.apply_action_plans(Mock(), ()),
-    "delete": lambda one: one.apply_delete_plan(Mock(), "files"),
-    "add": lambda one: one.apply_add_plan(
+    "bulk": lambda one: one.mutations.apply_bulk_plan(Mock(action="pause")),
+    "actions": lambda one: one.mutations.apply_action_plans(Mock(), ()),
+    "delete": lambda one: one.mutations.apply_delete_plan(Mock(), "files"),
+    "add": lambda one: one.mutations.apply_add_plan(
         Mock(), category=None, save_path=None, tags=(), stopped=False
     ),
-    "import": lambda one: one.apply_import_plan(
+    "import": lambda one: one.mutations.apply_import_plan(
         Mock(), category=None, save_path=None, tags=(), stopped=False
     ),
-    "tracker": lambda one: one.apply_tracker_plan(Mock(), Mock()),
-    "undo": lambda one: one.apply_undo_plan(Mock()),
+    "tracker": lambda one: one.mutations.apply_tracker_plan(Mock(), Mock()),
+    "undo": lambda one: one.mutations.apply_undo_plan(Mock()),
 }
 
 
@@ -354,12 +355,12 @@ def test_an_internal_error_stops_a_change_of_trackers_at_its_write(
     change, url, write = _TRACKER_CHANGES[kind]
     client = _of_three(url)
     controller = _controller(client)
-    shown = controller.collect_tracker_plan(change)
+    shown = controller.mutations.collect_tracker_plan(change)
     assert shown is not None and len(shown.plan.changes) == 3
     _halting(controller, client)
 
     with pytest.raises(RuntimeError, match=_REFUSED):
-        controller.apply_tracker_plan(shown, change)
+        controller.mutations.apply_tracker_plan(shown, change)
 
     assert _sent(client) == [write]
 
@@ -368,16 +369,16 @@ def test_what_left_before_an_internal_error_can_be_undone() -> None:
     change = TrackerChange("replace", ALPHA, target=_NEW)
     client = _of_three(ALPHA)
     controller = _controller(client)
-    shown = controller.collect_tracker_plan(change)
+    shown = controller.mutations.collect_tracker_plan(change)
     assert shown is not None
     _halting(controller, client)
     with pytest.raises(RuntimeError):
-        controller.apply_tracker_plan(shown, change)
+        controller.mutations.apply_tracker_plan(shown, change)
 
     # A restart: nothing is halted any more.
     restarted = _controller(client)
     (entry,) = _journal(restarted)
-    fresh = restarted.collect_undo_plan(entry)
+    fresh = restarted.mutations.collect_undo_plan(entry)
 
     assert not isinstance(fresh, str)
     assert entry.record is not None and len(entry.record.torrents) == 1
@@ -388,17 +389,17 @@ def test_an_internal_error_stops_an_undo_at_its_write() -> None:
     change = TrackerChange("replace", ALPHA, target=_NEW)
     client = _of_three(ALPHA)
     done = _controller(client)
-    shown = done.collect_tracker_plan(change)
+    shown = done.mutations.collect_tracker_plan(change)
     assert shown is not None
-    done.apply_tracker_plan(shown, change)
+    done.mutations.apply_tracker_plan(shown, change)
     controller = _controller(client)
     (entry,) = _journal(controller)
-    fresh = controller.collect_undo_plan(entry)
+    fresh = controller.mutations.collect_undo_plan(entry)
     assert not isinstance(fresh, str) and len(fresh.plan.changes) == 3
     _halting(controller, client)
 
     with pytest.raises(RuntimeError, match=_REFUSED):
-        controller.apply_undo_plan(fresh)
+        controller.mutations.apply_undo_plan(fresh)
 
     assert len(_sent(client)) == 1
 
@@ -426,11 +427,11 @@ def test_an_internal_error_stops_an_action_between_its_writes(
     controller = _controller(client)
     hashes = (client.torrents[0]["hash"],)
     requests = (TorrentRequest(hashes=hashes, **first, **second),)
-    shown = controller.collect_action_plans(requests)
+    shown = controller.mutations.collect_action_plans(requests)
     assert shown is not None
     _halting(controller, client)
 
-    outcome = controller.apply_action_plans(shown, requests)
+    outcome = controller.mutations.apply_action_plans(shown, requests)
 
     assert outcome is not None and _REFUSED in str(outcome.error)
     assert _sent(client) == [write]
@@ -451,11 +452,11 @@ def test_an_internal_error_stops_a_delete_between_its_two_calls() -> None:
     controller = _controller(client)
     # The second keeps its files, which the third uses; the first does not.
     kept, removed = client.torrents[1]["hash"], client.torrents[0]["hash"]
-    shown = controller.collect_delete_plans((removed, kept))
+    shown = controller.mutations.collect_delete_plans((removed, kept))
     assert shown is not None
     _halting(controller, client)
 
-    outcome = controller.apply_delete_plan(shown, "files")
+    outcome = controller.mutations.apply_delete_plan(shown, "files")
 
     assert _sent(client) == ["torrents_delete"]
     assert outcome is not None
@@ -477,7 +478,7 @@ def test_an_internal_error_met_reading_the_delete_again_sends_none(
     listing = client.torrents_info
     deleting: list[bool] = []
     reread: list[bool] = []
-    delete = state.apply_bulk_torrent_action
+    delete = mutations.apply_bulk_torrent_action
 
     def under_way(*args: Any) -> Any:
         deleting.append(True)
@@ -489,7 +490,7 @@ def test_an_internal_error_met_reading_the_delete_again_sends_none(
             _halt(shell.stage.controller)
         return listing(*args, **kwargs)
 
-    monkeypatch.setattr(state, "apply_bulk_torrent_action", under_way)
+    monkeypatch.setattr(mutations, "apply_bulk_torrent_action", under_way)
     client.torrents_info = stopped  # type: ignore[method-assign]
 
     _keys(shell, "enter")
@@ -545,7 +546,7 @@ def test_a_read_sent_once_stays_so_through_the_client_of_the_controller() -> (
         client_factory=lambda: create_qbit_client(settings), host=address
     )
     try:
-        with controller._remote_operation() as client, send_once(client):
+        with controller.remote_operation() as client, send_once(client):
             with pytest.raises(Exception, match="not sent again"):
                 client.torrents_files(torrent_hash="a" * 40)
     finally:
@@ -563,7 +564,7 @@ def test_no_further_batch_is_added_after_an_internal_error(
         (tmp_path / f"{name}.torrent").write_bytes(bencode({"info": info}))
     client = _client()
     controller = _controller(client)
-    fresh = controller.collect_import_plan(str(tmp_path))
+    fresh = controller.mutations.collect_import_plan(str(tmp_path))
     assert fresh is not None and len(fresh.plan.ready) == 2
     add = client.torrents_add
 
@@ -573,7 +574,7 @@ def test_no_further_batch_is_added_after_an_internal_error(
 
     client.torrents_add = stopped  # type: ignore[method-assign]
 
-    controller.apply_import_plan(
+    controller.mutations.apply_import_plan(
         fresh, category=None, save_path=None, tags=(), stopped=False
     )
 
