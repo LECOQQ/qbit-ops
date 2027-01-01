@@ -35,7 +35,7 @@ listed here.
 | `qbit_core.qbit.protocols` | the client the functions above are typed against (`QbitTransferReader`, `QbitTransferSettingsReader`, `QbitTransferSettingsMutator`, `QbitBulkTorrentMutator`, `QbitTrackerMutator`) |
 | `qbit_core.shared.inspection` | read the trackers a tracker change is planned from (`select_and_inspect`, `Inspection`) |
 | `qbit_core.shared.search` | how a search matches and what it found (`SearchMode`, `SearchResults`) |
-| `qbit_core.shared.selection` | which torrents to take (`TorrentFilter`, `Range`, `SelectionRequest`), which were (`Selection`), and what a hash that names no single torrent raises (`TorrentSelectorError`, `AmbiguousTorrentHashError`) |
+| `qbit_core.shared.selection` | which torrents to take (`TorrentFilter`, `Range`, `SelectionRequest`), which were (`Selection`), and what an empty or an ambiguous hash raises (`TorrentSelectorError`, `AmbiguousTorrentHashError`) |
 | `qbit_core.shared.torrent_states` | one torrent as listed (`TorrentSnapshot`) |
 
 The public attributes of a listed class are part of it. An attribute may
@@ -55,6 +55,7 @@ These serve the commands of qbit-ops alone, and stay internal:
 - `listed` of `plan_bulk_torrent_action` and of `SelectionRequest`;
 - `send_while` and `sign_in_timeout` of `create_qbit_client`;
 - `target_templated` of `plan_tracker_replacement`;
+- `snapshots` of `library_reading`;
 - `on_unread` of `explain_tracker`.
 
 `tests/test_qbit_core_public_surface.py` fails when a listed name is no
@@ -82,7 +83,10 @@ to word in its own terms, and `next_commands` is left empty.
 ## 🚨 Errors
 
 A value that cannot be used raises `InvalidInputError`, and a source tracker
-with several addresses `AmbiguousSourceError`.
+with several addresses `AmbiguousSourceError`. An empty hash raises a
+`TorrentSelectorError`, and so does the start of a hash that several torrents
+share, where a function takes one. An unknown hash raises nothing: what the
+function returns says so.
 
 A request that fails raises an error that `is_qbit_error` recognises, or a
 `QbitCoreError`. An `apply_*` function raises a `RuntimeError` instead, and
@@ -94,6 +98,8 @@ its text could hold a key.
 may still have been made: look before sending it again. When it is false,
 qBittorrent refused the request or never got it. Any request before it went
 through: a change of several torrents, or of two limits, may be half made.
+`PartialDeleteError` sorts the torrents of a delete into `removed`, `refused`
+and `unconfirmed`.
 
 `pause_torrents_by_hash`, `resume_torrents_by_hash` and
 `restore_transfer_settings` do not raise when their change fails: what they
