@@ -1103,8 +1103,8 @@ class TuiController:
                 recorder = self._recorder
                 moved = address not in (None, self._recorder_host)
                 if moved and recorder is not None:
-                    # Let go first: what it held may fail to be written.
-                    self._recorder = None
+                    # Moved on first: what it held may fail to be written.
+                    self._recorder, self._recorder_host = None, address
                     recorder.close()
                     recorder = None
                 if recorder is None:
