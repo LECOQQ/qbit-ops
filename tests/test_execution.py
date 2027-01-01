@@ -65,7 +65,13 @@ def test_mutation_risk_covers_every_mutation_operation() -> None:
 
 def test_each_operation_is_the_one_of_a_single_plan() -> None:
     plans: list[Any] = [
-        plan_bulk_torrent_action(FakeQbitClient(), action, select_all=True)
+        plan_bulk_torrent_action(
+            FakeQbitClient(),
+            action,
+            select_all=True,
+            category="films",
+            tags=["iso"],
+        )
         for action in get_args(TorrentBulkAction)
     ]
     plans += [
