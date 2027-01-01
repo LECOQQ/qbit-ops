@@ -49,6 +49,7 @@ from qbit_ops.tui.canvas.screen import CanvasScreen
 from qbit_ops.tui.canvas.shell import Shell
 from qbit_ops.tui.canvas.stage import MOVING, Instance
 from qbit_ops.tui.canvas.together import ALL_TOGETHER, TOGETHER
+from qbit_ops.tui.client_guard import HALTED_REFUSAL
 from qbit_ops.tui.clipboard import copy_to_system_clipboard
 from qbit_ops.tui.data import (
     CHANGES_SECONDS,
@@ -59,7 +60,6 @@ from qbit_ops.tui.data import (
 )
 from qbit_ops.tui.safe_trace import SafeTraceApp
 from qbit_ops.tui.state import (
-    HALTED_REFUSAL,
     ConnectionState,
     TransferRates,
     TuiController,

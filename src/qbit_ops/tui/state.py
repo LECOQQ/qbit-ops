@@ -192,6 +192,12 @@ from qbit_ops.history_store import (
     read_visit,
     recorder_for,
 )
+from qbit_ops.tui.client_guard import (
+    HALTED_REFUSAL,
+    AbandonedReadError,
+    Haltable,
+    refused_write,
+)
 from qbit_ops.tui.data import (
     TRACKERS_SECONDS,
     Reading,
@@ -711,80 +717,9 @@ def _other_address(export: Mapping[str, Any], host: str | None) -> str | None:
     return theirs
 
 
-class _AbandonedReadError(Exception):
-    """A queued read nobody waits for any more: nothing was sent."""
-
-
 # One count for the process, so that no two controllers share a client's
 # identity: a plan read by one is never taken by another.
 _CLIENT_IDENTITIES = itertools.count(1)
-
-#: Why nothing is connected or sent once `ConnectionState.HALTED`.
-HALTED_REFUSAL = "The TUI stopped after an internal error."
-
-#: What the TUI only reads. Once halted, its client is asked nothing else.
-_READS = frozenset(
-    {
-        "app_default_save_path",
-        "app_get_free_space_at_path",
-        "app_preferences",
-        "app_version",
-        "app_web_api_version",
-        "rss_rules",
-        "sync_maindata",
-        "sync_torrent_peers",
-        "torrents_categories",
-        "torrents_files",
-        "torrents_info",
-        "torrents_tags",
-        "torrents_trackers",
-        "transfer_info",
-        "transfer_speed_limits_mode",
-    }
-)
-
-
-class _WriteRefusedError(QbitConnectionError):
-    """A write an internal error stopped: it was not sent."""
-
-
-class _Haltable:
-    """A client which sends no write once `halted`, however many requests a
-    change takes. It still reads, for the journal to keep what was sent."""
-
-    _client: Any
-    _halted: Callable[[], bool]
-
-    def __init__(self, client: Any, halted: Callable[[], bool]) -> None:
-        object.__setattr__(self, "_client", client)
-        object.__setattr__(self, "_halted", halted)
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        # What patches a client, such as `send_once`, patches this one.
-        setattr(self._client, name, value)
-
-    def __getattr__(self, name: str) -> Any:
-        found = getattr(self._client, name)
-        if name.startswith("_") or name in _READS or not callable(found):
-            return found
-
-        def unless_halted(*args: Any, **kwargs: Any) -> Any:
-            if self._halted():
-                raise _WriteRefusedError(HALTED_REFUSAL)
-            return found(*args, **kwargs)
-
-        return unless_halted
-
-
-def _refused_write(error: BaseException) -> Exception:
-    """The refusal behind `error`, else `error` itself."""
-    link: BaseException | None = error
-    while link is not None:
-        if isinstance(link, _WriteRefusedError):
-            return link
-        link = link.__cause__
-    assert isinstance(error, Exception)
-    return error
 
 
 def _refuse_destination(path: Path) -> None:
@@ -1036,7 +971,7 @@ class TuiController:
     ) -> bool:
         """`record_and_apply` for a change of the TUI. An internal error
         is asked about last, the journal's own reads done. One met later
-        stops the writes still to come (`_Haltable`), and the journal keeps
+        stops the writes still to come (`Haltable`), and the journal keeps
         what was sent."""
         sent = record_and_apply(
             client,
@@ -1112,9 +1047,9 @@ class TuiController:
             )
             try:
                 if still_wanted is not None and not still_wanted():
-                    raise _AbandonedReadError
+                    raise AbandonedReadError
                 client = self._ensure_client()
-                haltable = _Haltable(
+                haltable = Haltable(
                     client,
                     lambda: self.state.connection is ConnectionState.HALTED,
                 )
@@ -1254,7 +1189,7 @@ class TuiController:
 
         def wanted() -> bool:
             if still_wanted is not None and not still_wanted():
-                raise _AbandonedReadError
+                raise AbandonedReadError
             self._refuse_halted()
             return True
 
@@ -1264,7 +1199,7 @@ class TuiController:
                 self._reread_library = True
                 set_alternative_mode(client, enabled, still_wanted=wanted)
                 return read_transfer_settings(client).alternative_mode
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def collect_queue(
@@ -1275,7 +1210,7 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 return read_queue_settings(client)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def apply_queue(self, queue: QueueSettings) -> None:
@@ -1289,7 +1224,7 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 return count_rss_rules(client)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def write_backup(
@@ -1315,7 +1250,7 @@ class TuiController:
 
         def keep_on(completed: int, total: int) -> None:
             if not still_wanted():
-                raise _AbandonedReadError
+                raise AbandonedReadError
 
         try:
             with self._remote_operation(still_wanted) as client:
@@ -1335,7 +1270,7 @@ class TuiController:
                     web_api_version=api or "unknown",
                     on_progress=keep_on,
                 )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         if not still_wanted():
             return None
@@ -1363,7 +1298,7 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 return self._restore_preview(client, export, still_wanted)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def _restore_preview(
@@ -1374,7 +1309,7 @@ class TuiController:
     ) -> RestorePreview:
         def keep_on(completed: int, total: int) -> None:
             if not still_wanted():
-                raise _AbandonedReadError
+                raise AbandonedReadError
 
         plan = plan_backup_restore(client, dict(export), on_progress=keep_on)
         notes = foretold(plan) if plan.has_changes else ()
@@ -1442,7 +1377,7 @@ class TuiController:
                     still_wanted=still_wanted,
                 )
                 return done[0] if done else None
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def collect_transfer_rates(
@@ -1459,7 +1394,7 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 return read_transfer_rates(client)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def collect_peer_traffic(
@@ -1485,7 +1420,7 @@ class TuiController:
                     lambda: self.has_client() and still_wanted()
                 ) as client:
                     readings += read_torrent_traffic(client, torrent_hash)
-            except _AbandonedReadError:
+            except AbandonedReadError:
                 break
             except Exception as error:
                 failure = error
@@ -1536,7 +1471,7 @@ class TuiController:
 
         try:
             reading = read_trackers(partial(self._remote_operation, wanted))
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         # A lookup abandoned halfway is counted as a failure: that report
         # is nobody's.
@@ -1570,7 +1505,7 @@ class TuiController:
                     None if stats is None else stats.free_space_bytes
                 ),
             )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         return disks if wanted() else None
 
@@ -1613,7 +1548,7 @@ class TuiController:
                 self._raw_torrents,
                 hashes,
             )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         return (hashes, report) if wanted() else None
 
@@ -1654,7 +1589,7 @@ class TuiController:
                 now=now,
                 keep_for=TRACKERS_SECONDS,
             )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         return estimate if wanted() else None
 
@@ -2193,7 +2128,7 @@ class TuiController:
                 )
                 for one in requests
             )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         return FreshActionPlans(plans, read.client_identity)
 
@@ -2287,7 +2222,7 @@ class TuiController:
                 everything = (
                     judge(delete_shared_files=True) if kept.shared else None
                 )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         with_files = replace(only, delete_files=True, files=kept)
         shared_too = None
@@ -2359,7 +2294,7 @@ class TuiController:
             # Refused before its first call, a delete removed nothing: the
             # refusal is all there is to say of it.
             if not isinstance(error, PartialDeleteError):
-                error = _refused_write(error)
+                error = refused_write(error)
             return DeleteOutcome(
                 fresh, error=error, unanswered=went_unanswered(error)
             )
@@ -2439,7 +2374,7 @@ class TuiController:
                     still_wanted=still_wanted,
                 )
                 return outcome
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def collect_import_plan(
@@ -2456,7 +2391,7 @@ class TuiController:
 
         def between_files() -> None:
             if not still_wanted():
-                raise _AbandonedReadError
+                raise AbandonedReadError
 
         try:
             read = read_torrent_import(
@@ -2465,7 +2400,7 @@ class TuiController:
             with self._remote_operation(still_wanted) as client:
                 plan = classify_torrent_import(client, read)
                 return FreshImportPlan(plan, self._client_identity)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def apply_import_plan(
@@ -2523,7 +2458,7 @@ class TuiController:
                     still_wanted=still_wanted,
                 )
                 return result
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     def lists_client_of(
@@ -2550,7 +2485,7 @@ class TuiController:
         try:
             with self._remote_operation(still_wanted) as client:
                 fresh = self._tracker_plan(client, change)
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
         self._refuse_unlisted(fresh.client_identity)
         return fresh
@@ -2634,7 +2569,7 @@ class TuiController:
                     recorded=recorded,
                 )
                 return (True, fresh) if sent else None
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     # -- undoing a change -----------------------------------------------------
@@ -2713,7 +2648,7 @@ class TuiController:
                         time.time(), read_changes(instance_keys(client))
                     ),
                 )
-        except _AbandonedReadError:
+        except AbandonedReadError:
             return None
 
     # -- one torrent's detail ----------------------------------------------
