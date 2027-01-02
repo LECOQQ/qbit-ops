@@ -105,8 +105,10 @@ qbit-ops torrents delete --tracker tracker.example \
 ```
 
 La commande demande une confirmation, puis liste ce qu'elle a supprimé. Il
-n'y a pas de retour en arrière. Dans un script, `--yes` répond pour vous :
-gardez-le pour des filtres déjà prévisualisés.
+n'y a pas de retour en arrière : voyez
+[ce qui revient et ce qui ne revient pas](avant-un-changement-risque.md#-savoir-ce-qui-revient).
+Dans un script, `--yes` répond pour vous : gardez-le pour des filtres déjà
+prévisualisés.
 
 ## 🌱 Ou choisir selon l'essaim
 

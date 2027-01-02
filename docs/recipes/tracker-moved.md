@@ -24,6 +24,9 @@ You need qbit-ops [installed](../INSTALL.md) and connected
 qbit-ops torrents list --tracker old.example
 ```
 
+Hundreds of them? [Before a risky change](before-a-risky-change.md) shows how to
+save the current state, try on a few and go back.
+
 ## 🔁 Replace the old address
 
 <video controls muted playsinline preload="metadata" width="1920" height="1290" style="max-width:100%;height:auto;border-radius:8px" poster="../assets/cli-tracker.webp" aria-label="Terminal recording: a preview of a tracker address replaced on 3 torrents, then the same command applied and confirmed.">
