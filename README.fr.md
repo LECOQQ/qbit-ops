@@ -1,4 +1,4 @@
-<!-- translates: README.md fea10d253401 -->
+<!-- translates: README.md a261e2a2a5ef -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -19,10 +19,12 @@
 🧯 **Une petite CLI et une TUI pour qBittorrent, pour ne jamais atomiser sa
 seedbox par accident.**
 
-Un outil, deux entrées : une **TUI** pour regarder vivre votre bibliothèque, et
-une **ligne de commande** pour l'automatiser. Les deux filtrent de la même
-façon, et montrent exactement ce qu'un changement à vos torrents va toucher
-avant qu'il ne touche à quoi que ce soit.
+La boîte à outils du power user pour les galères de 3 h du matin : un tracker a
+déménagé, une passkey a fuité, un disque est plein. Choisissez les torrents,
+voyez ce qui va changer, appliquez. Rien à héberger.
+
+On préférerait ne pas en avoir besoin. Mais quand ça casse, ou que des centaines
+de torrents doivent changer d'un coup, c'est l'extincteur qu'on attrape.
 
 ![La page Overview de la TUI : un globe tourne, les pays de vos pairs éclairés par ce que vous envoyez et recevez](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe-anim.webp)
 
@@ -61,79 +63,6 @@ qbit-ops status    # ou restez en ligne de commande
 Docker, pipx et Windows sont dans
 [Installer](https://lecoqq.github.io/qbit-ops/fr/installer/).
 
-## 🖥️ La TUI
-
-| Torrents | Trackers |
-| --- | --- |
-| [![La page Torrents : une liste avec taille, état et débit, et le torrent sous le curseur](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-torrents.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) | [![La page Trackers : le tracker qui ne répond pas, et combien de torrents en dépendent](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-trackers.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) |
-| Une recherche qui propose un nom en cas de faute de frappe, des filtres qui s'additionnent, et toutes les actions dans un seul menu. | Celui qui vous lâche, et tout ce qui en dépend. |
-
-| Space | History |
-| --- | --- |
-| [![La page Space : seuls les torrents que rien d'autre n'utilise sont éclairés, avec la place que rendrait leur suppression](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-space-light-up.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) | [![La page History : un calendrier de ce qui a été envoyé chaque jour, et les derniers changements en dessous](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-history.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) |
-| Vos disques en mosaïque. Éclairez ce que rien d'autre n'utilise, sélectionnez-le, et voyez la place que sa suppression rendrait. | Une année de seed, jour après jour. |
-
-Plusieurs qBittorrent ? Passez de l'un à l'autre avec `o`, ou regardez-les tous
-ensemble. [Faites le tour](https://lecoqq.github.io/qbit-ops/fr/tui/).
-
-**Sept thèmes**, une touche : `t`. Midnight, Dusk, Aurora, Catppuccin, Ember,
-Graphite, et Paper pour le plein jour.
-
-[![La page Overview partagée entre les sept thèmes](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-themes.webp)](https://lecoqq.github.io/qbit-ops/fr/themes/)
-
-## ⌨️ La ligne de commande
-
-Chaque changement que la TUI fait à vos torrents, une commande le fait aussi,
-avec du JSON pour vos scripts et des
-[codes de sortie](https://lecoqq.github.io/qbit-ops/fr/erreurs-et-codes-de-sortie/)
-fiables.
-
-![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
-
-```bash
-# chaque nuit, depuis cron : marquer ce qu'aucun tracker ne connaît plus
-qbit-ops torrents tag add gone --unregistered --no-dry-run
-
-# choisir à la main avec fzf, puis voir ce que donnerait le changement
-qbit-ops torrents list --format lines | fzf --multi \
-  | qbit-ops torrents pause --hashes-from -
-
-# ce que rien n'utilise plus : aucun lien dur ailleurs, calme depuis 90 jours
-qbit-ops torrents list --not-hardlinked --inactive-for 90d
-
-# une année de seed, une ligne par jour, pour vos propres graphiques
-qbit-ops report --calendar --format csv > seed.csv
-
-# dans votre barre : waybar, tmux, SwiftBar
-qbit-ops status --format waybar
-```
-
-Voir [toutes les commandes](https://lecoqq.github.io/qbit-ops/fr/commandes/).
-
-## 🎯 Des filtres qui s'additionnent
-
-Dites exactement de quels torrents il s'agit, regardez la liste, puis donnez
-les mêmes mots au changement. Il y en a plus de quarante.
-
-```bash
-qbit-ops torrents list   --category films --category series --ratio-min 2 --exclude-tag keep
-qbit-ops torrents delete --category films --category series --ratio-min 2 --exclude-tag keep
-```
-
-Le même filtre deux fois veut dire **ou**, deux filtres différents veulent dire
-**et**, et `--exclude-…` a toujours le dernier mot.
-
-| Choisir par | Avec |
-| --- | --- |
-| Nom et emplacement | `--name-contains` `--category` `--tag` `--save-path` |
-| État | `--state` `--stalled` `--errored` `--incomplete` |
-| Durée | `--older-than` `--seeded-for` `--inactive-for` `--completed-within` |
-| Chiffres | `--size-min` `--ratio-min` `--seeds-max` `--uploaded-min` |
-| Tracker | `--tracker` `--tracker-health` `--unregistered` `--private` |
-| Disque | `--not-hardlinked` |
-
-[Tous les filtres, avec des exemples](https://lecoqq.github.io/qbit-ops/fr/filtres/).
-
 ## 🎸 Les classiques
 
 Les petits drames d'une grande bibliothèque, et comment chacun peut finir. Une
@@ -147,6 +76,8 @@ toutes d'un coup.
 ```bash
 qbit-ops trackers replace-passkey
 ```
+
+![Enregistrement d'un terminal : une passkey remplacée sur 10 torrents, en aperçu puis appliquée](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/cli-passkey-anim.webp)
 
 **🚚 Votre tracker a déménagé.** Trois cents torrents ne sont pas au courant.
 
@@ -195,6 +126,77 @@ Une page par besoin, pas à pas, dans les
 Ce n'est ni un démon ni un moteur de règles : vous choisissez, vous regardez,
 vous appliquez.
 [Pourquoi, en anglais](https://github.com/LECOQQ/qbit-ops/blob/main/PHILOSOPHY.md).
+
+## 🖥️ La TUI
+
+| Torrents | Trackers |
+| --- | --- |
+| [![La page Torrents : une liste avec taille, état et débit, et le torrent sous le curseur](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-torrents.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) | [![La page Trackers : le tracker qui ne répond pas, et combien de torrents en dépendent](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-trackers.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) |
+| Une recherche qui propose un nom en cas de faute de frappe, des filtres qui s'additionnent, et toutes les actions dans un seul menu. | Celui qui vous lâche, et tout ce qui en dépend. |
+
+| Space | History |
+| --- | --- |
+| [![La page Space : seuls les torrents que rien d'autre n'utilise sont éclairés, avec la place que rendrait leur suppression](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-space-light-up.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) | [![La page History : un calendrier de ce qui a été envoyé chaque jour, et les derniers changements en dessous](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-history.webp)](https://lecoqq.github.io/qbit-ops/fr/tui/) |
+| Vos disques en mosaïque. Éclairez ce que rien d'autre n'utilise, sélectionnez-le, et voyez la place que sa suppression rendrait. | Une année de seed, jour après jour. |
+
+Plusieurs qBittorrent ? Passez de l'un à l'autre avec `o`, ou regardez-les tous
+ensemble. [Faites le tour](https://lecoqq.github.io/qbit-ops/fr/tui/).
+
+**Sept thèmes**, une touche : `t`. Midnight, Dusk, Aurora, Catppuccin, Ember,
+Graphite, et Paper pour le plein jour.
+
+[![La page Overview partagée entre les sept thèmes](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-themes.webp)](https://lecoqq.github.io/qbit-ops/fr/themes/)
+
+## ⌨️ La ligne de commande
+
+Chaque changement que la TUI fait à vos torrents, une commande le fait aussi,
+avec du JSON pour vos scripts et des
+[codes de sortie](https://lecoqq.github.io/qbit-ops/fr/erreurs-et-codes-de-sortie/)
+fiables.
+
+```bash
+# chaque nuit, depuis cron : marquer ce qu'aucun tracker ne connaît plus
+qbit-ops torrents tag add gone --unregistered --no-dry-run
+
+# choisir à la main avec fzf, puis voir ce que donnerait le changement
+qbit-ops torrents list --format lines | fzf --multi \
+  | qbit-ops torrents pause --hashes-from -
+
+# ce que rien n'utilise plus : aucun lien dur ailleurs, calme depuis 90 jours
+qbit-ops torrents list --not-hardlinked --inactive-for 90d
+
+# une année de seed, une ligne par jour, pour vos propres graphiques
+qbit-ops report --calendar --format csv > seed.csv
+
+# dans votre barre : waybar, tmux, SwiftBar
+qbit-ops status --format waybar
+```
+
+Voir [toutes les commandes](https://lecoqq.github.io/qbit-ops/fr/commandes/).
+
+## 🎯 Des filtres qui s'additionnent
+
+Dites exactement de quels torrents il s'agit, regardez la liste, puis donnez
+les mêmes mots au changement. Il y en a plus de quarante.
+
+```bash
+qbit-ops torrents list   --category films --category series --ratio-min 2 --exclude-tag keep
+qbit-ops torrents delete --category films --category series --ratio-min 2 --exclude-tag keep
+```
+
+Le même filtre deux fois veut dire **ou**, deux filtres différents veulent dire
+**et**, et `--exclude-…` a toujours le dernier mot.
+
+| Choisir par | Avec |
+| --- | --- |
+| Nom et emplacement | `--name-contains` `--category` `--tag` `--save-path` |
+| État | `--state` `--stalled` `--errored` `--incomplete` |
+| Durée | `--older-than` `--seeded-for` `--inactive-for` `--completed-within` |
+| Chiffres | `--size-min` `--ratio-min` `--seeds-max` `--uploaded-min` |
+| Tracker | `--tracker` `--tracker-health` `--unregistered` `--private` |
+| Disque | `--not-hardlinked` |
+
+[Tous les filtres, avec des exemples](https://lecoqq.github.io/qbit-ops/fr/filtres/).
 
 ## 🤖 Ou laissez un agent préparer
 
