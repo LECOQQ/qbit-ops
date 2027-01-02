@@ -215,7 +215,8 @@ limit, and applies it once you say yes. No delete, no tracker edit.
 [Tested qBittorrent versions](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) ·
 [Use it as a Python library](https://github.com/LECOQQ/qbit-ops/blob/main/docs/LIBRARY.md) ·
 [Contributing](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) ·
-[Good first issues](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue)
+[Good first issues](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue) ·
+[Discussions](https://github.com/LECOQQ/qbit-ops/discussions)
 
 ⭐ If qbit-ops saved you an evening, a star helps other people find it.
 

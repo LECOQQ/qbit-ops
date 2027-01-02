@@ -1,4 +1,4 @@
-<!-- translates: README.md 7ccc18605128 -->
+<!-- translates: README.md 9b4e750b317d -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -221,7 +221,8 @@ de vitesse, et l'applique quand vous dites oui. Ni suppression, ni tracker.
 [Versions de qBittorrent testées, en anglais](https://lecoqq.github.io/qbit-ops/COMPATIBILITY/) ·
 [S'en servir comme bibliothèque Python, en anglais](https://github.com/LECOQQ/qbit-ops/blob/main/docs/LIBRARY.md) ·
 [Contribuer, en anglais](https://github.com/LECOQQ/qbit-ops/blob/main/CONTRIBUTING.md) ·
-[Premières issues](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue)
+[Premières issues](https://github.com/LECOQQ/qbit-ops/labels/good%20first%20issue) ·
+[Discussions](https://github.com/LECOQQ/qbit-ops/discussions)
 
 ⭐ Si qbit-ops vous a sauvé une soirée, une étoile aide d'autres personnes à le
 trouver.
