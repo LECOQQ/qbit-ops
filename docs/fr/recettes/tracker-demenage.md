@@ -1,15 +1,22 @@
 ---
-title: "Suivre un tracker qui a déménagé, dans qBittorrent"
-description: "Le tracker a une nouvelle adresse : remplacez l'ancienne URL sur chaque torrent, ajoutez la nouvelle à côté, ou retirez un tracker mort, avec un aperçu d'abord."
+title: "Remplacer l'URL d'un tracker sur tous ses torrents qBittorrent"
+description: "Votre tracker a déménagé : remplacez son ancienne URL d'annonce sur tous vos torrents d'un coup, ajoutez la nouvelle à côté, ou retirez un tracker mort, avec un aperçu d'abord."
 lang: fr
 translation: recipes/tracker-moved/
 ---
 
-# Suivre un tracker qui a déménagé
+# Remplacer l'URL d'un tracker sur tous ses torrents
 
-Un tracker change de domaine, ou ferme, et chaque torrent garde l'ancienne
-adresse. Choisissez la ligne qui correspond, puis prévisualisez et
-appliquez.
+Un tracker change de domaine, ou ferme, et chaque torrent s'annonce encore à
+l'ancienne adresse, tant que son URL n'est pas modifiée. Une seule commande
+les corrige tous.
+
+qBittorrent seul ne le fait pas sans risque. Son interface web modifie un
+torrent à la fois. Son application de bureau sait modifier une sélection,
+mais elle efface les trackers que ces torrents n'ont pas tous en commun (vu en
+5.3.1). qbit-ops change l'adresse que vous nommez, et ne touche pas au reste.
+
+Choisissez la ligne qui correspond, puis prévisualisez et appliquez.
 
 | L'ancienne adresse | Commande |
 |---|---|

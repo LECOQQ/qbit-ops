@@ -38,7 +38,7 @@ nav = [
   ] },
   { "Recipes" = [
     { "Change your passkey" = "recipes/change-passkey.md" },
-    { "Follow a tracker that moved" = "recipes/tracker-moved.md" },
+    { "Replace a tracker URL" = "recipes/tracker-moved.md" },
     { "Stalled torrents" = "recipes/stalled-torrents.md" },
     { "Free space" = "recipes/free-space.md" },
     { "Move to another machine" = "recipes/new-machine.md" },
@@ -86,7 +86,7 @@ nav = [
     ] },
     { "Recettes" = [
       { "Changer sa passkey" = "fr/recettes/changer-sa-passkey.md" },
-      { "Suivre un tracker qui a déménagé" = "fr/recettes/tracker-demenage.md" },
+      { "Remplacer l'URL d'un tracker" = "fr/recettes/tracker-demenage.md" },
       { "Torrents bloqués" = "fr/recettes/torrents-bloques.md" },
       { "Libérer de la place" = "fr/recettes/liberer-de-la-place.md" },
       { "Changer de machine" = "fr/recettes/changer-de-machine.md" },

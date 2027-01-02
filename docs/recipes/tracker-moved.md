@@ -1,13 +1,20 @@
 ---
-title: "Follow a tracker that moved, in qBittorrent"
-description: "The tracker has a new address: replace the old URL on every torrent, add the new one beside it, or remove a dead tracker, with a preview first."
+title: "Replace a tracker URL on every qBittorrent torrent"
+description: "Your tracker moved: replace its old announce URL on every torrent at once, add the new one beside it, or remove a dead tracker, with a preview first."
 translation: fr/recettes/tracker-demenage/
 ---
 
-# Follow a tracker that moved
+# Replace a tracker URL on every torrent
 
-A tracker changes its domain, or closes, and each torrent keeps the old
-address. Pick the line that matches, then preview and apply.
+A tracker changes its domain, or closes, and each torrent keeps announcing to
+the old address until its URL is edited. This edits them all in one command.
+
+qBittorrent alone does not do it safely. Its web interface edits one torrent
+at a time. Its desktop app can edit a selection, but it erases the trackers
+that those torrents do not all share (seen in 5.3.1). qbit-ops changes the
+address you name, and leaves the others alone.
+
+Pick the line that matches, then preview and apply.
 
 | The old address | Command |
 |---|---|
