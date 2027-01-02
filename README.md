@@ -31,7 +31,8 @@ change to your torrents will touch before it touches anything.
 | `qbit-ops tui` | `qbit-ops --help` |
 
 > ✨ Featured in [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) by selfh.st,
-> and listed on [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent).
+> listed on [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent)
+> and on the [qBittorrent wiki](https://github.com/qbittorrent/qBittorrent/wiki/List-of-unofficial-WebAPI-clients).
 
 ## 🚀 Get started
 
