@@ -28,6 +28,10 @@ changing at once, it's the fire extinguisher you reach for.
 
 ![The Overview page of the TUI: a globe turns, the countries of your peers lit by what you send and receive](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe-anim.webp)
 
+One tool, two ways in: a **TUI** to watch your library live, and a **command
+line** to script it. Both filter the same way, and both show exactly what a
+change to your torrents will touch before it touches anything.
+
 | 🖥️ **Watch it live** | ⌨️ **Script it** |
 | --- | --- |
 | Your traffic on a globe, your disks as a mosaic, a year of seeding, and every action from one menu. | Every change to your torrents as a command, JSON output, stable exit codes: ready for cron, fzf and your status bar. |
