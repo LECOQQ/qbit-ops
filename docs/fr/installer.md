@@ -77,14 +77,14 @@ Le script installe [uv](https://docs.astral.sh/uv/), puis qbit-ops : Python
 n'est pas nécessaire.
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v1.0.0/scripts/install.sh | sh # x-release-please-version
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v1.0.1/scripts/install.sh | sh # x-release-please-version
 ```
 
 Pour le contrôler avant de l'exécuter, une somme de contrôle est publiée à
 côté :
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v1.0.0/scripts/install.sh.sha256 # x-release-please-version
+curl -LsSf https://raw.githubusercontent.com/LECOQQ/qbit-ops/v1.0.1/scripts/install.sh.sha256 # x-release-please-version
 ```
 
 ## 🪟 Sous Windows

@@ -3,6 +3,26 @@
 All notable changes will be documented here, using the [Keep A Changelog](https://keepachangelog.com/en/1.0.0/) formalism,
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
+## [1.0.1](https://github.com/LECOQQ/qbit-ops/compare/v1.0.0...v1.0.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update dependency typer to v0.31.0 ([029729c](https://github.com/LECOQQ/qbit-ops/commit/029729c20ac47a8f8918e72dca9d41bac59d5d80))
+* **deps:** update dependency typer to v0.31.1 ([44d00d1](https://github.com/LECOQQ/qbit-ops/commit/44d00d19466266b71b9d072c1b1a910815cd5aad))
+
+
+### Documentation
+
+* add a page to follow before a risky change ([#494](https://github.com/LECOQQ/qbit-ops/issues/494)) ([b79160f](https://github.com/LECOQQ/qbit-ops/commit/b79160fecd7f7a31c0bb5f3f8a7ed47d5b0d6c21))
+* go back in an order that loses no tracker ([#494](https://github.com/LECOQQ/qbit-ops/issues/494)) ([c86b9e5](https://github.com/LECOQQ/qbit-ops/commit/c86b9e568d66224580d9817d488c908bddd24d29))
+* keep the two ways in under the globe ([#493](https://github.com/LECOQQ/qbit-ops/issues/493)) ([c9fd6ea](https://github.com/LECOQQ/qbit-ops/commit/c9fd6ea91c3ed0f3aeadcd3674984b9a58c91dff))
+* lead questions and feedback to the discussions ([#488](https://github.com/LECOQQ/qbit-ops/issues/488)) ([36190c9](https://github.com/LECOQQ/qbit-ops/commit/36190c96deae9306b7065d6fe8f60bb3b449309d))
+* name the tracker recipe after its task ([#493](https://github.com/LECOQQ/qbit-ops/issues/493)) ([d21016e](https://github.com/LECOQQ/qbit-ops/commit/d21016e498e343c6f1d901dc4abbc696ec969a7d))
+* say that the qBittorrent wiki lists qbit-ops ([#489](https://github.com/LECOQQ/qbit-ops/issues/489)) ([346e4ba](https://github.com/LECOQQ/qbit-ops/commit/346e4ba367d00317f79b447792b818119268e278))
+* say what qbit-ops is for before the tour ([#493](https://github.com/LECOQQ/qbit-ops/issues/493)) ([a84f71c](https://github.com/LECOQQ/qbit-ops/commit/a84f71c3fe1717f901ad5d885ace12cb9dee2ae6))
+* say what versions mean after 1.0 ([#430](https://github.com/LECOQQ/qbit-ops/issues/430)) ([0b69c60](https://github.com/LECOQQ/qbit-ops/commit/0b69c6073cd5671ff701eae2a9e9e03896b74251))
+
 ## [1.0.0](https://github.com/LECOQQ/qbit-ops/compare/v0.11.1...v1.0.0) (2027-01-01)
 
 
