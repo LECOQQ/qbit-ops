@@ -22,6 +22,8 @@ in 5.3.1). qbit-ops changes the URL you name, and leaves the rest alone.
 
 - qbit-ops [installed](../INSTALL.md) and connected (`qbit-ops init`).
 - Your old passkey and your new one, from your account page on the tracker.
+- `undo` does not restore a passkey: for a large library, read
+  [Before a risky change](before-a-risky-change.md).
 
 No URL to type: qbit-ops finds the old key wherever it sits in your tracker
 URLs, at the end, in the middle or in a parameter. The old key is also in

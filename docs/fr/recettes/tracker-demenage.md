@@ -33,6 +33,10 @@ Il vous faut qbit-ops [installé](../installer.md) et connecté
 qbit-ops torrents list --tracker old.example
 ```
 
+Il y en a des centaines ?
+[Avant un changement risqué](avant-un-changement-risque.md) montre comment
+enregistrer l'état actuel, essayer sur quelques-uns et revenir en arrière.
+
 ## 🔁 Remplacer l'ancienne adresse
 
 <video controls muted playsinline preload="metadata" width="1920" height="1290" style="max-width:100%;height:auto;border-radius:8px" poster="../../assets/cli-tracker.webp" aria-label="Enregistrement d'un terminal montrant l'aperçu d'une adresse de tracker remplacée sur 3 torrents, puis la même commande appliquée et confirmée.">

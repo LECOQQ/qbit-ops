@@ -22,6 +22,7 @@ qbit-ops is free software written in Python. It talks to a running qBittorrent t
 - [Replace a tracker URL](https://lecoqq.github.io/qbit-ops/recipes/tracker-moved/): point every torrent of a tracker that moved at its new address, add the new one beside it, or remove a dead one.
 - [Stalled torrents](https://lecoqq.github.io/qbit-ops/recipes/stalled-torrents/): tell a dead tracker from a network problem, missing files or a torrent nobody seeds.
 - [Free space](https://lecoqq.github.io/qbit-ops/recipes/free-space/): delete what has seeded long enough, by seeding time, ratio and tracker.
+- [Before a risky change](https://lecoqq.github.io/qbit-ops/recipes/before-a-risky-change/): what can be undone, saving the current state, trying on a few, comparing and going back.
 - [Move to another machine](https://lecoqq.github.io/qbit-ops/recipes/new-machine/): from Windows to Docker or from a PC to a server, when the folders change names.
 - [Categories and tags](https://lecoqq.github.io/qbit-ops/recipes/categories-and-tags/): rename a category or a tag, tag by tracker or by name.
 - [Limit the speed](https://lecoqq.github.io/qbit-ops/recipes/limit-speed/): a rate limit on a category, a tracker or a tag.

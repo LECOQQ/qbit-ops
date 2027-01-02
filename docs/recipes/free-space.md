@@ -99,7 +99,8 @@ qbit-ops torrents delete --tracker tracker.example \
   --with-data --no-dry-run
 ```
 
-It asks for a confirmation, then lists what it deleted. There is no undo.
+It asks for a confirmation, then lists what it deleted. There is no undo: see
+[what comes back and what does not](before-a-risky-change.md#-know-what-comes-back).
 In a script, `--yes` answers for you: keep it for filters you have already
 previewed.
 

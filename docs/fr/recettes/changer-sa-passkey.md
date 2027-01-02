@@ -26,6 +26,8 @@ touche pas au reste.
 - qbit-ops [installé](../installer.md) et connecté (`qbit-ops init`).
 - Votre ancienne passkey et la nouvelle, sur la page de votre compte du
   tracker.
+- `undo` ne remet pas une passkey : pour une grande bibliothèque, lisez
+  [Avant un changement risqué](avant-un-changement-risque.md).
 
 Aucune URL à taper : qbit-ops retrouve l'ancienne clé où qu'elle soit dans
 vos URL de tracker, à la fin, au milieu ou en paramètre. L'ancienne se lit
