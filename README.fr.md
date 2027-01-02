@@ -1,4 +1,4 @@
-<!-- translates: README.md 9b4e750b317d -->
+<!-- translates: README.md fea10d253401 -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -32,7 +32,8 @@ avant qu'il ne touche à quoi que ce soit.
 | `qbit-ops tui` | `qbit-ops --help` |
 
 > ✨ Présenté dans [Self-Host Weekly](https://selfh.st/weekly/2026-08-07/) par selfh.st,
-> et référencé sur [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent).
+> référencé sur [Up For Grabs](https://up-for-grabs.net/#/filters?tags=qbittorrent)
+> et sur le [wiki de qBittorrent](https://github.com/qbittorrent/qBittorrent/wiki/List-of-unofficial-WebAPI-clients).
 
 ## 🚀 Démarrer
 
