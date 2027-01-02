@@ -1,4 +1,4 @@
-<!-- translates: README.md a261e2a2a5ef -->
+<!-- translates: README.md e875803be82e -->
 <p align="center">
   <img src="https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/qbit-ops-logo.png" alt="Logo de qbit-ops" width="200">
 </p>
@@ -27,6 +27,11 @@ On préférerait ne pas en avoir besoin. Mais quand ça casse, ou que des centai
 de torrents doivent changer d'un coup, c'est l'extincteur qu'on attrape.
 
 ![La page Overview de la TUI : un globe tourne, les pays de vos pairs éclairés par ce que vous envoyez et recevez](https://raw.githubusercontent.com/LECOQQ/qbit-ops/main/docs/assets/tui-globe-anim.webp)
+
+Un outil, deux entrées : une **TUI** pour regarder vivre votre bibliothèque, et
+une **ligne de commande** pour l'automatiser. Les deux filtrent de la même
+façon, et montrent exactement ce qu'un changement à vos torrents va toucher
+avant qu'il ne touche à quoi que ce soit.
 
 | 🖥️ **Regarder en direct** | ⌨️ **Automatiser** |
 | --- | --- |
