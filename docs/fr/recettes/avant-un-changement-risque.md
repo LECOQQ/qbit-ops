@@ -8,8 +8,8 @@ translation: recipes/before-a-risky-change/
 # Avant un changement risqué
 
 Vous allez changer des centaines de torrents ? Suivez cette page dans l'ordre.
-Elle prend quelques minutes, et finit par la preuve que seul ce que vous
-vouliez a changé.
+Elle prend quelques minutes, et montre à la fin ce qui a changé, torrent par
+torrent.
 
 Il vous faut qbit-ops [installé](../installer.md) et connecté
 (`qbit-ops init`).
@@ -74,6 +74,8 @@ qbit-ops backup export --output after.json
 qbit-ops backup diff before.json after.json
 ```
 
+Le résumé, sans ses lignes sur les fichiers et les règles RSS :
+
 ```text
 added torrents        0
 removed torrents      0
@@ -82,11 +84,13 @@ category changes      0
 tag changes           0
 tracker usage added   1
 tracker usage removed 1
+tracker usage changed 0
 ```
 
 La liste des torrents changés suit, avec les trackers que chacun a gagnés et
 perdus. Rien d'autre ne doit s'y trouver. Après une nouvelle passkey, le même
-hôte est des deux côtés : les clés restent masquées.
+hôte est des deux côtés : les clés restent masquées. Les pauses et les limites
+de vitesse ne sont pas comparées.
 
 ## 🧯 Revenir en arrière
 
@@ -94,17 +98,25 @@ hôte est des deux côtés : les clés restent masquées.
 qbit-ops undo
 ```
 
-C'est un aperçu, et `--no-dry-run` applique. Si la commande dit qu'une adresse
-peut contenir une passkey, servez-vous de l'export, dans cet ordre :
+C'est un aperçu, et `--no-dry-run` applique. Chaque appel défait un seul
+changement, le plus récent : ici, un pour le reste des torrents, puis un pour la
+catégorie de l'essai.
+
+Si la commande dit qu'une adresse peut contenir une passkey, servez-vous de
+l'export, dans cet ordre :
 
 ```bash
-qbit-ops backup restore before.json
 qbit-ops trackers remove --tracker new.example
+qbit-ops backup restore before.json
 ```
 
-Les deux commencent aussi par un aperçu. `restore` rajoute l'ancienne adresse
-et ne retire rien : la nouvelle reste donc jusqu'à la seconde ligne. Exportez
-et comparez une dernière fois : `exports are identical` veut dire que vous êtes
-revenu au point de départ.
+Les deux commencent aussi par un aperçu. La première ligne retire la nouvelle
+adresse de tous les torrents, même de ceux qui l'avaient déjà ; la seconde remet
+chaque tracker que le fichier connaît. Lancez-les l'une juste après l'autre :
+entre les deux, des torrents n'ont plus de tracker. Un torrent ajouté après
+l'export n'est pas dans le fichier : rendez-lui son tracker à la main.
+
+Exportez et comparez une dernière fois : `exports are identical` veut dire que
+vous êtes revenu au point de départ.
 
 C'est fini ? Supprimez les deux fichiers : ils contiennent vos passkeys.
